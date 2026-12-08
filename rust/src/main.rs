@@ -51,9 +51,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Parallel native regex grep over canonical Markdown/CSV store (local or remote HTTP)
+    /// Parallel native regex grep over canonical Markdown/CSV store (supports 1+ batched patterns, local or remote HTTP)
     Grep {
-        pattern: String,
+        #[arg(required = true)]
+        patterns: Vec<String>,
         #[arg(long, default_value = "corpus/md")]
         md: PathBuf,
         #[arg(long, default_value = "")]
@@ -64,12 +65,15 @@ enum Cmd {
         tool: Option<String>,
         #[arg(short = 'C', long, default_value_t = 0)]
         context: usize,
+        #[arg(long, default_value_t = 10)]
+        per_file: usize,
         #[arg(short = 'n', long, default_value_t = 40)]
         max_count: usize,
     },
-    /// Read a line range from a document under md/ (local or remote HTTP)
+    /// Read one or more line ranges: `docrag read path:10-80 path2:1-50` or `docrag read path --start 10 --end 80`
     Read {
-        path: String,
+        #[arg(required = true)]
+        specs: Vec<String>,
         #[arg(long, default_value_t = 1)]
         start: usize,
         #[arg(long, default_value_t = 120)]
@@ -86,15 +90,16 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Find files by path/title substring in manifest.tsv (alias for sources --filter)
+    /// Find files by one or more path/title substrings in manifest.tsv
     Find {
-        query: String,
+        #[arg(required = true)]
+        queries: Vec<String>,
         #[arg(long, default_value = "corpus/md")]
         md: PathBuf,
     },
-    /// Submit custom docs (file, directory, --text, or stdin) so they are immediately greppable
+    /// Submit custom docs (one or more files/dirs, --text, or stdin) so they are immediately greppable
     Submit {
-        source: Option<PathBuf>,
+        sources: Vec<PathBuf>,
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
@@ -114,9 +119,10 @@ enum Cmd {
         #[arg(long, default_value = "corpus/md")]
         md: PathBuf,
     },
-    /// Lazy-transcribe an extracted figure PNG via OpenAI-compatible VLM (cached in .vlm.json)
+    /// Lazy-transcribe one or more extracted figure PNGs via OpenAI-compatible VLM (cached in .vlm.json)
     Describe {
-        image: PathBuf,
+        #[arg(required = true)]
+        images: Vec<PathBuf>,
         #[arg(long)]
         vlm_url: Option<String>,
         #[arg(long)]
@@ -186,6 +192,7 @@ fn local_grep(
     pattern: &str,
     subdir: &str,
     context: usize,
+    per_file_limit: usize,
     max_matches: usize,
 ) -> Result<Vec<String>, String> {
     let re = RegexBuilder::new(pattern)
@@ -213,7 +220,6 @@ fn local_grep(
         })
         .collect();
 
-    let per_file_limit = 5usize;
     let mut hits: Vec<String> = files
         .par_iter()
         .flat_map_iter(|file| {
@@ -228,20 +234,25 @@ fn local_grep(
                 .replace('\\', "/");
             let lines: Vec<&str> = content.lines().collect();
             let mut matched = 0usize;
+            let mut extra = 0usize;
             for (idx, line) in lines.iter().enumerate() {
                 if re.is_match(line) {
-                    let start = idx.saturating_sub(context);
-                    let end = (idx + context).min(lines.len().saturating_sub(1));
-                    for j in start..=end {
-                        let sep = if j == idx { ':' } else { '-' };
-                        let snip: String = lines[j].chars().take(240).collect();
-                        local.push(format!("{rel}{sep}{}{sep}{snip}", j + 1));
-                    }
-                    matched += 1;
-                    if matched >= per_file_limit {
-                        break;
+                    if matched < per_file_limit {
+                        let start = idx.saturating_sub(context);
+                        let end = (idx + context).min(lines.len().saturating_sub(1));
+                        for j in start..=end {
+                            let sep = if j == idx { ':' } else { '-' };
+                            let snip: String = lines[j].chars().take(240).collect();
+                            local.push(format!("{rel}{sep}{}{sep}{snip}", j + 1));
+                        }
+                        matched += 1;
+                    } else {
+                        extra += 1;
                     }
                 }
+            }
+            if extra > 0 {
+                local.push(format!("{rel}:... (+{extra} more matches; narrow pattern or raise --per-file)"));
             }
             local
         })
@@ -512,27 +523,70 @@ fn run_serve(
                     let mut body = String::new();
                     let _ = req.as_reader().read_to_string(&mut body);
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-                    let pattern = v["pattern"].as_str().unwrap_or("");
                     let subdir = v["subdir"].as_str().unwrap_or("");
                     let ctx = v["context"].as_u64().unwrap_or(0) as usize;
+                    let per_file = v["per_file"].as_u64().unwrap_or(10) as usize;
                     let max_m = v["max_matches"].as_u64().unwrap_or(40) as usize;
-                    match local_grep(&md_root, pattern, subdir, ctx, max_m) {
-                        Ok(hits) => respond_json(req, 200, serde_json::json!({"hits": hits, "total_shown": hits.len()}), None),
-                        Err(e) => respond_json(req, 400, serde_json::json!({"error": e}), None),
+                    if let Some(arr) = v["patterns"].as_array() {
+                        let mut batches = Vec::new();
+                        for p in arr.iter().take(10) {
+                            let pat = p.as_str().unwrap_or("");
+                            match local_grep(&md_root, pat, subdir, ctx, per_file, max_m) {
+                                Ok(hits) => batches.push(serde_json::json!({"pattern": pat, "hits": hits})),
+                                Err(e) => batches.push(serde_json::json!({"pattern": pat, "error": e, "hits": []})),
+                            }
+                        }
+                        respond_json(req, 200, serde_json::json!({"batches": batches}), None);
+                    } else {
+                        let pattern = v["pattern"].as_str().unwrap_or("");
+                        match local_grep(&md_root, pattern, subdir, ctx, per_file, max_m) {
+                            Ok(hits) => respond_json(req, 200, serde_json::json!({"hits": hits, "total_shown": hits.len()}), None),
+                            Err(e) => respond_json(req, 400, serde_json::json!({"error": e}), None),
+                        }
                     }
+                }
+                ("POST", "/v1/read") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let mut items = Vec::new();
+                    if let Some(arr) = v["requests"].as_array() {
+                        for r in arr.iter().take(12) {
+                            let p = r["path"].as_str().unwrap_or("");
+                            let s = r["start"].as_u64().unwrap_or(1) as usize;
+                            let e = r["end"].as_u64().unwrap_or(120) as usize;
+                            match local_read(&md_root, p, s, e) {
+                                Ok(res) => items.push(res),
+                                Err(err) => items.push(serde_json::json!({"path": p, "error": err})),
+                            }
+                        }
+                    }
+                    respond_json(req, 200, serde_json::json!({"items": items}), None);
                 }
                 ("POST", "/v1/describe") => {
                     let mut body = String::new();
                     let _ = req.as_reader().read_to_string(&mut body);
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-                    let rel = v["image_path"].as_str().unwrap_or("");
                     let cap = v["caption"].as_str().unwrap_or("");
-                    match safe_join(&md_root, rel) {
-                        Ok(img) => match describe_image_lazy(&img, &vlm_url, &vlm_model, cap, false) {
-                            Ok(rec) => respond_json(req, 200, rec, None),
-                            Err(e) => respond_json(req, 500, serde_json::json!({"error": e}), None),
-                        },
-                        Err(e) => respond_json(req, 404, serde_json::json!({"error": e}), None),
+                    if let Some(arr) = v["image_paths"].as_array() {
+                        let mut items = Vec::new();
+                        for p in arr.iter().take(10) {
+                            let rel = p.as_str().unwrap_or("");
+                            match safe_join(&md_root, rel).and_then(|img| describe_image_lazy(&img, &vlm_url, &vlm_model, cap, false)) {
+                                Ok(rec) => items.push(rec),
+                                Err(e) => items.push(serde_json::json!({"image": rel, "error": e})),
+                            }
+                        }
+                        respond_json(req, 200, serde_json::json!({"items": items}), None);
+                    } else {
+                        let rel = v["image_path"].as_str().unwrap_or("");
+                        match safe_join(&md_root, rel) {
+                            Ok(img) => match describe_image_lazy(&img, &vlm_url, &vlm_model, cap, false) {
+                                Ok(rec) => respond_json(req, 200, rec, None),
+                                Err(e) => respond_json(req, 500, serde_json::json!({"error": e}), None),
+                            },
+                            Err(e) => respond_json(req, 404, serde_json::json!({"error": e}), None),
+                        }
                     }
                 }
                 ("POST", "/v1/upload") => {
@@ -571,7 +625,7 @@ fn run() -> Result<(), String> {
     let rurl = remote_url(&cfg);
 
     match cli.cmd {
-        Cmd::Grep { pattern, md, subdir, vendor, tool, context, max_count } => {
+        Cmd::Grep { patterns, md, subdir, vendor, tool, context, per_file, max_count } => {
             let eff_subdir = if !subdir.is_empty() {
                 subdir
             } else if let Some(v) = vendor {
@@ -579,17 +633,38 @@ fn run() -> Result<(), String> {
             } else {
                 String::new()
             };
+            let multi = patterns.len() > 1;
             if let Some(base) = rurl {
-                let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
-                    .send_json(serde_json::json!({
-                        "pattern": pattern, "subdir": eff_subdir, "context": context, "max_matches": max_count
-                    }))
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r.into_json().map_err(|e| e.to_string()))
-                    .unwrap_or_default();
-                if let Some(arr) = v["hits"].as_array() {
-                    for h in arr {
-                        if let Some(s) = h.as_str() { println!("{s}"); }
+                if multi {
+                    let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
+                        .send_json(serde_json::json!({
+                            "patterns": patterns, "subdir": eff_subdir, "context": context, "per_file": per_file, "max_matches": max_count
+                        }))
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
+                    if let Some(batches) = v["batches"].as_array() {
+                        for b in batches {
+                            println!("=== {} ===", b["pattern"].as_str().unwrap_or(""));
+                            if let Some(arr) = b["hits"].as_array() {
+                                for h in arr {
+                                    if let Some(s) = h.as_str() { println!("{s}"); }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
+                        .send_json(serde_json::json!({
+                            "pattern": patterns[0], "subdir": eff_subdir, "context": context, "per_file": per_file, "max_matches": max_count
+                        }))
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
+                    if let Some(arr) = v["hits"].as_array() {
+                        for h in arr {
+                            if let Some(s) = h.as_str() { println!("{s}"); }
+                        }
                     }
                 }
                 Ok(())
@@ -599,25 +674,71 @@ fn run() -> Result<(), String> {
                 } else {
                     md
                 };
-                local_grep(&md_dir, &pattern, &eff_subdir, context, max_count).map(|hits| {
+                for pat in &patterns {
+                    if multi { println!("=== {pat} ==="); }
+                    let hits = local_grep(&md_dir, pat, &eff_subdir, context, per_file, max_count)?;
                     for h in hits { println!("{h}"); }
-                })
+                }
+                Ok(())
             }
         }
-        Cmd::Read { path, start, end, md } => {
-            let v = if let Some(base) = rurl {
-                let url = format!("{base}/v1/read?path={}&start={start}&end={end}", path.replace('/', "%2F"));
-                ureq::get(&url)
-                    .call()
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r.into_json::<serde_json::Value>().map_err(|e| e.to_string()))?
+        Cmd::Read { specs, start, end, md } => {
+            let parsed: Vec<(String, usize, usize)> = specs
+                .iter()
+                .map(|sp| {
+                    if let Some((p, range)) = sp.rsplit_once(':') {
+                        if let Some((a, b)) = range.split_once('-') {
+                            if let (Ok(s), Ok(e)) = (a.parse::<usize>(), b.parse::<usize>()) {
+                                return (p.to_string(), s, e);
+                            }
+                        } else if let Ok(s) = range.parse::<usize>() {
+                            return (p.to_string(), s, s + 80);
+                        }
+                    }
+                    (sp.clone(), start, end)
+                })
+                .collect();
+
+            let items: Vec<serde_json::Value> = if let Some(base) = rurl {
+                if parsed.len() > 1 {
+                    let reqs: Vec<serde_json::Value> = parsed
+                        .iter()
+                        .map(|(p, s, e)| serde_json::json!({"path": p, "start": s, "end": e}))
+                        .collect();
+                    let resp: serde_json::Value = ureq::post(&format!("{base}/v1/read"))
+                        .send_json(serde_json::json!({"requests": reqs}))
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
+                    resp["items"].as_array().cloned().unwrap_or_default()
+                } else {
+                    let (p, s, e) = &parsed[0];
+                    let url = format!("{base}/v1/read?path={}&start={s}&end={e}", p.replace('/', "%2F"));
+                    let v: serde_json::Value = ureq::get(&url)
+                        .call()
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
+                    vec![v]
+                }
             } else {
-                local_read(&md, &path, start, end)?
+                let mut out = Vec::new();
+                for (p, s, e) in &parsed {
+                    out.push(local_read(&md, p, *s, *e)?);
+                }
+                out
             };
-            println!("--- {} (lines {}-{} of {}) ---", v["path"].as_str().unwrap_or(&path), v["start"], v["end"], v["total_lines"]);
-            if let Some(arr) = v["lines"].as_array() {
-                for l in arr {
-                    if let Some(s) = l.as_str() { println!("{s}"); }
+
+            for v in items {
+                if let Some(err) = v["error"].as_str() {
+                    println!("--- {} ERROR: {err} ---", v["path"].as_str().unwrap_or(""));
+                    continue;
+                }
+                println!("--- {} (lines {}-{} of {}) ---", v["path"].as_str().unwrap_or(""), v["start"], v["end"], v["total_lines"]);
+                if let Some(arr) = v["lines"].as_array() {
+                    for l in arr {
+                        if let Some(s) = l.as_str() { println!("{s}"); }
+                    }
                 }
             }
             Ok(())
@@ -661,7 +782,7 @@ fn run() -> Result<(), String> {
                 Ok(())
             }
         }
-        Cmd::Find { query, md } => {
+        Cmd::Find { queries, md } => {
             let text = if let Some(base) = rurl {
                 let v: serde_json::Value = ureq::get(&format!("{base}/v1/manifest"))
                     .call()
@@ -671,23 +792,33 @@ fn run() -> Result<(), String> {
             } else {
                 fs::read_to_string(md.join("manifest.tsv")).map_err(|e| e.to_string())?
             };
-            let q = query.to_ascii_lowercase();
-            for r in text.lines().skip(1).filter(|r| r.to_ascii_lowercase().contains(&q)).take(40) {
-                println!("{r}");
+            let multi = queries.len() > 1;
+            for query in &queries {
+                if multi { println!("=== {query} ==="); }
+                let q = query.to_ascii_lowercase();
+                for r in text.lines().skip(1).filter(|r| r.to_ascii_lowercase().contains(&q)).take(40) {
+                    println!("{r}");
+                }
             }
             Ok(())
         }
-        Cmd::Submit { source, name, text, category, vendor, tool, version, user, raw, md } => {
+        Cmd::Submit { sources, name, text, category, vendor, tool, version, user, raw, md } => {
             let mut items: Vec<(String, Vec<u8>)> = Vec::new();
-            if let Some(src) = source {
-                if src.is_dir() {
-                    for e in WalkDir::new(&src).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
-                        let rel = e.path().strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
-                        items.push((rel, fs::read(e.path()).map_err(|e| e.to_string())?));
+            if !sources.is_empty() {
+                for src in sources {
+                    if src.is_dir() {
+                        for e in WalkDir::new(&src).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
+                            let rel = e.path().strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+                            items.push((rel, fs::read(e.path()).map_err(|e| e.to_string())?));
+                        }
+                    } else {
+                        let fname = if items.is_empty() && name.is_some() {
+                            name.clone().unwrap()
+                        } else {
+                            src.file_name().unwrap().to_string_lossy().into_owned()
+                        };
+                        items.push((fname, fs::read(&src).map_err(|e| e.to_string())?));
                     }
-                } else {
-                    let fname = name.unwrap_or_else(|| src.file_name().unwrap().to_string_lossy().into_owned());
-                    items.push((fname, fs::read(&src).map_err(|e| e.to_string())?));
                 }
             } else {
                 let body = match text {
@@ -725,19 +856,37 @@ fn run() -> Result<(), String> {
                 Ok(())
             }
         }
-        Cmd::Describe { image, vlm_url, vlm_model, caption, force } => {
+        Cmd::Describe { images, vlm_url, vlm_model, caption, force } => {
             if let Some(base) = rurl {
-                let resp: serde_json::Value = ureq::post(&format!("{base}/v1/describe"))
-                    .send_json(serde_json::json!({"image_path": image.to_string_lossy(), "caption": caption}))
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r.into_json().map_err(|e| e.to_string()))?;
-                println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+                if images.len() > 1 {
+                    let paths: Vec<String> = images.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                    let resp: serde_json::Value = ureq::post(&format!("{base}/v1/describe"))
+                        .send_json(serde_json::json!({"image_paths": paths, "caption": caption}))
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
+                    println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+                } else {
+                    let resp: serde_json::Value = ureq::post(&format!("{base}/v1/describe"))
+                        .send_json(serde_json::json!({"image_path": images[0].to_string_lossy(), "caption": caption}))
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
+                    println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+                }
                 Ok(())
             } else {
                 let url = vlm_url.unwrap_or(cfg.vlm.base_url);
                 let model = vlm_model.unwrap_or(cfg.vlm.model);
-                let rec = describe_image_lazy(&image, &url, &model, &caption, force)?;
-                println!("{}", serde_json::to_string_pretty(&rec).unwrap());
+                let mut out = Vec::new();
+                for img in &images {
+                    out.push(describe_image_lazy(img, &url, &model, &caption, force)?);
+                }
+                if out.len() == 1 {
+                    println!("{}", serde_json::to_string_pretty(&out[0]).unwrap());
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({"items": out})).unwrap());
+                }
                 Ok(())
             }
         }
