@@ -187,6 +187,31 @@ fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     }
 }
 
+fn read_text_maybe_zst(path: &Path) -> Result<String, String> {
+    if path.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("zst")).unwrap_or(false) {
+        let f = fs::File::open(path).map_err(|e| format!("open error: {e}"))?;
+        let mut dec = zstd::stream::read::Decoder::new(f).map_err(|e| format!("zstd error: {e}"))?;
+        let mut s = String::new();
+        dec.read_to_string(&mut s).map_err(|e| format!("zstd read error: {e}"))?;
+        Ok(s)
+    } else {
+        fs::read_to_string(path).map_err(|e| format!("read error: {e}"))
+    }
+}
+
+fn is_searchable_file(p: &Path) -> bool {
+    let ext = p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("md" | "csv" | "txt") => true,
+        Some("zst") => {
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let inner = Path::new(stem).extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase());
+            matches!(inner.as_deref(), Some("md" | "csv" | "txt"))
+        }
+        _ => false,
+    }
+}
+
 fn local_grep(
     md_root: &Path,
     pattern: &str,
@@ -212,19 +237,14 @@ fn local_grep(
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
-        .filter(|p| {
-            matches!(
-                p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
-                Some("md" | "csv" | "txt")
-            )
-        })
+        .filter(|p| is_searchable_file(p))
         .collect();
 
     let mut hits: Vec<String> = files
         .par_iter()
         .flat_map_iter(|file| {
             let mut local = Vec::new();
-            let Ok(content) = fs::read_to_string(file) else {
+            let Ok(content) = read_text_maybe_zst(file) else {
                 return local;
             };
             let rel = file
@@ -265,7 +285,7 @@ fn local_grep(
 
 fn local_read(md_root: &Path, rel: &str, start: usize, end: usize) -> Result<serde_json::Value, String> {
     let p = safe_join(md_root, rel)?;
-    let content = fs::read_to_string(&p).map_err(|e| format!("read error: {e}"))?;
+    let content = read_text_maybe_zst(&p)?;
     let all: Vec<&str> = content.lines().collect();
     let total = all.len();
     let s = start.max(1);

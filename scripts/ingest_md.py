@@ -15,14 +15,18 @@ EXTS = {".pdf", ".html", ".htm", ".docx", ".pptx", ".xlsx", ".csv", ".md"}
 PRIO = {"feedback": 3.0, "internal": 2.0, "docs": 1.0, "src": 1.0}
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
     """NFS-safe write: write temp file in same dir, fsync, then atomic os.replace()."""
     tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(text)
+    with tmp.open("wb") as fh:
+        fh.write(data)
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    _atomic_write_bytes(path, text.encode("utf-8"))
 
 
 @contextmanager
@@ -47,7 +51,9 @@ def _nfs_lock(md_root: Path, timeout_s: float = 30.0):
             pass
 
 
-def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver: str, ocr: bool) -> None:
+def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver: str, ocr: bool, compress: bool = True) -> None:
+    import zstandard as zstd
+
     md_root.mkdir(parents=True, exist_ok=True)
     with _nfs_lock(md_root):
         state_p = md_root / ".state.json"
@@ -57,11 +63,12 @@ def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver:
         pdf_opts = PdfPipelineOptions(do_ocr=ocr, do_table_structure=True, generate_picture_images=True)
         pdf_opts.table_structure_options.mode = TableFormerMode.FAST
         conv = None
+        cctx = zstd.ZstdCompressor(level=3) if compress else None
 
         for f in files:
             rel_in = f.name if src.is_file() else f.relative_to(src).as_posix()
             sub = Path(cat) / rel_in if cat in ("feedback", "internal") else Path(cat) / vendor / tool / ver / rel_in
-            out_md = (md_root / sub).with_suffix(".md")
+            out_md = (md_root / sub).with_suffix(".md.zst" if compress else ".md")
             sha = hashlib.sha256(f.read_bytes()).hexdigest()
             key = out_md.relative_to(md_root).as_posix()
             if state.get(key, {}).get("sha") == sha and out_md.is_file():
@@ -78,7 +85,7 @@ def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver:
                 for i, pic in enumerate(getattr(doc, "pictures", []) or [], 1):
                     img = pic.get_image(doc) if hasattr(pic, "get_image") else None
                     if img and img.size[0] >= 96 and img.size[1] >= 96:
-                        adir = out_md.parent / f"{out_md.stem}_assets"
+                        adir = out_md.parent / f"{f.stem}_assets"
                         adir.mkdir(parents=True, exist_ok=True)
                         img.save(adir / f"fig_{i:03d}.png", format="PNG")
                         cap = (pic.caption_text(doc) if hasattr(pic, "caption_text") else "") or ""
@@ -86,9 +93,12 @@ def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver:
                 if figs:
                     text += "\n\n## Figures\n" + "\n".join(figs) + "\n"
 
-            _atomic_write(out_md, text)
+            if cctx is not None:
+                _atomic_write_bytes(out_md, cctx.compress(text.encode("utf-8")))
+            else:
+                _atomic_write(out_md, text)
             heads = [m.group(2).strip() for l in text.splitlines() if (m := re.match(r"^(#{1,3})\s+(.+)$", l.strip()))]
-            state[key] = {"sha": sha, "cat": cat, "vendor": vendor, "tool": tool, "ver": ver, "title": (heads[0] if heads else out_md.stem)[:100], "heads": " | ".join(heads[:8])}
+            state[key] = {"sha": sha, "cat": cat, "vendor": vendor, "tool": tool, "ver": ver, "title": (heads[0] if heads else f.stem)[:100], "heads": " | ".join(heads[:8])}
             print(f"converted: {key}")
 
         _atomic_write(state_p, json.dumps(state, indent=2))
@@ -107,5 +117,6 @@ if __name__ == "__main__":
     ap.add_argument("--tool", default="general")
     ap.add_argument("--version", default="latest")
     ap.add_argument("--ocr", action="store_true")
+    ap.add_argument("--no-compress", action="store_true", help="Write plain .md instead of .md.zst")
     a = ap.parse_args()
-    convert_all(a.source, a.md, a.category, a.vendor, a.tool, a.version, a.ocr)
+    convert_all(a.source, a.md, a.category, a.vendor, a.tool, a.version, a.ocr, compress=not a.no_compress)

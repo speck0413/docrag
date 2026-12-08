@@ -20,6 +20,7 @@ tiny_http = "0.12"
 toml = "0.8"
 ureq = { version = "2.10", default-features = false, features = ["json", "tls"] }
 walkdir = "2.5"
+zstd = "0.13"
 
 [profile.release]
 lto = true
