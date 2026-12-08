@@ -18,3 +18,9 @@ All technical documentation has been converted to canonical Markdown under `corp
    - Read full sections with `sed -n '<start>,<end>p' <file>`
 3. **Multi-hop questions**: Follow cross-references across articles (PHP pages, Rust chapters, datasheet tables, XLSX/CSV/DOCX/PPTX specs, internal memos, feedback notes) until every part of the question is verified.
 4. **Grounded citations are mandatory**: Every factual claim must cite the exact Markdown file path and line range, e.g. `[docs/ti/ads1115/latest/ads1115.md:412-430]`. Never guess or rely on memory when the docs are present.
+5. **Submit custom/discovered documentation**: Publish API dumps (e.g. `.NET` XML docs, OpenAPI, generated specs), files, folders, or inline notes so they are converted and immediately greppable:
+   ```bash
+   uv run docrag submit ./path/to/api-docs --vendor acme --tool dotnet-sdk --version 8.0
+   echo "# API Note..." | uv run docrag submit --name OrderService.md --vendor acme --tool dotnet-sdk --version 8.0
+   ```
+   (Supports `--category docs|src|internal|feedback`; automatically uploads to `server_url` when `mode = "remote"` in `docrag.toml`.)

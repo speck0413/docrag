@@ -110,6 +110,20 @@ def main(argv: list[str] | None = None) -> int:
     p_srv.add_argument("--vlm-url", default=None)
     p_srv.add_argument("--vlm-model", default=None)
 
+    p_sub = sub.add_parser("submit", help="Submit custom docs (file, folder, --text, or stdin) so they are immediately greppable/searchable")
+    p_sub.add_argument("source", nargs="?", type=Path, default=None, help="File or directory to submit (omit to read --text or stdin)")
+    p_sub.add_argument("--name", default=None, help="Filename when submitting --text or stdin (e.g. OrderService.md)")
+    p_sub.add_argument("--text", default=None, help="Inline Markdown/text content to submit")
+    p_sub.add_argument("--category", default="docs", choices=["docs", "src", "internal", "feedback"])
+    p_sub.add_argument("--vendor", default="custom")
+    p_sub.add_argument("--tool", default="general")
+    p_sub.add_argument("--version", default="latest")
+    p_sub.add_argument("--user", default="agent")
+    p_sub.add_argument("--raw", type=Path, default=Path("corpus/raw"))
+    p_sub.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_sub.add_argument("--db", type=Path, default=Path("corpus/.lancedb"))
+    p_sub.add_argument("--reindex", action="store_true", help="Also refresh LanceDB index if present")
+
     args = parser.parse_args(argv)
     cfg = _load_cfg(args.config)
     remote_url = cfg.get("server_url", "") if cfg.get("mode") == "remote" else ""
@@ -232,6 +246,68 @@ def main(argv: list[str] | None = None) -> int:
             vlm_url=args.vlm_url or vlm_cfg.get("base_url"),
             vlm_model=args.vlm_model or vlm_cfg.get("model"),
         )
+        return 0
+
+    if args.cmd == "submit":
+        import base64
+        import shutil
+
+        files_to_submit: list[tuple[str, bytes]] = []
+        if args.source is not None:
+            if args.source.is_dir():
+                for p in sorted(args.source.rglob("*")):
+                    if p.is_file():
+                        files_to_submit.append((p.relative_to(args.source).as_posix(), p.read_bytes()))
+            elif args.source.is_file():
+                files_to_submit.append((args.name or args.source.name, args.source.read_bytes()))
+            else:
+                print(f"Source not found: {args.source}", file=sys.stderr)
+                return 1
+        else:
+            raw_text = args.text if args.text is not None else sys.stdin.read()
+            if not raw_text.strip():
+                print("Provide a source path, --text, or pipe content on stdin", file=sys.stderr)
+                return 1
+            fname = args.name or "submitted.md"
+            files_to_submit.append((fname, raw_text.encode("utf-8")))
+
+        if remote_url:
+            uploaded = []
+            for rel_name, data in files_to_submit:
+                res = _remote_post(
+                    remote_url,
+                    "/v1/upload",
+                    {
+                        "user": args.user,
+                        "category": args.category,
+                        "vendor": args.vendor,
+                        "tool": args.tool,
+                        "version": args.version,
+                        "filename": Path(rel_name).name,
+                        "content_b64": base64.b64encode(data).decode("ascii"),
+                    },
+                )
+                uploaded.append(res)
+            print(json.dumps({"mode": "remote", "submitted": len(uploaded), "results": uploaded}, indent=2))
+            return 0
+
+        if args.category in ("feedback", "internal"):
+            base_dest = args.raw / args.category
+        else:
+            base_dest = args.raw / args.category / args.vendor / args.tool / args.version
+
+        written: list[str] = []
+        for rel_name, data in files_to_submit:
+            dest = base_dest / rel_name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            written.append(str(dest.relative_to(args.raw)))
+
+        stats = convert_corpus(args.raw, args.md)
+        reindexed = None
+        if args.reindex and args.db.is_dir():
+            reindexed = build_index(args.md, args.db)
+        print(json.dumps({"mode": "local", "written": written, "convert": stats.__dict__, "reindexed": reindexed}, indent=2))
         return 0
 
     return 0
