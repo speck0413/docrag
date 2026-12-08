@@ -1,0 +1,241 @@
+"""Thin CLI for docrag — supports local Markdown/Bash + optional LanceDB + config file."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+from .embed import DEFAULT_EMBED_MODEL
+from .ingest import convert_corpus
+from .server import run_server
+from .store import build_index, export_snapshot, restore_snapshot, search_index
+from .vision import describe_image_lazy
+
+
+def _load_cfg(cfg_path: Path | None) -> dict:
+    p = cfg_path or Path("docrag.toml")
+    if p.is_file():
+        with p.open("rb") as f:
+            return tomllib.load(f)
+    return {}
+
+
+def _remote_post(server_url: str, path: str, payload: dict) -> dict:
+    import urllib.request
+
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        server_url.rstrip("/") + path,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _remote_get(server_url: str, path: str) -> dict:
+    import urllib.request
+
+    with urllib.request.urlopen(server_url.rstrip("/") + path, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="docrag", description="Docling v2 + MD/Bash + LanceDB")
+    parser.add_argument("--config", type=Path, default=None, help="Path to docrag.toml")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_conv = sub.add_parser("convert", help="Convert raw docs -> canonical md/ + extracted PNGs")
+    p_conv.add_argument("--raw", type=Path, default=Path("corpus/raw"))
+    p_conv.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_conv.add_argument("--force", action="store_true")
+    p_conv.add_argument("--ocr", action="store_true")
+    p_conv.add_argument("--vlm-url", default=None)
+    p_conv.add_argument("--vlm-model", default=None)
+    p_conv.add_argument("--glob", default=None)
+
+    p_idx = sub.add_parser("index", help="Build LanceDB hybrid index from canonical md/")
+    p_idx.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_idx.add_argument("--db", type=Path, default=Path("corpus/.lancedb"))
+    p_idx.add_argument("--model", default=DEFAULT_EMBED_MODEL)
+
+    p_srch = sub.add_parser("search", help="Hybrid search over LanceDB (supports batch queries)")
+    p_srch.add_argument("queries", nargs="+")
+    p_srch.add_argument("--db", type=Path, default=Path("corpus/.lancedb"))
+    p_srch.add_argument("-k", "--top-k", type=int, default=8)
+    p_srch.add_argument("--vendor", default=None)
+    p_srch.add_argument("--tool", default=None)
+    p_srch.add_argument("--version", default=None)
+    p_srch.add_argument("--category", default=None)
+    p_srch.add_argument("--bm25-only", action="store_true")
+    p_srch.add_argument("--json", action="store_true")
+
+    p_grep = sub.add_parser("grep", help="Scoped ripgrep over canonical md/ (remote-ready shape)")
+    p_grep.add_argument("pattern")
+    p_grep.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_grep.add_argument("--vendor", default=None)
+    p_grep.add_argument("--tool", default=None)
+    p_grep.add_argument("-n", "--max-count", type=int, default=30)
+
+    p_src = sub.add_parser("sources", help="List indexed corpora from manifest.tsv")
+    p_src.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_src.add_argument("--json", action="store_true")
+
+    p_exp = sub.add_parser("export", help="Compact and export single-file .tar.zst snapshot")
+    p_exp.add_argument("--db", type=Path, default=Path("corpus/.lancedb"))
+    p_exp.add_argument("-o", "--out", type=Path, required=True)
+
+    p_res = sub.add_parser("restore", help="Verify and atomically restore .tar.zst snapshot")
+    p_res.add_argument("snapshot", type=Path)
+    p_res.add_argument("--db", type=Path, default=Path("corpus/.lancedb"))
+
+    p_desc = sub.add_parser("describe", help="Lazy-transcribe an extracted figure PNG via VLM (cached)")
+    p_desc.add_argument("image", type=Path)
+    p_desc.add_argument("--vlm-url", default=None)
+    p_desc.add_argument("--vlm-model", default=None)
+    p_desc.add_argument("--caption", default="")
+    p_desc.add_argument("--force", action="store_true")
+
+    p_srv = sub.add_parser("serve", help="Run collaborative multi-user HTTP server (remote grep/search/upload)")
+    p_srv.add_argument("--raw", type=Path, default=Path("corpus/raw"))
+    p_srv.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_srv.add_argument("--db", type=Path, default=Path("corpus/.lancedb"))
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8321)
+    p_srv.add_argument("--vlm-url", default=None)
+    p_srv.add_argument("--vlm-model", default=None)
+
+    args = parser.parse_args(argv)
+    cfg = _load_cfg(args.config)
+    remote_url = cfg.get("server_url", "") if cfg.get("mode") == "remote" else ""
+
+    if args.cmd == "convert":
+        stats = convert_corpus(
+            args.raw,
+            args.md,
+            force=args.force,
+            do_ocr=args.ocr,
+            vlm_url=args.vlm_url,
+            vlm_model=args.vlm_model,
+            include_glob=args.glob,
+        )
+        print(json.dumps(stats.__dict__, indent=2))
+        return 0
+
+    if args.cmd == "index":
+        meta = build_index(args.md, args.db, embed_model=args.model)
+        print(json.dumps(meta, indent=2))
+        return 0
+
+    if args.cmd == "search":
+        out = [
+            {
+                "query": q,
+                "hits": search_index(
+                    args.db,
+                    q,
+                    top_k=args.top_k,
+                    vendor=args.vendor,
+                    tool=args.tool,
+                    version=args.version,
+                    category=args.category,
+                    bm25_only=args.bm25_only,
+                ),
+            }
+            for q in args.queries
+        ]
+        if args.json:
+            print(json.dumps(out, indent=2))
+        else:
+            for item in out:
+                print(f"=== {item['query']} ===")
+                for h in item["hits"]:
+                    print(
+                        f"[{h['cite']}] ({h['score']}) {h['md_path']}:{h['lines']} | {h['locator']}"
+                    )
+                    print(f"    {h['snippet'][:180].replace(chr(10), ' ')}")
+        return 0
+
+    if args.cmd == "grep":
+        import shutil
+
+        target = args.md
+        if args.vendor:
+            target = target / "docs" / args.vendor
+            if args.tool:
+                target = target / args.tool
+        if shutil.which("rg"):
+            cmd = ["rg", "-n", "-i", "--max-count", "5", args.pattern, str(target)]
+        else:
+            cmd = ["grep", "-rnEi", "-m", "5", "--include=*.md", args.pattern, str(target)]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        lines = res.stdout.splitlines()[: args.max_count]
+        print("\n".join(lines))
+        return 0
+
+    if args.cmd == "sources":
+        mpath = args.md / "manifest.tsv"
+        if not mpath.is_file():
+            print("No manifest.tsv found", file=sys.stderr)
+            return 1
+        counts: dict[tuple[str, str, str, str], int] = {}
+        for row in mpath.read_text(encoding="utf-8").splitlines()[1:]:
+            p = row.split("\t")
+            if len(p) >= 6:
+                key = (p[2], p[3], p[4], p[5])
+                counts[key] = counts.get(key, 0) + 1
+        items = [
+            {"category": k[0], "vendor": k[1], "tool": k[2], "version": k[3], "docs": v}
+            for k, v in sorted(counts.items())
+        ]
+        if args.json:
+            print(json.dumps(items, indent=2))
+        else:
+            for it in items:
+                print(f"{it['category']:10s} {it['vendor']}/{it['tool']}/{it['version']} ({it['docs']} docs)")
+        return 0
+
+    if args.cmd == "export":
+        print(json.dumps(export_snapshot(args.db, args.out), indent=2))
+        return 0
+
+    if args.cmd == "restore":
+        print(json.dumps(restore_snapshot(args.snapshot, args.db), indent=2))
+        return 0
+
+    if args.cmd == "describe":
+        if remote_url:
+            print(json.dumps(_remote_post(remote_url, "/v1/describe", {"image_path": str(args.image), "caption": args.caption}), indent=2))
+            return 0
+        vlm_cfg = cfg.get("vlm", {})
+        vlm_url = args.vlm_url or vlm_cfg.get("base_url")
+        vlm_model = args.vlm_model or vlm_cfg.get("model")
+        if not vlm_url or not vlm_model:
+            print("Provide --vlm-url and --vlm-model (or set [vlm] in docrag.toml)", file=sys.stderr)
+            return 1
+        print(json.dumps(describe_image_lazy(args.image, base_url=vlm_url, model=vlm_model, caption=args.caption, force=args.force), indent=2))
+        return 0
+
+    if args.cmd == "serve":
+        vlm_cfg = cfg.get("vlm", {})
+        run_server(
+            args.raw,
+            args.md,
+            args.db,
+            host=args.host,
+            port=args.port,
+            vlm_url=args.vlm_url or vlm_cfg.get("base_url"),
+            vlm_model=args.vlm_model or vlm_cfg.get("model"),
+        )
+        return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

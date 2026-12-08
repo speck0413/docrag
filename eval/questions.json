@@ -1,0 +1,147 @@
+[
+  {
+    "id": "Q1_hw_sn003",
+    "category": "cross-format+priority",
+    "hops": 5,
+    "question": "On ACME Sensor-Board Rev2, board SN-003 from LOT42 failed characterization. Identify the failing RefDes and part, the observed vs expected 7-bit I2C addresses, why the observed address occurs according to the vendor datasheet, what physical rework is required, and whether firmware should be modified to accept the observed address. Cite every source file used.",
+    "required_facts": [
+      {"id": "refdes_u11", "pattern": "U11"},
+      {"id": "part_ads1115", "pattern": "ADS1115"},
+      {"id": "obs_0x4a", "pattern": "0x4A"},
+      {"id": "exp_0x4b", "pattern": "0x4B"},
+      {"id": "addr_sda_vs_scl", "pattern": "SDA.*SCL|SCL.*SDA"},
+      {"id": "rework_r44", "pattern": "R44"},
+      {"id": "no_fw_change", "pattern": "not.*(change|modify).*firmware|do not.*firmware|rework.*instead"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q2_hw_bringup",
+    "category": "cross-format+priority",
+    "hops": 7,
+    "question": "Prepare the Sensor-Board Rev2 I2C1 bring-up checklist by cross-referencing the board spec, review deck, test limits spreadsheet, internal memos, and TI datasheets: (1) U10 TMP102 7-bit I2C address and temperature resolution mode, (2) U11 ADS1115 7-bit I2C address, LSB step size at the configured PGA setting, and maximum conversion-time guardband, and (3) the currently mandated I2C1 pull-up resistor value under engineering policy. Cite every source file.",
+    "required_facts": [
+      {"id": "tmp102_0x49", "pattern": "0x49|1001001"},
+      {"id": "tmp102_13bit", "pattern": "13-?bit|Extended Mode"},
+      {"id": "ads1115_0x4b", "pattern": "0x4B|1001011"},
+      {"id": "ads1115_lsb", "pattern": "62\\.5"},
+      {"id": "ads1115_conv_time", "pattern": "8\\.6\\s*ms"},
+      {"id": "pullup_2k2", "pattern": "2\\.2\\s*k"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q3_img_pinout",
+    "category": "image-locked",
+    "hops": 3,
+    "question": "Using the datasheet diagrams/figures, give the exact pin numbers for SCL, SDA, ALERT, and ADD0 on the TMP102 6-pin package, and for ADDR, ALERT/RDY, AIN0, AIN1, SDA, and SCL on the ADS1115 DYN/DGS 10-pin package. Also state the pull-up resistor value drawn in the TMP102 Simplified Schematic figure. Cite the datasheet files.",
+    "required_facts": [
+      {"id": "tmp_scl_1", "pattern": "(Pin\\s*1[^\\n]{0,20}SCL|SCL[^\\n]{0,20}Pin\\s*1)"},
+      {"id": "tmp_alert_3", "pattern": "(Pin\\s*3[^\\n]{0,20}ALERT|ALERT[^\\n]{0,20}Pin\\s*3)"},
+      {"id": "tmp_add0_4", "pattern": "(Pin\\s*4[^\\n]{0,20}ADD0|ADD0[^\\n]{0,20}Pin\\s*4)"},
+      {"id": "tmp_sda_6", "pattern": "(Pin\\s*6[^\\n]{0,20}SDA|SDA[^\\n]{0,20}Pin\\s*6)"},
+      {"id": "ads_addr_1", "pattern": "(Pin\\s*1[^\\n]{0,20}ADDR|ADDR[^\\n]{0,20}Pin\\s*1|\\|\\s*1\\s*\\|\\s*ADDR)"},
+      {"id": "ads_scl_10", "pattern": "(Pin\\s*10[^\\n]{0,20}SCL|SCL[^\\n]{0,20}Pin\\s*10|\\|\\s*10\\s*\\|\\s*SCL)"},
+      {"id": "tmp_schem_6k", "pattern": "6\\s*k"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q4_img_curves",
+    "category": "image-locked",
+    "hops": 2,
+    "question": "From the datasheet characteristic figures (graphs), report: (1) the three VDD supply voltage curves shown in ADS1115 Figure 5-2 (Operating Current vs Temperature), (2) the full-scale range (FSR) curve labels in ADS1115 Figure 5-8 (INL vs Supply Voltage), and (3) the two supply voltage curves and conversion-rate note in TMP102 Figure 5-1 (Average Quiescent Current vs Temperature). Cite the datasheet files.",
+    "required_facts": [
+      {"id": "ads_vdd_curves", "pattern": "2\\s*V.*3\\.3\\s*V.*5\\s*V"},
+      {"id": "ads_inl_fsr", "pattern": "6\\.144.*2\\.048.*0\\.512"},
+      {"id": "tmp_iq_1v4_3v6", "pattern": "1\\.4\\s*V.*3\\.6\\s*V"},
+      {"id": "tmp_iq_4sps", "pattern": "Four conversions per second|4\\s*conversions per second"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q5_php_session",
+    "category": "php-multihop",
+    "hops": 7,
+    "question": "The Sensor-Board Rev2 telemetry portal runs PHP 8.4 and requires session hardening. Cross-reference the review deck and the PHP 8.4 manual to explain: (1) which three session INI settings the deck mandates, (2) what each of `session.use_strict_mode`, `session.cookie_httponly`, `session.cookie_secure`, and `session.cookie_samesite` controls, and (3) what `session_regenerate_id()`'s `$delete_old_session` parameter defaults to and why session ID regeneration helps prevent session fixation. Cite every source file.",
+    "required_facts": [
+      {"id": "ini_strict", "pattern": "session\\.use_strict_mode"},
+      {"id": "ini_httponly", "pattern": "session\\.cookie_httponly"},
+      {"id": "ini_secure", "pattern": "session\\.cookie_secure"},
+      {"id": "ini_samesite", "pattern": "session\\.cookie_samesite"},
+      {"id": "regen_default_false", "pattern": "delete_old_session[^\\n]{0,80}false|defaults? to[^\\n]{0,30}false"},
+      {"id": "fixation", "pattern": "fixation"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q6_php_pdo_err",
+    "category": "php-multihop",
+    "hops": 6,
+    "question": "Cross-reference the PHP 8.4 PDO and Error Handling manual pages to answer: (1) what is PDO's default error mode as of PHP 8.0.0, (2) what standard error code format PDO uses, (3) what transaction mode PDO starts in before `beginTransaction()` is called, and (4) list at least four PHP error level constants that CANNOT be handled by a user-defined function registered via `set_error_handler()`. Cite every source file.",
+    "required_facts": [
+      {"id": "pdo_exception", "pattern": "ERRMODE_EXCEPTION"},
+      {"id": "sqlstate", "pattern": "SQLSTATE"},
+      {"id": "autocommit", "pattern": "auto-?commit"},
+      {"id": "e_error", "pattern": "E_ERROR"},
+      {"id": "e_parse", "pattern": "E_PARSE"},
+      {"id": "e_core_compile", "pattern": "E_CORE_ERROR|E_COMPILE_ERROR"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q7_rust_concurrency",
+    "category": "rust-multihop",
+    "hops": 7,
+    "question": "Cross-reference the Rust Book chapters on smart pointers and fearless concurrency to explain: (1) why `Rc<T>` is not safe to share across threads, (2) which atomic reference-counted type replaces it for multithreading, (3) which interior-mutability synchronization type pairs with it to mutate shared data across threads, and (4) the exact distinction between the `Send` and `Sync` marker traits. Cite every Rust Book chapter file used.",
+    "required_facts": [
+      {"id": "rc_not_send", "pattern": "Rc<T>.*(not|doesn't|does not).*(Send|thread|atomic)"},
+      {"id": "arc_type", "pattern": "Arc<T>|Arc"},
+      {"id": "mutex_type", "pattern": "Mutex<T>|Mutex"},
+      {"id": "send_trait", "pattern": "Send.*(ownership|transfer)"},
+      {"id": "sync_trait", "pattern": "Sync.*(reference|multiple threads)"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q8_rust_errors",
+    "category": "rust-multihop",
+    "hops": 5,
+    "question": "Cross-reference the Rust Book chapters on error handling to explain: (1) the distinction between `panic!` and `Result<T, E>`, (2) what `panic = 'abort'` in `Cargo.toml` changes compared to unwinding, (3) how the `?` operator converts error types using a standard trait, and (4) what return type allows using `?` directly inside `main()`. Cite every Rust Book chapter file used.",
+    "required_facts": [
+      {"id": "panic_vs_result", "pattern": "unrecoverable.*recoverable|recoverable.*unrecoverable"},
+      {"id": "abort_no_unwind", "pattern": "abort.*(unwind|smaller|OS|clean)"},
+      {"id": "from_trait", "pattern": "From\\s+trait|`From`"},
+      {"id": "box_dyn_error", "pattern": "Box<dyn\\s+Error>"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q9_semantic_symptom",
+    "category": "semantic-gap",
+    "hops": 5,
+    "question": "A colleague reported that a production board failed characterization because a jumper resistor was soldered to the wrong serial bus line, causing the analog converter to show up at the wrong bus ID, and also asked what pull-up resistance engineering recently changed the fast-mode bus to for capacitive rise-time margin. Give the exact board serial number, jumper designator, wrong vs right bus IDs, and the updated pull-up resistance. Cite every source file.",
+    "required_facts": [
+      {"id": "sn003", "pattern": "SN-003"},
+      {"id": "r44", "pattern": "R44"},
+      {"id": "addr_4a_4b", "pattern": "0x4A.*0x4B|0x4B.*0x4A"},
+      {"id": "pullup_2k2", "pattern": "2\\.2\\s*k"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "Q10_php_deep_chain",
+    "category": "php-multihop",
+    "hops": 8,
+    "question": "Design a PHP 8.4 JSON login endpoint by cross-referencing the PHP manual pages on `php://` streams, JSON encoding/decoding, password hashing/verification, and cookies: (1) which `php://` stream reads the raw HTTP request body, (2) what exception `json_decode()` throws in PHP 8.0+ if `depth` is out of range and what `associative=true` returns, (3) what three Argon2 option keys `password_hash()` supports and why `password_verify()` is safe against timing attacks, and (4) which RFC is the normative reference for `setcookie()` and when cookies must be sent relative to output. Cite every source file.",
+    "required_facts": [
+      {"id": "php_input", "pattern": "php://input"},
+      {"id": "valueerror", "pattern": "ValueError"},
+      {"id": "assoc_array", "pattern": "associative\\s+array"},
+      {"id": "argon2_opts", "pattern": "memory_cost.*time_cost.*threads|time_cost.*memory_cost.*threads"},
+      {"id": "timing_safe", "pattern": "timing\\s+attack"},
+      {"id": "rfc6265", "pattern": "RFC\\s*6265"}
+    ],
+    "forbidden_traps": []
+  }
+]

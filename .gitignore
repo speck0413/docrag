@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+corpus/
+corpus_large/
+eval/results*.json
+.pytest_cache/
+dist/
+*.egg-info/
+*.tar.zst
+*.sha256

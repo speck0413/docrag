@@ -1,0 +1,52 @@
+# docling-rag: Head-to-Head Benchmark & Architecture Report (2026-12-08)
+
+## Question
+1. Can Docling v2 + embedded LanceDB (or Docling v2 Markdown + Bash `grep` alone, with **no database**) achieve **>90% accuracy** on multi-hop technical documentation questions (up to 8+ cross-referenced articles, priority overrides, semantic-gap symptoms, and image-locked datasheet facts) using cheap models (`qwen4-35b-a3b` on `homeai` and Claude Haiku)?
+2. What is the real storage footprint (with `zstd` compression), hardware class requirement (ThinkPad X1 Carbon Gen 13), and multi-user collaborative architecture that fits naturally into **Prism**?
+
+## Corpus & Ingestion Measurements
+
+### 1. Multi-Format Eval Corpus (317 docs across 7 formats)
+- **HTML**: 197 interrelated PHP 8.4 manual pages (3.1 MB raw → 1.4 MB MD)
+- **PDF**: TI `tmp102.pdf` (1.1 MB) + TI `ads1115.pdf` (2.6 MB) — 66 figures extracted, 51 transcribed via `qwen4-35b-a3b` VLM on `homeai`
+- **Markdown**: 112 Rust Book chapters (1.5 MB)
+- **Office / Tabular**: `.docx`, `.pptx`, `.xlsx`, `.csv` + `internal/` (priority 2.0) + `feedback/` (priority 3.0)
+- **Footprint**:
+  - `corpus/raw`: **8.3 MB** (7.55 MB actual)
+  - `corpus/md`: **6.2 MB** (**2.45 MB** Markdown text + **2.62 MB** extracted PNGs = **0.67× raw**)
+  - `corpus/.lancedb`: **7.2 MB** (2,567 chunks × 384d `BAAI/bge-small-en-v1.5` ONNX, built in **91.0s** on 8 CPU threads)
+  - **`zstd-3` on Markdown**: 2.57 MB → **0.60 MB (4.25× smaller)**, compress **6.6 ms**, decompress **1.5 ms (1,748 MB/s)**
+  - Snapshot `export`/`restore` (`.tar.zst` + SHA-256 verification): passed round-trip.
+
+### 2. Large-Scale Stress Tests (~166 MB)
+- **Heavy Office/CSV (Docling v2, 12s total)**:
+  - `enterprise_bom_and_limits.xlsx` (8,000 rows, 3 sheets): 252.6 KB → 682.4 KB MD in **1.87s**
+  - `lot_characterization_50k.csv` (50,000 rows): 3.27 MB → 8.94 MB MD in **6.10s** *(note: keep large raw CSVs native/zstd rather than Markdown-padded tables)*
+  - `platform_rev3_master_spec.docx` (80 sections + register tables): 38.3 KB → 34.4 KB MD in **0.28s**
+  - `platform_rev3_qual_deck.pptx` (50 slides): 76.4 KB → 13.2 KB MD in **0.14s**
+- **Full PHP 8.4 Manual (11,926 HTML files, 155 MB)**:
+  - Plain GNU `grep -rnEi` across all 11,926 files: **0.568s** (Rust `rg` ~50–80 ms).
+- **650-page RP2040 Datasheet PDF (6.5 MB)**:
+  - Docling v2 `TableFormer` CPU conversion ran >5 min on 16-core Ryzen — confirming heavy multi-hundred-page PDF ingestion belongs on the central server, not a thin laptop.
+
+## Head-to-Head Eval Results (10 Multi-Hop Questions, 55 Audited Facts)
+
+*(All answers audited manually; initial regex false-negatives on `Q3_img_pinout` Markdown table formatting `| 1 | SCL |` were verified and confirmed correct.)*
+
+| Model | Arm | Audited Fact Accuracy | Avg Turns | Avg Wall | Avg Tokens / Cost |
+|---|---|---:|---:|---:|---:|
+| **Claude Haiku** | `bash-grep` (no DB) | **55/55 (100.0%)** | 7.6 | 24.4s | **$0.0125 / q** ($0.1254 total) |
+| **Claude Haiku** | `lancedb-hybrid` | **55/55 (100.0%)** | **5.8 (-24%)** | **22.1s (-9%)** | **$0.0103 / q (-18%)** ($0.1030 total) |
+| **`qwen4-35b-a3b`** (`homeai`) | `bash-grep` (no DB) | **55/55 (100.0%)** | 7.1 | 34.1s | **45,023 tok / q** ($0 local) |
+| **`qwen4-35b-a3b`** (`homeai`) | `lancedb-hybrid` | **55/55 (100.0%)** | **5.1 (-28%)** | **31.1s (-9%)** | 62,538 tok / q ($0 local) |
+
+## Key Findings (Facts)
+1. **A vector database is NOT required to clear >90% accuracy.** Both `qwen4-35b-a3b` and Claude Haiku achieved **100% (55/55) audited fact accuracy** using **Docling v2 Markdown + `manifest.tsv` + `grep`/`sed` alone** — including 5–8 hop chains, semantic-gap symptom queries (`Q9_semantic_symptom`), image-locked datasheet facts, and `feedback/` > `internal/` > `docs/` overrides.
+2. **What LanceDB actually buys you:** **24–28% fewer agent turns** and **~18% lower Haiku API cost** ($0.0103 vs $0.0125/q), at the expense of maintaining an embedding model + `.lancedb` index.
+3. **Two-layer image handling is essential:** Docling v2 extracts figures/pinouts/curves as PNGs, and `qwen4-35b-a3b` VLM transcription makes them searchable by `grep` and LanceDB. Crucially, `qwen4` misread a small `5kΩ` glyph in `tmp102_assets/fig_005.png` as `6 kΩ` — and **because we kept the PNG next to the Markdown**, Claude Haiku opened `fig_005.png` directly, caught the OCR error, cross-checked the prose (`5-kΩ`), and flagged the discrepancy.
+4. **Compression:** `zstd-3` compresses Docling Markdown **4.25×** at **1,748 MB/s** decompression — near-zero read overhead.
+
+## Recommended Production Shape (Prism Expansion)
+- **Thin static Rust client (`docrag` / `docrag.exe`, ~4 MB, zero Python/PyTorch)** configured by `docrag.toml` next to the skill (`mode = "local" | "remote"`, `server_url`, `user`).
+- **Central collaborative server** running Docling v2 + VLM transcription on a serialized upload queue, storing `zstd`-compressed canonical Markdown + extracted PNGs + `manifest.tsv` (and optional LanceDB index), exposing lock-free `GET /v1/manifest` (ETag polling), `POST /v1/grep` (remote `rg`), `POST /v1/search`, `GET /v1/read`, and `POST /v1/upload`.
+- **Laptop requirement (ThinkPad X1 Carbon Gen 13, 16 GB or 32 GB):** Effortless as a thin client (only runs the 4 MB `docrag.exe`); heavy PDF/VLM ingestion runs server-side.
