@@ -1,0 +1,74 @@
+[
+  {
+    "id": "B1_rp2040_audio_pipeline",
+    "category": "rp2040-50page-multihop",
+    "hops": 12,
+    "question": "Design an RP2040 real-time audio streaming pipeline (onboard ADC at 48 kHz via DMA ring buffer + PIO0 SM0 I2S output via DMA + SPI0 network transport). Cross-reference the 615-page RP2040 datasheet across DMA, DREQ, ADC, PIO, GPIO, and Interrupts to give: (1) total number of independent DMA channels and the exact CTRL_TRIG bitfield names for chaining, ring buffer size, and bus priority; (2) exact numeric DREQ values for DREQ_PIO0_TX0, DREQ_SPI0_TX, and DREQ_ADC; (3) ADC clock frequency (clk_adc), conversion duration in clk_adc cycles, and the ADC supply/reference pin name; (4) exact NVIC IRQ numbers for PIO0_IRQ_0, DMA_IRQ_0, SPI0_IRQ, and ADC_IRQ_FIFO; (5) PIO TX FIFO depth per state machine (normal and joined). Cite the exact RP2040 .md files and page numbers.",
+    "required_facts": [
+      {"id": "dma_12_ch", "pattern": "\\b12\\b.*channel|channel.*\\b12\\b"},
+      {"id": "ctrl_chain_ring_prio", "pattern": "CHAIN_TO.*RING_SIZE.*HIGH_PRIORITY|HIGH_PRIORITY.*CHAIN_TO|RING_SIZE.*CHAIN_TO"},
+      {"id": "dreq_pio0_0", "pattern": "DREQ_PIO0_TX0[^\\n]{0,20}\\b0\\b|\\b0\\b[^\\n]{0,20}DREQ_PIO0_TX0"},
+      {"id": "dreq_spi0_16", "pattern": "DREQ_SPI0_TX[^\\n]{0,20}\\b16\\b|\\b16\\b[^\\n]{0,20}DREQ_SPI0_TX"},
+      {"id": "dreq_adc_36", "pattern": "DREQ_ADC[^\\n]{0,20}\\b36\\b|\\b36\\b[^\\n]{0,20}DREQ_ADC"},
+      {"id": "adc_48mhz", "pattern": "48\\s*MHz"},
+      {"id": "adc_96_cyc", "pattern": "96\\s*cycles"},
+      {"id": "adc_avdd", "pattern": "ADC_AVDD"},
+      {"id": "irq_pio0_7", "pattern": "PIO0_IRQ_0[^\\n]{0,20}\\b7\\b|\\b7\\b[^\\n]{0,20}PIO0_IRQ_0"},
+      {"id": "irq_dma0_11", "pattern": "DMA_IRQ_0[^\\n]{0,20}\\b11\\b|\\b11\\b[^\\n]{0,20}DMA_IRQ_0"},
+      {"id": "irq_spi0_18", "pattern": "SPI0_IRQ[^\\n]{0,20}\\b18\\b|\\b18\\b[^\\n]{0,20}SPI0_IRQ"},
+      {"id": "irq_adc_22", "pattern": "ADC_IRQ_FIFO[^\\n]{0,20}\\b22\\b|\\b22\\b[^\\n]{0,20}ADC_IRQ_FIFO"},
+      {"id": "pio_fifo_4_8", "pattern": "\\b4\\b.*\\b8\\b"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "B2_php_12k_obscure_chain",
+    "category": "php-12k-multihop",
+    "hops": 10,
+    "question": "Audit a high-throughput PHP 8.4 worker pool across the 11,919-page PHP manual: (1) which two opcache php.ini directives configure preloading and the user when running as root, and what changeable mode do they have; (2) what flag constant passed to stream_wrapper_register() marks a protocol as URL-like; (3) what pcntl_fork() returns in the child process and on failure; (4) what exact exception class Fiber::suspend() throws if called outside a fiber; (5) what realpath_cache_size and realpath_cache_ttl default to in PHP 8.4; (6) what spl_autoload_register()'s $prepend parameter defaults to. Cite every PHP manual .md file used.",
+    "required_facts": [
+      {"id": "opcache_preload", "pattern": "opcache\\.preload"},
+      {"id": "opcache_preload_user", "pattern": "opcache\\.preload_user"},
+      {"id": "ini_system", "pattern": "INI_SYSTEM"},
+      {"id": "stream_is_url", "pattern": "STREAM_IS_URL"},
+      {"id": "pcntl_0_neg1", "pattern": "\\b0\\b.*-1|-1.*\\b0\\b"},
+      {"id": "fiber_error", "pattern": "FiberError"},
+      {"id": "realpath_4m", "pattern": "4M|4096K"},
+      {"id": "realpath_120", "pattern": "\\b120\\b"},
+      {"id": "spl_prepend_false", "pattern": "prepend[^\\n]{0,50}false|defaults? to[^\\n]{0,20}false"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "B3_enterprise_50k_needle",
+    "category": "enterprise-50k-needle",
+    "hops": 6,
+    "question": "A Lot LOT47 board failed characterization in our 50,000-row telemetry CSV with an address bridge fault. Cross-reference the 50,000-row CSV, the 80-section master spec DOCX, the 50-slide qualification PPTX, and the 8,000-row BOM/limits XLSX to report: (1) failing board serial number, RefDes, observed I2C address, and fault status; (2) ECO number, bridged component, and required rework target; (3) exact MPN and unit cost of that RefDes in the BOM; (4) TestID, parameter name, and max limit mandated by that ECO. Cite every source file.",
+    "required_facts": [
+      {"id": "sn_37421", "pattern": "SN-37421"},
+      {"id": "u11_0x4a", "pattern": "U11.*0x4A|0x4A.*U11"},
+      {"id": "fail_bridge", "pattern": "FAIL_ADDR_BRIDGE"},
+      {"id": "eco_19", "pattern": "ECO-2026-19"},
+      {"id": "r44_scl", "pattern": "R44.*SCL|SCL.*R44"},
+      {"id": "mpn_ads1115", "pattern": "ADS1115IDGSR"},
+      {"id": "cost_245", "pattern": "2\\.45"},
+      {"id": "t9999_slew", "pattern": "T9999.*VDDIO_Ramp_Max_Slew|VDDIO_Ramp_Max_Slew.*T9999"},
+      {"id": "max_1v2", "pattern": "1\\.2\\s*V/ms"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "B4_semantic_12k_needle",
+    "category": "semantic-12k-needle",
+    "hops": 6,
+    "question": "Without guessing, answer two cross-domain questions from our 11,948-document store: (A) On the Raspberry Pi microcontroller, what hardware mechanism lets a peripheral pace memory transfers automatically without CPU polling, how many independent transfer channels exist, and what bitfield gives a channel preferential scheduling on contention? (B) In PHP 8.4, which function registers a custom URI scheme handler for fopen() and which built-in class and static method pause a cooperative coroutine mid-execution? Cite every source file.",
+    "required_facts": [
+      {"id": "dreq_mech", "pattern": "DREQ"},
+      {"id": "dma_12", "pattern": "\\b12\\b"},
+      {"id": "high_prio", "pattern": "HIGH_PRIORITY"},
+      {"id": "stream_reg", "pattern": "stream_wrapper_register"},
+      {"id": "fiber_suspend", "pattern": "Fiber::suspend"}
+    ],
+    "forbidden_traps": []
+  }
+]
