@@ -47,6 +47,22 @@
 4. **Compression:** `zstd-3` compresses Docling Markdown **4.25×** at **1,748 MB/s** decompression — near-zero read overhead.
 
 ## Recommended Production Shape (Prism Expansion)
-- **Thin static Rust client (`docrag` / `docrag.exe`, ~4 MB, zero Python/PyTorch)** configured by `docrag.toml` next to the skill (`mode = "local" | "remote"`, `server_url`, `user`).
-- **Central collaborative server** running Docling v2 + VLM transcription on a serialized upload queue, storing `zstd`-compressed canonical Markdown + extracted PNGs + `manifest.tsv` (and optional LanceDB index), exposing lock-free `GET /v1/manifest` (ETag polling), `POST /v1/grep` (remote `rg`), `POST /v1/search`, `GET /v1/read`, and `POST /v1/upload`.
-- **Laptop requirement (ThinkPad X1 Carbon Gen 13, 16 GB or 32 GB):** Effortless as a thin client (only runs the 4 MB `docrag.exe`); heavy PDF/VLM ingestion runs server-side.
+- **100% Pure Rust binary (`docrag` / `docrag.exe`)**:
+  - **Linux**: `3.7 MB` stripped LTO binary; native parallel `rayon`+`regex` grep across all **11,948 docs (61 MB MD)** in **0.02s (20 ms)** (28× faster than GNU `grep`).
+  - **Windows 11 VM**: compiled cleanly (`docrag.exe`, **3.72 MB**, zero warnings, zero DLL/Python dependencies) and passed `serve` → `submit` → `sources` → `grep` → `read` over `127.0.0.1:18322` loopback.
+
+## 3-Model Remote Loopback Benchmark (`127.0.0.1:18321`, 11,948 Docs / 165 MB, 36 Facts)
+
+100% of every model's commands routed through `docrag --config docrag.remote.toml` over HTTP loopback (zero direct filesystem access):
+
+| Model | Arm | Facts (of 36) | Avg Turns | Avg Wall | Notes |
+|---|---|---:|---:|---:|---|
+| **Claude Haiku** | `remote-grep` (zero DB) | **33/36 (91.7%)** | 9.2 | 29.6s | Cleared >90% with zero DB |
+| **Claude Haiku** | `remote-lancedb` | **33/36 (91.7%)** | 10.2 | 28.6s | Identical accuracy |
+| **Gemini 4 Hydrogen (Low)** | `remote-grep` (zero DB) | **33/36 (91.7%)** | — | **14.2s** | **2× faster than Haiku**, zero DB |
+| **Gemini 4 Hydrogen (Low)** | `remote-lancedb` | **33/36 (91.7%)** | — | 16.9s | Slower than `remote-grep` |
+| **`qwen4-35b-a3b`** (`homeai`) | `remote-grep` (zero DB) | 21/36 (58.3%) | 9.2 | 40.2s | Hit 14-turn cap on 50-page `B1_rp2040` |
+| **`qwen4-35b-a3b`** (`homeai`) | `remote-lancedb` | **34/36 (94.4%)** | **6.0** | 45.8s | **13/13 (100%)** on 50-page `B1_rp2040` |
+
+*Operational takeaway:* On Claude Haiku and Gemini 4 Hydrogen, **pure remote grep (`docrag` Rust binary, zero DB) already clears >90% (91.7%) and is faster than LanceDB on Gemini (14.2s vs 16.9s)**. Local `qwen4-35b-a3b` hit our 14-turn cap on the 50-page 12-hop RP2040 question under `remote-grep` (needs either a higher turn cap or batched multi-pattern `docrag grep "p1" "p2" "p3"` so it can run 3–5 greps per turn!).
+
