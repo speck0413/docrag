@@ -75,15 +75,23 @@ def main(argv: list[str] | None = None) -> int:
     p_srch.add_argument("--bm25-only", action="store_true")
     p_srch.add_argument("--json", action="store_true")
 
-    p_grep = sub.add_parser("grep", help="Scoped ripgrep over canonical md/ (remote-ready shape)")
+    p_grep = sub.add_parser("grep", help="Scoped grep over canonical md/ (local or remote HTTP)")
     p_grep.add_argument("pattern")
     p_grep.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_grep.add_argument("--subdir", default="")
     p_grep.add_argument("--vendor", default=None)
     p_grep.add_argument("--tool", default=None)
     p_grep.add_argument("-n", "--max-count", type=int, default=30)
 
-    p_src = sub.add_parser("sources", help="List indexed corpora from manifest.tsv")
+    p_read = sub.add_parser("read", help="Read a line range from a document under md/ (local or remote HTTP)")
+    p_read.add_argument("path", help="Relative md_path (e.g. docs/rpi/rp2040/latest/rp2040_p001_025.md)")
+    p_read.add_argument("--start", type=int, default=1)
+    p_read.add_argument("--end", type=int, default=120)
+    p_read.add_argument("--md", type=Path, default=Path("corpus/md"))
+
+    p_src = sub.add_parser("sources", help="List indexed corpora from manifest.tsv (local or remote HTTP)")
     p_src.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_src.add_argument("--filter", default="", help="Optional substring filter over manifest rows")
     p_src.add_argument("--json", action="store_true")
 
     p_exp = sub.add_parser("export", help="Compact and export single-file .tar.zst snapshot")
@@ -147,22 +155,38 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "search":
-        out = [
-            {
-                "query": q,
-                "hits": search_index(
-                    args.db,
-                    q,
-                    top_k=args.top_k,
-                    vendor=args.vendor,
-                    tool=args.tool,
-                    version=args.version,
-                    category=args.category,
-                    bm25_only=args.bm25_only,
-                ),
-            }
-            for q in args.queries
-        ]
+        if remote_url:
+            resp = _remote_post(
+                remote_url,
+                "/v1/search",
+                {
+                    "queries": args.queries,
+                    "top_k": args.top_k,
+                    "vendor": args.vendor,
+                    "tool": args.tool,
+                    "version": args.version,
+                    "category": args.category,
+                    "bm25_only": args.bm25_only,
+                },
+            )
+            out = resp.get("results", [])
+        else:
+            out = [
+                {
+                    "query": q,
+                    "hits": search_index(
+                        args.db,
+                        q,
+                        top_k=args.top_k,
+                        vendor=args.vendor,
+                        tool=args.tool,
+                        version=args.version,
+                        category=args.category,
+                        bm25_only=args.bm25_only,
+                    ),
+                }
+                for q in args.queries
+            ]
         if args.json:
             print(json.dumps(out, indent=2))
         else:
@@ -176,29 +200,69 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "grep":
+        subdir = args.subdir
+        if not subdir and args.vendor:
+            subdir = f"docs/{args.vendor}/{args.tool}" if args.tool else f"docs/{args.vendor}"
+        if remote_url:
+            resp = _remote_post(
+                remote_url,
+                "/v1/grep",
+                {"pattern": args.pattern, "subdir": subdir, "max_matches": args.max_count},
+            )
+            print("\n".join(resp.get("hits", [])))
+            return 0
         import shutil
 
-        target = args.md
-        if args.vendor:
-            target = target / "docs" / args.vendor
-            if args.tool:
-                target = target / args.tool
+        target = args.md / subdir if subdir else args.md
         if shutil.which("rg"):
             cmd = ["rg", "-n", "-i", "--max-count", "5", args.pattern, str(target)]
         else:
-            cmd = ["grep", "-rnEi", "-m", "5", "--include=*.md", args.pattern, str(target)]
+            cmd = ["grep", "-rnEi", "-m", "5", args.pattern, str(target)]
         res = subprocess.run(cmd, capture_output=True, text=True)
-        lines = res.stdout.splitlines()[: args.max_count]
+        prefix = str(args.md) + "/"
+        lines = [l.replace(prefix, "")[:260] for l in res.stdout.splitlines()[: args.max_count]]
         print("\n".join(lines))
         return 0
 
-    if args.cmd == "sources":
-        mpath = args.md / "manifest.tsv"
-        if not mpath.is_file():
-            print("No manifest.tsv found", file=sys.stderr)
+    if args.cmd == "read":
+        if remote_url:
+            from urllib.parse import urlencode
+
+            qs = urlencode({"path": args.path, "start": args.start, "end": args.end})
+            resp = _remote_get(remote_url, f"/v1/read?{qs}")
+            print(f"--- {resp['path']} (lines {resp['start']}-{resp['end']} of {resp['total_lines']}) ---")
+            print("\n".join(resp.get("lines", [])))
+            return 0
+        p = args.md / args.path.lstrip("/")
+        if not p.is_file():
+            print(f"File not found: {args.path}", file=sys.stderr)
             return 1
+        all_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        s = max(1, args.start)
+        e = min(len(all_lines), max(s, min(args.end, s + 200)))
+        print(f"--- {args.path} (lines {s}-{e} of {len(all_lines)}) ---")
+        for i in range(s, e + 1):
+            print(f"{i}: {all_lines[i - 1]}")
+        return 0
+
+    if args.cmd == "sources":
+        if remote_url:
+            manifest_text = _remote_get(remote_url, "/v1/manifest").get("manifest", "")
+        else:
+            mpath = args.md / "manifest.tsv"
+            if not mpath.is_file():
+                print("No manifest.tsv found", file=sys.stderr)
+                return 1
+            manifest_text = mpath.read_text(encoding="utf-8")
+
+        rows = manifest_text.splitlines()[1:]
+        if args.filter:
+            ft = args.filter.lower()
+            matched = [r for r in rows if ft in r.lower()][:40]
+            print("\n".join(matched))
+            return 0
         counts: dict[tuple[str, str, str, str], int] = {}
-        for row in mpath.read_text(encoding="utf-8").splitlines()[1:]:
+        for row in rows:
             p = row.split("\t")
             if len(p) >= 6:
                 key = (p[2], p[3], p[4], p[5])

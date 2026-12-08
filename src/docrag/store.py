@@ -278,12 +278,14 @@ def search_index(
     bm25_only: bool = False,
     rrf_k: int = 60,
 ) -> list[dict[str, Any]]:
-    """Hybrid BM25 + Vector search with exact-identifier guard and priority tie-breaking."""
+    """Hybrid BM25 + Vector search (or pure BM25 FTS when no vectors exist) with exact-identifier guard."""
     import lancedb
 
-    meta = json.loads((db_dir / "meta.json").read_text(encoding="utf-8"))
+    meta_path = db_dir / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
     db = lancedb.connect(str(db_dir))
     table = db.open_table(TABLE_NAME)
+    has_vectors = "vector" in table.schema.names and bool(meta.get("embed_model"))
 
     clauses: list[str] = []
     for col, val in [("vendor", vendor), ("tool", tool), ("version", version), ("category", category)]:
@@ -303,9 +305,9 @@ def search_index(
     except Exception:
         fts_rows = []
 
-    # 2. Vector pass
+    # 2. Vector pass (only if vectors exist and not bm25_only)
     vec_rows: list[dict[str, Any]] = []
-    if not bm25_only:
+    if not bm25_only and has_vectors:
         embedder = get_embedder(meta["embed_model"])
         qvec = embedder.embed_query(query)
         vec_q = table.search(qvec, query_type="vector")

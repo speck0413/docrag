@@ -1,0 +1,28 @@
+[package]
+name = "docrag"
+version = "0.2.0"
+edition = "2021"
+description = "Fast, zero-DB pure Rust CLI & collaborative HTTP server for Docling Markdown + lazy VLM documentation stores"
+
+[[bin]]
+name = "docrag"
+path = "rust/src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+rayon = "1.10"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tiny_http = "0.12"
+toml = "0.8"
+ureq = { version = "2.10", default-features = false, features = ["json", "tls"] }
+walkdir = "2.5"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"

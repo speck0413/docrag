@@ -117,7 +117,7 @@ def run_server(
                 if shutil.which("rg"):
                     cmd = ["rg", "-n", "-i", "--max-count", "4", pattern, str(target)]
                 else:
-                    cmd = ["grep", "-rnEi", "-m", "4", "--include=*.md", pattern, str(target)]
+                    cmd = ["grep", "-rnEi", "-m", "4", "--include=*.md", "--include=*.csv", pattern, str(target)]
                 res = subprocess.run(cmd, capture_output=True, text=True)
                 prefix = str(md_resolved) + "/"
                 hits = [l.replace(prefix, "")[:260] for l in res.stdout.splitlines()[:max_matches]]
