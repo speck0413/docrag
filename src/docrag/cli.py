@@ -777,6 +777,23 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp = sub.add_parser("mcp", help="Run read-only stdio JSON-RPC 2.0 MCP server")
     p_mcp.add_argument("--md", type=Path, default=None)
 
+    p_ing = sub.add_parser("ingest", help="Ingest local files, OneDrive sync folder (8a), or SharePoint URL (8b)")
+    p_ing.add_argument("source", nargs="?", type=Path, default=None)
+    p_ing.add_argument("--from-onedrive", type=Path, default=None, help="OneDrive-synced SharePoint folder (8a)")
+    p_ing.add_argument("--from-sharepoint", default="", help="SharePoint folder/file URL via Microsoft Graph (8b)")
+    p_ing.add_argument("--tenant-id", default="")
+    p_ing.add_argument("--client-id", default="")
+    p_ing.add_argument("--debounce-minutes", type=float, default=10.0)
+    p_ing.add_argument("--source-url-base", default="")
+    p_ing.add_argument("--md", type=Path, default=Path("corpus/md"))
+    p_ing.add_argument("--raw", type=Path, default=None)
+    p_ing.add_argument("--category", default="docs", choices=["docs", "src", "internal", "feedback"])
+    p_ing.add_argument("--vendor", default="sharepoint")
+    p_ing.add_argument("--tool", default="library")
+    p_ing.add_argument("--version", default="v1.0")
+    p_ing.add_argument("--replace", action="store_true")
+    p_ing.add_argument("--no-compress", action="store_true")
+
     if show_search:
         p_sch = sub.add_parser("search", help="Hybrid semantic search across LanceDB indices")
         p_sch.add_argument("query")
@@ -797,6 +814,41 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "serve":
             run_server(args.raw, args.md, host=args.host, port=args.port, memory=True, snapshot=args.snapshot)
+            return 0
+
+        if args.cmd == "ingest":
+            if args.from_onedrive:
+                from .sharepoint import sync_onedrive_folder
+
+                res = sync_onedrive_folder(
+                    args.from_onedrive, md_root=args.md, raw_root=args.raw, category=args.category,
+                    vendor=args.vendor, tool=args.tool, debounce_minutes=args.debounce_minutes,
+                    source_url_base=args.source_url_base, compress=not args.no_compress,
+                )
+                print(json.dumps(res, indent=2))
+                return 0
+            if args.from_sharepoint:
+                from .sharepoint import device_code_login, pull_from_sharepoint_graph
+
+                if not args.tenant_id or not args.client_id:
+                    raise ValueError("--from-sharepoint requires --tenant-id and --client-id")
+                tok = device_code_login(args.tenant_id, args.client_id)
+                res = pull_from_sharepoint_graph(
+                    args.from_sharepoint, access_token=tok, md_root=args.md, raw_root=args.raw,
+                    category=args.category, vendor=args.vendor, tool=args.tool, compress=not args.no_compress,
+                )
+                print(json.dumps(res, indent=2))
+                return 0
+            if not args.source:
+                raise ValueError("provide a local source path, --from-onedrive, or --from-sharepoint")
+            from scripts.ingest_md import ingest_files
+
+            res = ingest_files(
+                args.source, md_root=args.md, raw_root=args.raw, category=args.category,
+                vendor=args.vendor, tool=args.tool, version=args.version,
+                replace=args.replace, compress=not args.no_compress,
+            )
+            print(json.dumps(res, indent=2))
             return 0
 
         if args.cmd == "ls":

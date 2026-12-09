@@ -92,7 +92,7 @@ def _build_converter(do_ocr: bool = False) -> Any:
     pdf_opts = PdfPipelineOptions()
     pdf_opts.do_ocr = do_ocr
     pdf_opts.do_table_structure = True
-    pdf_opts.table_structure_options.mode = TableFormerMode.FAST
+    pdf_opts.table_structure_options.mode = TableFormerMode.ACCURATE
     pdf_opts.generate_picture_images = True
     pdf_opts.images_scale = 1.5
 

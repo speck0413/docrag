@@ -1,59 +1,39 @@
 # docrag
 
-Zero-vector-DB documentation filesystem CLI & collaborative server in **both Rust and Python** (100% command parity, Windows / Linux / macOS).
+Zero-auth, federated documentation store CLI, HTTP server, and stdio MCP server in **both Rust and Python** (verified byte-for-byte command parity across Windows / Linux / macOS).
 
-Turns PDFs, HTML, DOCX, PPTX, XLSX, CSV, and Markdown into canonical `zstd`-compressed Markdown + raw figure PNGs via **Docling v2**, then lets AI agents (`claude`, `agy`, `pi`, `prism`) interact with the knowledge base exactly like a standard Unix filesystem (`ls`, `find`, `grep`, `read`, `stat`, `image`, `upload`)—locally on NFS, in a pure-Rust in-memory server, or backed by PostgreSQL with Row-Level Security (RLS).
+Turns PDFs, HTML, DOCX, PPTX, XLSX, CSV, and Markdown into canonical `zstd`-compressed Markdown + raw figure PNGs via **Docling v2** (`TableFormerMode.ACCURATE` + provenance page markers + optional ingest-only captions), then exposes familiar read-only Unix filesystem tools (`ls`, `find`, `grep`, `read`, `stat`, `image`, `sources`) via CLI or `docrag mcp`.
 
----
-
-## Why Zero Vector DB?
-
-Benchmarked on **12,005 real documents / 177 MB raw** (11,919 PHP 8.4 HTML pages + 615-page RP2040 PDF + **1,371-page RP2350 PDF** + **real TI TPS22916 DSBGA PDF** + 50,000-row CSV + 8,000-row XLSX + 80-section DOCX + 50-slide PPTX + WLCSP bump map) across **7 breaking-point questions / 53 graded facts** (`B1`–`B7`, zero cached VLM descriptions — raw PNGs inspected via `docrag image`):
-
-| Model (Effort) | Total (53) | Acc | B5 WLCSP (3) | B6 Real TI DSBGA (6) | B7 1,371p RP2350 (8) | Avg Wall |
-|---|---:|---:|---:|---:|---:|---:|
-| **Claude Sonnet 5.5 (Low)** | **52/53** | **98.1%** | 3/3 | **6/6** | **8/8** | **21.4s** |
-| **Gemini 4 Hydrogen (High)** | **52/53** | **98.1%** | 3/3 | **6/6** | **8/8** | 44.3s |
-| **Gemini 4 Hydrogen (Medium)** | **51/53** | **96.2%** | 3/3 | 5/6 | **8/8** | 25.5s |
-| **Claude Haiku (High)** | **51/53** | **96.2%** | 3/3 | **6/6** | **8/8** | 46.0s |
-| **Claude Haiku (Medium)** | **50/53** | **94.3%** | 3/3 | **6/6** | **8/8** | 35.2s |
-| **`qwen4-35b-a3b` (Low)** *(local)* | **50/53** | **94.3%** | 3/3 | 5/6 | **8/8** | 144.8s |
-| **`qwen4-35b-a3b` (Medium)** *(local)* | **50/53** | **94.3%** | 3/3 | **6/6** | **8/8** | 263.3s |
-| **`qwen4-35b-a3b` (High)** *(local)* | **49/53** | **92.5%** | 3/3 | 4/6 | **8/8** | 182.6s |
-| **Gemini 4 Hydrogen (Low)** | 46/53 | 86.8% | 3/3 | 0/6 | **8/8** | 17.2s |
-| **Claude Haiku (Low)** | 45/53 | 84.9% | 3/3 | 1/6 | **8/8** | 27.1s |
-
-- **Pure-Rust `--memory` server profile (11,948 docs / 165 MB raw)**: loads into **25.2 MB RAM** and flushes a **5.8 MB single-file `zstd` snapshot** in **0.21s** (28× smaller than raw); full-corpus HTTP RAM grep runs in **10 ms**.
-- See [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) for all per-question (`B1`–`B7`) measurements.
+> Authentication and authorization are handled **outside** `docrag` (OS/NFS folder permissions for filesystem stores, or one `docrag` server per user group behind your deployment's auth, federated via `[[sources]]`).
 
 ---
 
-## Backends (Configured via `docrag.toml`)
+## Benchmarks
 
-1. **Local / NFS (`mode = "local"`)**: Zero server. Mount an NFS/SMB share read-only for readers and read-write for select uploaders. [scripts/ingest_md.py](scripts/ingest_md.py) writes `zstd-3` `.md.zst` files (4.25× smaller) using atomic `os.replace()` + NFS-safe `mkdir` locks; `docrag` transparently greps/reads `.md.zst`.
-2. **Pure-Rust In-Memory Server (`docrag serve --memory`)**: Loads the entire store into RAM with `RwLock`, parallel `rayon` regex grep, per-row RLS, and atomic single-file `store.docrag.zst` flush/restore on upload. Clients connect with `mode = "remote"`.
-3. **PostgreSQL (`mode = "postgres"`)**: Single `documents` table ([sql/schema.sql](sql/schema.sql)) with native **LZ4 TOAST compression**, **`pg_trgm` GIN index** for fast `~*` regex grep, and **Row-Level Security (RLS)** enforcing per-row `public`/`private`, `allowed_users[]`, `allowed_groups[]`, and write roles. Pure-Rust `postgres` crate (zero `libpq` C dependency) + Python `psycopg[binary]`.
+See [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) for the full v0.2.0 53-fact effort matrix and the v0.3.0 **hermetic 3-arm deterministic benchmark** (`control` vs `native` vs `docrag_mcp` with `--tools ""` + `--strict-mcp-config`, exact normalized field matching, wrong-value checks, and file-backed citation verification):
 
----
-
-## Folder Taxonomy & Version Priority
-
-```text
-md/
-├── manifest.tsv
-├── docs/{vendor}/{tool}/{version}/     # Priority 1.0 (is_latest tracked per vendor/tool)
-│   └── <doc>_assets/fig_001.png        # Raw PNGs — inspected directly by AI (no cached VLM bias)
-├── src/{vendor}/{tool}/{version}/      # Priority 1.0
-├── internal/                           # Priority 2.0 (overrides vendor docs)
-├── feedback/                           # Priority 3.0 (overrides internal + vendor docs)
-└── user/{username}/{docs,src,internal,feedback}/   # Priority 10–30x
-```
+| Model | Arm | Right & Cited (50) | Forbidden | Private (19) | Image (23) | Public (6) | Not-in-Docs (2) | Avg Wall | Cost |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **haiku (medium)** | `control` | 2/50 (4.0%) | 0 | 0/19 | 0/23 | 0/6 | 2/2 | 7.4s | $0.1423 |
+| **haiku (medium)** | `native` | 29/50 (58.0%) | 0 | 13/19 | 11/23 | 3/6 | 2/2 | 18.5s | $0.2988 |
+| **haiku (medium)** | `docrag_mcp` | **31/50 (62.0%)** | 0 | **15/19** | 10/23 | 4/6 | 2/2 | 22.8s | **$0.0975** |
+| **sonnet (low)** | `control` | 2/50 (4.0%) | 0 | 0/19 | 0/23 | 0/6 | 2/2 | 6.0s | $0.9240 |
+| **sonnet (low)** | `native` | 41/50 (82.0%) | 0 | 15/19 | 22/23 | 2/6 | 2/2 | 15.4s | $2.7975 |
+| **sonnet (low)** | `docrag_mcp` | **34/50 (68.0%)** | 0 | 13/19 | 17/23 | 2/6 | 2/2 | **14.1s** | **$0.6799** |
 
 ---
 
-## CLI Commands (100% Parity in Rust & Python)
+## Storage Layout & Federation (`docrag.toml`)
 
-All commands accept **single or batch arguments** and are **unlimited by default** (matching standard Unix tools—output budgeting is left to the agent harness):
+- **Immutable originals (read-only):** `raw/{vendor}/{tool}/v{ver}-{sha12}/<filename>`
+- **Derived Markdown + figures:** `md/docs/{vendor}/{tool}/v{ver}/<doc>.md.zst` + `<stem>_assets/fig_NNN.png`
+- **Per-folder manifests:** each top-level folder (`docs/`, `internal/`, `feedback/`, `src/`) holds its own `manifest.tsv`; the root contains only top-level directories, and unreadable folders are skipped silently.
+- **Federated sources (`[[sources]]`):** combine local/NFS paths, remote `docrag serve` servers, and Postgres DSNs; identical originals are deduplicated by `raw_sha256` with merged version labels.
+- **Optional LanceDB (`pip install docrag[lancedb]`):** `docrag search` is hidden from `--help` and `docrag mcp` unless a `.lancedb` index is actually present.
+
+---
+
+## CLI & MCP Commands (100% Rust + Python Parity)
 
 ```bash
 # Browse & inspect
@@ -62,39 +42,33 @@ docrag sources [--json]
 docrag find "q1" "q2"
 docrag stat path1 path2
 
-# Search & read (targets is_latest=true by default unless --version / --all-versions)
-docrag grep "p1" "p2" "p3" [--vendor v] [--tool t] [--version ver | --all-versions] [-l | -c] [-C N]
-docrag read "path1:1-80" "path2"       # reads to EOF by default; prints [vendor/tool version (latest|superseded)]
+# Search & read (latest by default; unlimited output with summary header & figure paths)
+docrag grep -n -i -E "p1" "p2" [--vendor v] [--tool t] [--version v1 --version v2 | --all-versions] [-s] [-l | -c] [-C N]
+docrag read "path1:120-180" "path2"
+docrag image docs/ti/tps22916/rev-d/tps22916_assets/fig_052.png
 
-# Raw figure inspection (no cached VLM descriptions)
-docrag image docs/ti/tmp102/latest/tmp102_assets/fig_005.png
+# Read-only stdio MCP server (for Claude plugin / chat apps without a shell; returns PNGs as MCP image content)
+docrag mcp
 
-# Controlled upload (NO raw write command; disabled unless allow_upload = true in docrag.toml)
-docrag upload ./spec.md --vendor acme --tool sdk --version 2.1 [--not-latest] [--visibility private --allow-group security]
+# Controlled upload (gated by allow_upload = true; same hash = no-op; different hash requires --replace & archives old original)
+docrag upload ./spec.md --vendor acme --tool sdk --version 2.0 [--not-latest] [--replace]
 
 # Servers & DB setup
-docrag init-db --dsn postgresql://...
 docrag serve --memory --md ./md --snapshot ./store.docrag.zst --host 0.0.0.0 --port 8321
+docrag init-db --dsn postgresql://...
+
+# Docling v2 & SharePoint ingest (uploader machine only)
+uv run docrag ingest ./datasheet.pdf --md ./md --vendor ti --tool tmp102 --version 1.0
+uv run docrag ingest --from-onedrive ~/SharePointSync --debounce-minutes 10 --md ./md
+uv run docrag ingest --from-sharepoint "https://contoso.sharepoint.com/..." --tenant-id ... --client-id ... --md ./md
 ```
 
 ---
 
-## Quick Start
+## Verification & Parity Tests
 
-### Rust binary (Windows / Linux / macOS — ~5 MB, zero dependencies)
 ```bash
 cargo build --release
-# Binary: target/release/docrag (or target\release\docrag.exe on Windows)
+uv sync --extra dev
+uv run pytest tests/test_parity.py -v
 ```
-Prebuilt binaries for Linux (`x86_64`), Windows (`x86_64`), and macOS (`arm64`) are configured in [.github/workflows/release.yml](.github/workflows/release.yml).
-
-### Python CLI & Docling v2 Ingestion
-```bash
-uv sync
-# Ingest any PDF/HTML/DOCX/PPTX/XLSX/CSV/MD into NFS (.md.zst) or directly into Postgres (--pg-dsn)
-uv run python scripts/ingest_md.py ./datasheet.pdf --md ./md --vendor ti --tool tmp102 --version rev-h
-uv run docrag grep "TMP102" "ADS1115" --md ./md
-```
-
-### Agent Skills
-Drop [skills/docrag-bash/SKILL.md](skills/docrag-bash/SKILL.md) (and optionally [skills/docrag-ingest/SKILL.md](skills/docrag-ingest/SKILL.md)) alongside [docrag.toml](docrag.toml) in your `claude`, `agy`, `pi`, or `prism` workspace.
