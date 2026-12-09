@@ -24,16 +24,17 @@ BIN = "./target/release/docrag"
 CFG = "docrag.mem.toml"
 
 SYS = (
-    "You are a technical documentation research assistant. You MUST access all documentation "
-    "EXCLUSIVELY through the compiled Rust CLI `./target/release/docrag --config docrag.mem.toml` "
-    "(talking to the pure-Rust in-memory server over HTTP 127.0.0.1:18324). Do NOT read or grep "
-    "local `corpus*` files directly.\n"
-    "ALWAYS BATCH multiple items in ONE command to minimize turns:\n"
+    "You are a technical documentation research assistant. Access all documentation EXCLUSIVELY "
+    "through `./target/release/docrag --config docrag.mem.toml` (do NOT touch local `corpus*` files directly).\n"
+    "Use `docrag` like standard Bash filesystem tools (batch multiple args in one call):\n"
+    "  ./target/release/docrag --config docrag.mem.toml ls [dir1 dir2 ...]\n"
     "  ./target/release/docrag --config docrag.mem.toml sources\n"
-    "  ./target/release/docrag --config docrag.mem.toml find \"q1\" \"q2\" \"q3\"\n"
-    "  ./target/release/docrag --config docrag.mem.toml grep \"p1\" \"p2\" \"p3\" \"p4\" [--vendor rpi|php|acme] [-C 2] [--per-file 15]\n"
-    "  ./target/release/docrag --config docrag.mem.toml read \"path1:start-end\" \"path2:start-end\"\n"
-    "Cite every exact relative path and page/line number. Never guess."
+    "  ./target/release/docrag --config docrag.mem.toml find \"q1\" \"q2\"\n"
+    "  ./target/release/docrag --config docrag.mem.toml stat path1 path2\n"
+    "  ./target/release/docrag --config docrag.mem.toml grep \"p1\" \"p2\" [--vendor v] [-l|-c] [-C N]\n"
+    "  ./target/release/docrag --config docrag.mem.toml read \"path1:a-b\" \"path2\"\n"
+    "  ./target/release/docrag --config docrag.mem.toml image img_rel_path   (fetches raw PNG path so you can open and inspect it directly)\n"
+    "Cite every factual claim as `[path:lines | vendor/tool version]`. Never guess."
 )
 
 
@@ -60,7 +61,7 @@ def run_haiku(q: dict[str, Any]) -> dict[str, Any]:
             "--model", "haiku",
             "--system-prompt", SYS,
             "--output-format", "json",
-            "--allowedTools", "Bash",
+            "--allowedTools", "Bash,Read",
             "--permission-mode", "bypassPermissions",
         ],
         capture_output=True, text=True, timeout=240,
@@ -158,6 +159,18 @@ def run_qwen4(q: dict[str, Any], *, max_turns: int = 16, trace: bool = False) ->
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "docrag_image",
+                "description": "Fetch a raw figure PNG from the doc store so you can inspect it visually.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"image_path": {"type": "string"}},
+                    "required": ["image_path"],
+                },
+            },
+        },
     ]
     msgs: list[dict[str, Any]] = [{"role": "system", "content": SYS}, {"role": "user", "content": q["question"]}]
     t0 = time.perf_counter()
@@ -171,15 +184,30 @@ def run_qwen4(q: dict[str, Any], *, max_turns: int = 16, trace: bool = False) ->
         msg = resp.choices[0].message
         if msg.tool_calls:
             msgs.append({"role": "assistant", "content": msg.content or "", "tool_calls": [tc.model_dump() for tc in msg.tool_calls]})
+            pending_images: list[tuple[str, str]] = []
             for tc in msg.tool_calls:
                 args = json.loads(tc.function.arguments or "{}")
                 fn = tc.function.name
+                if fn == "docrag_image":
+                    import base64
+
+                    rel = args.get("image_path", "")
+                    local_png = _exec_rust(["image", rel]).strip().splitlines()[0]
+                    p = Path(local_png)
+                    if p.is_file():
+                        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+                        pending_images.append((rel, b64))
+                        out = f"Fetched image {rel} -> attached for visual inspection."
+                    else:
+                        out = f"Failed to fetch image {rel}: {local_png}"
+                    msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})
+                    continue
                 if fn == "docrag_sources":
                     argv = ["sources"]
                 elif fn == "docrag_find":
                     argv = ["find", *list(args.get("queries", []))[:6]]
                 elif fn == "docrag_grep":
-                    argv = ["grep", *list(args.get("patterns", []))[:8], "-C", str(args.get("context", 1)), "--per-file", str(args.get("per_file", 15))]
+                    argv = ["grep", *list(args.get("patterns", []))[:8], "-C", str(args.get("context", 1))]
                     if args.get("vendor"):
                         argv += ["--vendor", args["vendor"]]
                 elif fn == "docrag_read":
@@ -190,6 +218,12 @@ def run_qwen4(q: dict[str, Any], *, max_turns: int = 16, trace: bool = False) ->
                 if trace:
                     print(f"    t{turn:02d} {fn}({json.dumps(args)[:120]}) -> {len(out)} chars", flush=True)
                 msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})
+            if pending_images:
+                content_parts: list[dict[str, Any]] = [{"type": "text", "text": "Inspect the fetched raw diagram PNG(s) carefully:"}]
+                for rel, b64 in pending_images:
+                    content_parts.append({"type": "text", "text": f"Image: {rel}"})
+                    content_parts.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+                msgs.append({"role": "user", "content": content_parts})
         else:
             ans = (msg.content or "").strip()
             break

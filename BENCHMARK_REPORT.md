@@ -80,4 +80,36 @@
 | **Gemini 4 Hydrogen (Low)** | Rust `--memory` (batched) | **35/36 (97.2%)** | — | **14.3s** | **2× faster than Haiku**; `B3` jumped 7/9 → **9/9** |
 | **`qwen4-35b-a3b`** (`homeai`) | Rust `--memory` (batched) | **34/36 (94.4%)** | **6.5** | 69.5s ($0 local) | **`B1` 13/13 (100%, 10 turns)**; `B2` 9/9; `B4` 5/5; `B3` 7/9 (grepped `R44` instead of `U11` in BOM) |
 
+## Full Effort-Level & Visual Geometry Matrix (12,005 Docs / 177 MB Raw, 53 Facts across B1–B7)
+
+Expanded the breaking-point benchmark suite to **7 questions / 53 graded facts** over **12,005 documents** (11,919 PHP 8.4 HTML + 615-page RP2040 + **1,371-page RP2350** + **real TI TPS22916 Rev D PDF** + 50k CSV / 8k XLSX / 80-sec DOCX / 50-slide PPTX + WLCSP bump map), with **zero cached VLM descriptions** (models inspect raw PNGs directly via `docrag image`):
+
+- **`B1` (13 facts)**: 50-page RP2040 DMA + ADC + PIO I2S audio pipeline cross-reference.
+- **`B2` (9 facts)**: Obscure multi-article PHP 8.4 chain across 11,919 HTML files.
+- **`B3` (9 facts)**: Enterprise 50,000-row CSV + 8,000-row XLSX BOM + DOCX/PPTX needle.
+- **`B4` (5 facts)**: Cross-domain semantic-gap query (RP2040 DREQ + PHP 8.4 `Fiber::suspend` / `stream_wrapper_register`).
+- **`B5` (3 facts)**: Hint-free WLCSP bump map (`Ø 5.0 µm` + `10.0 µm` edge-to-edge gap → derived `15.0 µm` center-to-center pitch).
+- **`B6` (6 facts)**: **Real TI `TPS22916` Rev D PDF** (`YFP0004` DSBGA ASME Y14.5M package outline hidden among 20 unlabeled PNGs — `0.21`–`0.25 mm` ball dia, `0.4 mm` pitch, derived `0.15 mm` min clearance, `0.75`–`0.81 mm` body D/E; 0% text leakage).
+- **`B7` (8 facts)**: **Real 1,371-page `RP2350` datasheet PDF**, zero package hint — must discover **both** `QFN-60` (`7×7 mm`, `e=0.400 BSC`, `b=0.130/0.180/0.230 mm`) and `QFN-80` (`10×10 mm`, `e=0.400 BSC`, `b=0.150/0.200/0.250 mm`) from two separate image-locked mechanical drawings (`sec53` & `sec54`).
+
+| Model (Effort) | Total (53) | Acc | B1 RP2040 (13) | B2 PHP 12k (9) | B3 50k CSV (9) | B4 Semantic (5) | B5 WLCSP (3) | B6 Real TI DSBGA (6) | B7 1,371p RP2350 (8) | Avg Wall |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Claude Sonnet 5.5 (Low)** | **52/53** | **98.1%** | 12/13 | 9/9 | 9/9 | 5/5 | 3/3 | **6/6** | **8/8** | **21.4s** |
+| **Gemini 4 Hydrogen (High)** | **52/53** | **98.1%** | 12/13 | 9/9 | 9/9 | 5/5 | 3/3 | **6/6** | **8/8** | 44.3s |
+| **Gemini 4 Hydrogen (Medium)** | **51/53** | **96.2%** | 12/13 | 9/9 | 9/9 | 5/5 | 3/3 | 5/6 | **8/8** | 25.5s |
+| **Claude Haiku (High)** | **51/53** | **96.2%** | **13/13** | 9/9 | 7/9 | 5/5 | 3/3 | **6/6** | **8/8** | 46.0s |
+| **Claude Haiku (Medium)** | **50/53** | **94.3%** | 12/13 | 9/9 | 7/9 | 5/5 | 3/3 | **6/6** | **8/8** | 35.2s |
+| **`qwen4-35b-a3b` (Low)** *(local)* | **50/53** | **94.3%** | **13/13** | 9/9 | 7/9 | 5/5 | 3/3 | 5/6 | **8/8** | 144.8s |
+| **`qwen4-35b-a3b` (Medium)** *(local)* | **50/53** | **94.3%** | 12/13 | 9/9 | 7/9 | 5/5 | 3/3 | **6/6** | **8/8** | 263.3s |
+| **`qwen4-35b-a3b` (High)** *(local)* | **49/53** | **92.5%** | **13/13** | 9/9 | 7/9 | 5/5 | 3/3 | 4/6 | **8/8** | 182.6s |
+| **Gemini 4 Hydrogen (Low)** | 46/53 | 86.8% | 12/13 | 9/9 | 9/9 | 5/5 | 3/3 | 0/6 | **8/8** | 17.2s |
+| **Claude Haiku (Low)** | 45/53 | 84.9% | 12/13 | 9/9 | 7/9 | 5/5 | 3/3 | 1/6 | **8/8** | 27.1s |
+
+### Effort-Level & Visual Geometry Takeaways
+1. **Best overall speed/accuracy frontier:** **`Claude Sonnet 5.5 (Low)`** tied for #1 at **52/53 (98.1%)** in just **21.4s** avg wall (2.1× faster than `Gemini 4 Hydrogen (High)` at the same 52/53 score).
+2. **Real PDF mechanical drawings separate Low vs Medium/High effort:** On `B6` (real TI `YFP0004` DSBGA hidden among 20 unlabeled PNGs), `Gemini Low` (0/6) and `Haiku Low` (1/6) stopped short before inspecting the right figure, while bumping to `Medium`/`High` (or `Sonnet Low`) immediately jumped to **5/6–6/6 (100%)**.
+3. **Local 35B MoE (`qwen4-35b-a3b` on `homeai`) clears >94% at $0 API cost:** `qwen4-35b-a3b` hit **50/53 (94.3%)** at both `low` and `medium` effort — scoring **13/13 (100%)** on 50-page RP2040, **6/6 (100%)** on the real TI DSBGA drawing (`medium`), and **8/8 (100%)** on the 1,371-page RP2350 multi-package search!
+4. **10/10 models nailed 1,371-page RP2350 (`B7`) at 8/8 (100%):** Every single model and effort level discovered both `QFN-60` and `QFN-80` packages with zero hint and read both image-locked mechanical dimension tables cleanly via `docrag image`.
+
+
 

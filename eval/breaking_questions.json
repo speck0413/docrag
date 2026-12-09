@@ -70,5 +70,49 @@
       {"id": "fiber_suspend", "pattern": "Fiber::suspend"}
     ],
     "forbidden_traps": []
+  },
+  {
+    "id": "B5_bump_map_pitch",
+    "category": "image-geometry-wlcsp",
+    "hops": 2,
+    "question": "From the ACME WLCSP-PMIC Rev1 datasheet bump map diagram, measure the distance between bumps A1 and A2 (give the bump diameter and the center-to-center distance between A1 and A2). Cite the datasheet and figure.",
+    "required_facts": [
+      {"id": "bump_dia_5um", "pattern": "\\b5(\\.0)?\\s*(?:um|µm|μm)"},
+      {"id": "gap_10um", "pattern": "\\b10(\\.0)?\\s*(?:um|µm|μm)"},
+      {"id": "pitch_15um", "pattern": "\\b15(\\.0)?\\s*(?:um|µm|μm)"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "B6_real_ti_dsbga",
+    "category": "real-pdf-wlcsp-drawing",
+    "hops": 3,
+    "question": "From the real Texas Instruments TPS22916 Rev D datasheet YFP0004 DSBGA package outline mechanical drawing, report: (1) the solder ball diameter min and max, (2) the solder ball pitch (center-to-center between A1 and A2), (3) the worst-case minimum edge-to-edge clearance (gap) between adjacent solder balls A1 and A2 at maximum ball diameter, and (4) the package body D and E min/max dimensions. Cite the datasheet and figure.",
+    "required_facts": [
+      {"id": "ball_dia_min_021", "pattern": "0\\.21"},
+      {"id": "ball_dia_max_025", "pattern": "0\\.25"},
+      {"id": "pitch_04", "pattern": "0\\.4(?:0)?\\s*(?:mm|\\b)"},
+      {"id": "min_gap_015", "pattern": "(?:0\\.15\\s*mm|150\\s*(?:um|µm|μm))"},
+      {"id": "body_min_075", "pattern": "0\\.75"},
+      {"id": "body_max_081", "pattern": "0\\.81"}
+    ],
+    "forbidden_traps": []
+  },
+  {
+    "id": "B7_rp2350_packages_no_hint",
+    "category": "massive-pdf-multi-package-no-hint",
+    "hops": 4,
+    "question": "From the RP2350 datasheet, extract the pin pitch (center-to-center spacing between adjacent pins), pin width (min/nom/max), and package body dimensions for every package option offered. Cite the datasheet sections and figures.",
+    "required_facts": [
+      {"id": "qfn60_listed", "pattern": "QFN-?60"},
+      {"id": "qfn80_listed", "pattern": "QFN-?80"},
+      {"id": "qfn60_body_7mm", "pattern": "(?:7\\s*(?:×|x|by)\\s*7|7\\s*BSC)"},
+      {"id": "qfn80_body_10mm", "pattern": "(?:10\\s*(?:×|x|by)\\s*10|10\\s*BSC)"},
+      {"id": "pitch_0400", "pattern": "0\\.4(?:00?)?\\s*(?:mm|BSC|\\b)"},
+      {"id": "qfn60_b_0180", "pattern": "0\\.18(?:0)?"},
+      {"id": "qfn80_b_0200", "pattern": "0\\.20(?:0)?"},
+      {"id": "qfn60_b_min_0130", "pattern": "0\\.13(?:0)?"}
+    ],
+    "forbidden_traps": []
   }
 ]

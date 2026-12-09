@@ -8,16 +8,23 @@ Turns PDFs, HTML, DOCX, PPTX, XLSX, CSV, and Markdown into canonical `zstd`-comp
 
 ## Why Zero Vector DB?
 
-Benchmarked on **11,948 real documents / 165 MB raw** (11,919 PHP 8.4 HTML pages + 615-page RP2040 datasheet PDF + 50,000-row CSV + 8,000-row XLSX + 80-section DOCX + 50-slide PPTX) across 30–50-page multi-hop questions:
+Benchmarked on **12,005 real documents / 177 MB raw** (11,919 PHP 8.4 HTML pages + 615-page RP2040 PDF + **1,371-page RP2350 PDF** + **real TI TPS22916 DSBGA PDF** + 50,000-row CSV + 8,000-row XLSX + 80-section DOCX + 50-slide PPTX + WLCSP bump map) across **7 breaking-point questions / 53 graded facts** (`B1`–`B7`, zero cached VLM descriptions — raw PNGs inspected via `docrag image`):
 
-| Model | Backend | Facts (of 36) | Avg Turns | Avg Wall |
-|---|---|---:|---:|---:|
-| **Claude Haiku** | Pure-Rust `--memory` (batched) | **35/36 (97.2%)** | 6.5 | 29.1s ($0.0617) |
-| **Gemini 4 Hydrogen (Low)** | Pure-Rust `--memory` (batched) | **35/36 (97.2%)** | — | **14.3s** |
-| **`qwen4-35b-a3b`** (`homeai`) | Pure-Rust `--memory` (batched) | **34/36 (94.4%)** | 6.5 | 69.5s ($0 local) |
+| Model (Effort) | Total (53) | Acc | B5 WLCSP (3) | B6 Real TI DSBGA (6) | B7 1,371p RP2350 (8) | Avg Wall |
+|---|---:|---:|---:|---:|---:|---:|
+| **Claude Sonnet 5.5 (Low)** | **52/53** | **98.1%** | 3/3 | **6/6** | **8/8** | **21.4s** |
+| **Gemini 4 Hydrogen (High)** | **52/53** | **98.1%** | 3/3 | **6/6** | **8/8** | 44.3s |
+| **Gemini 4 Hydrogen (Medium)** | **51/53** | **96.2%** | 3/3 | 5/6 | **8/8** | 25.5s |
+| **Claude Haiku (High)** | **51/53** | **96.2%** | 3/3 | **6/6** | **8/8** | 46.0s |
+| **Claude Haiku (Medium)** | **50/53** | **94.3%** | 3/3 | **6/6** | **8/8** | 35.2s |
+| **`qwen4-35b-a3b` (Low)** *(local)* | **50/53** | **94.3%** | 3/3 | 5/6 | **8/8** | 144.8s |
+| **`qwen4-35b-a3b` (Medium)** *(local)* | **50/53** | **94.3%** | 3/3 | **6/6** | **8/8** | 263.3s |
+| **`qwen4-35b-a3b` (High)** *(local)* | **49/53** | **92.5%** | 3/3 | 4/6 | **8/8** | 182.6s |
+| **Gemini 4 Hydrogen (Low)** | 46/53 | 86.8% | 3/3 | 0/6 | **8/8** | 17.2s |
+| **Claude Haiku (Low)** | 45/53 | 84.9% | 3/3 | 1/6 | **8/8** | 27.1s |
 
 - **Pure-Rust `--memory` server profile (11,948 docs / 165 MB raw)**: loads into **25.2 MB RAM** and flushes a **5.8 MB single-file `zstd` snapshot** in **0.21s** (28× smaller than raw); full-corpus HTTP RAM grep runs in **10 ms**.
-- See [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) for all measurements.
+- See [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) for all per-question (`B1`–`B7`) measurements.
 
 ---
 
