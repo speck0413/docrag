@@ -1,0 +1,7 @@
+You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.
+
+Provide:
+1. A concise one-sentence description of what the figure shows.
+2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.
+
+Be exact and concise. Do not speculate or invent values that are not clearly legible.

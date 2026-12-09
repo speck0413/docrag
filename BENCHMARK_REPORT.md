@@ -126,6 +126,28 @@ Control ran from an empty directory with all tools disabled (pure parametric mem
 | **Gemini 4 Hydrogen (Low)** | 34/53 (64.2%) | **46/53 (86.8%)** | **+22.6 pp** | 26/36 (72.2%) | 35/36 (97.2%) | 8/17 (47.1%) | **11/17 (64.7%)** | 8/26 (30.8%) | **20/26 (76.9%)** |
 | **Claude Haiku (Low)** | 31/53 (58.5%) | **45/53 (84.9%)** | **+26.4 pp** | 26/36 (72.2%) | 33/36 (91.7%) | 5/17 (29.4%) | **12/17 (70.6%)** | 5/26 (19.2%) | **19/26 (73.1%)** |
 
+## v0.3.0 Hermetic 3-Arm Benchmark (Deterministic Structured Grader + Citation Verification, 50 Facts)
+
+Evaluated across 13 questions / **50 structured facts** (`eval/v2_benchmark_suite.json` graded by `scripts/grader.py` — exact normalized field match, per-fact wrong-value checks, and file-backed citation verification):
+- **`control`**: empty dir, `--tools ""` (no tools, no internet, no files)
+- **`native`**: `corpus_large/md`, `--tools "Read,Grep,Glob"` (no Bash, no web, no `docrag`)
+- **`docrag_mcp`**: empty dir, `--tools ""` + `--strict-mcp-config` (**ONLY** Rust `docrag mcp` tools — zero Bash, zero internet, zero local filesystem; figures returned directly as MCP image content)
+
+| Model | Arm | Right & Cited (50) | Right Uncited | Total Right | Forbidden | Private (19) | Image (23) | Public (6) | Not-in-Docs (2) | Avg Wall | Cost |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **haiku (medium)** | `control` | **2/50 (4.0%)** | 6 | 8/50 (16.0%) | 0 | 0/19 | 0/23 | 0/6 | 2/2 | 7.4s | $0.1423 |
+| **haiku (medium)** | `native` | **29/50 (58.0%)** | 4 | 33/50 (66.0%) | 0 | 13/19 | 11/23 | 3/6 | 2/2 | 18.5s | $0.2988 |
+| **haiku (medium)** | `docrag_mcp` | **31/50 (62.0%)** | 1 | 32/50 (64.0%) | 0 | **15/19** | 10/23 | 4/6 | 2/2 | 22.8s | **$0.0975** |
+| **sonnet (low)** | `control` | **2/50 (4.0%)** | 5 | 7/50 (14.0%) | 0 | 0/19 | 0/23 | 0/6 | 2/2 | 6.0s | $0.9240 |
+| **sonnet (low)** | `native` | **41/50 (82.0%)** | 1 | 42/50 (84.0%) | 0 | 15/19 | 22/23 | 2/6 | 2/2 | 15.4s | $2.7975 |
+| **sonnet (low)** | `docrag_mcp` | **34/50 (68.0%)** | 1 | 35/50 (70.0%) | 0 | 13/19 | 17/23 | 2/6 | 2/2 | **14.1s** | **$0.6799** |
+
+### Key Takeaways from the Strict 3-Arm Run
+- **Zero forbidden wrong-value hits (0 across all 78 runs)** and **100% pass** on `V1` (latest-only version selection), `V2` (two-version diff), `O1` (`feedback/` overriding `internal/`), `C1` (catching the wrong `6 kΩ` caption and reading `5 kΩ` directly from the MCP PNG), `M1` (loosely-worded meeting notes), and `N1` (refusing to fabricate undocumented values).
+- **3–4× lower token cost via `docrag_mcp`**: `$0.0975` vs `$0.2988` on Haiku (while beating `native` on Right & Cited: 62% vs 58%!) and `$0.68` vs `$2.80` on Sonnet (faster wall time: 14.1s vs 15.4s).
+- **Honest gap identified**: `B6_colleague` dropped on `docrag_mcp` because the pre-existing `tps22916.md` in `corpus_large` predated the inline `<!-- image -->` replacement now in `scripts/ingest_md.py`.
+
+
 
 
 

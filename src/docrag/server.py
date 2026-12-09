@@ -1,198 +1,146 @@
-"""Minimal collaborative HTTP server for multi-user polling, remote grep, hybrid search, and uploads.
-
-Uses only stdlib http.server + threading + FileLock (zero extra server dependencies required!).
-"""
+"""Zero-auth HTTP server for Python docrag (supports --memory with atomic zstd snapshot, matching Rust)."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
-import shutil
-import subprocess
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from .ingest import convert_corpus
-from .store import build_index, search_index
-from .vision import describe_image_lazy
-
-_INGEST_LOCK = threading.Lock()
+from .memdb import MemDb
 
 
-def _manifest_etag(md_root: Path) -> str:
-    mp = md_root / "manifest.tsv"
-    if not mp.is_file():
-        return "empty"
-    return hashlib.sha256(mp.read_bytes()).hexdigest()[:16]
+def _norm_ver(ver: str) -> str:
+    t = ver.strip()
+    return t if t.lower().startswith("v") else f"v{t}"
 
 
 def run_server(
     raw_root: Path,
     md_root: Path,
-    db_dir: Path,
     *,
     host: str = "127.0.0.1",
     port: int = 8321,
-    vlm_url: str | None = None,
-    vlm_model: str | None = None,
+    memory: bool = True,
+    snapshot: Path | None = None,
 ) -> None:
-    md_resolved = md_root.resolve()
+    snap_path = snapshot or md_root.with_name("store.docrag.zst")
+    if snap_path.is_file():
+        db = MemDb.load_snapshot(snap_path)
+    else:
+        db = MemDb.load_from_md_dir(md_root)
+        db.save_snapshot(snap_path)
+
+    md_abs = md_root.resolve()
 
     class Handler(BaseHTTPRequestHandler):
-        def _send_json(self, code: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
+        def log_message(self, _fmt: str, *_args: Any) -> None:
+            return
+
+        def _send_json(self, code: int, payload: dict[str, Any], etag: str | None = None) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
-            if extra_headers:
-                for k, v in extra_headers.items():
-                    self.send_header(k, v)
+            if etag:
+                self.send_header("ETag", etag)
             self.end_headers()
             self.wfile.write(body)
 
         def _read_json(self) -> dict[str, Any]:
-            n = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(n) if n > 0 else b"{}"
-            return json.loads(raw.decode("utf-8"))
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            if n <= 0:
+                return {}
+            return json.loads(self.rfile.read(n).decode("utf-8"))
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
+            qp = lambda k, d="": (qs.get(k, [d])[0])
 
             if parsed.path == "/v1/health":
-                self._send_json(200, {"ok": True, "etag": _manifest_etag(md_root)})
-                return
-
-            if parsed.path == "/v1/manifest":
-                etag = _manifest_etag(md_root)
-                if self.headers.get("If-None-Match") == etag:
-                    self.send_response(304)
-                    self.end_headers()
+                self._send_json(200, {"ok": True, "mode": "memory", "docs": len(db), "etag": db.etag()})
+            elif parsed.path == "/v1/manifest":
+                et = db.etag()
+                self._send_json(200, {"etag": et, "manifest": db.manifest_tsv()}, etag=et)
+            elif parsed.path == "/v1/sources":
+                self._send_json(200, {"sources": db.sources()})
+            elif parsed.path == "/v1/ls":
+                self._send_json(200, {"entries": db.ls(qp("subdir"))})
+            elif parsed.path == "/v1/find":
+                self._send_json(200, {"items": db.find(qp("q"))})
+            elif parsed.path == "/v1/read":
+                p = qp("path")
+                s = int(qp("start", "1") or "1")
+                e = int(qp("end", "0") or "0")
+                self._send_json(200, db.read(p, s, e))
+            elif parsed.path == "/v1/image":
+                rel = qp("path").lstrip("/")
+                target = (md_abs / rel).resolve()
+                if not str(target).startswith(str(md_abs)) or not target.is_file():
+                    self._send_json(404, {"error": f"image not found: {rel}"})
                     return
-                mp = md_root / "manifest.tsv"
-                text = mp.read_text(encoding="utf-8") if mp.is_file() else ""
-                self._send_json(200, {"etag": etag, "manifest": text}, {"ETag": etag})
-                return
-
-            if parsed.path == "/v1/read":
-                rel = (qs.get("path") or [""])[0].lstrip("/")
-                start = int((qs.get("start") or ["1"])[0])
-                end = int((qs.get("end") or ["0"])[0])
-                p = (md_root / rel).resolve()
-                if md_resolved not in p.parents or not p.is_file():
-                    self._send_json(404, {"error": "not found"})
-                    return
-                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-                s = max(1, start)
-                e = len(lines) if end == 0 else min(len(lines), max(s, end))
-                self._send_json(
-                    200,
-                    {
-                        "path": rel,
-                        "start": s,
-                        "end": e,
-                        "total_lines": len(lines),
-                        "lines": [f"{i}: {lines[i-1]}" for i in range(s, e + 1)],
-                    },
-                )
-                return
-
-            self._send_json(404, {"error": "unknown endpoint"})
+                data = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self._send_json(404, {"error": "not found"})
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
             body = self._read_json()
 
-            if parsed.path == "/v1/grep":
-                pattern = body.get("pattern", "")
-                subdir = body.get("subdir", "").lstrip("/")
-                max_matches = int(body.get("max_matches", 0))
-                per_file = int(body.get("per_file", 0))
-                target = (md_root / subdir).resolve() if subdir else md_resolved
-                if target != md_resolved and md_resolved not in target.parents:
-                    self._send_json(400, {"error": "invalid subdir"})
-                    return
-                if shutil.which("rg"):
-                    cmd = ["rg", "-n", "-i"] + (["--max-count", str(per_file)] if per_file > 0 else []) + [pattern, str(target)]
-                else:
-                    cmd = ["grep", "-rnEi", "--include=*.md", "--include=*.csv"] + (["-m", str(per_file)] if per_file > 0 else []) + [pattern, str(target)]
-                res = subprocess.run(cmd, capture_output=True, text=True)
-                prefix = str(md_resolved) + "/"
-                raw_hits = [l.replace(prefix, "") for l in res.stdout.splitlines()]
-                hits = raw_hits[:max_matches] if max_matches > 0 else raw_hits
-                self._send_json(200, {"hits": hits, "total_shown": len(hits)})
-                return
-
-            if parsed.path == "/v1/search":
-                queries = body.get("queries") or []
-                top_k = int(body.get("top_k", 8))
-                out = [
-                    {
-                        "query": q,
-                        "hits": search_index(
-                            db_dir,
-                            q,
-                            top_k=top_k,
-                            vendor=body.get("vendor"),
-                            tool=body.get("tool"),
-                            version=body.get("version"),
-                            category=body.get("category"),
-                            bm25_only=bool(body.get("bm25_only", False)),
-                        ),
-                    }
-                    for q in queries[:5]
-                ]
-                self._send_json(200, {"results": out})
-                return
-
-            if parsed.path == "/v1/describe":
-                rel = body.get("image_path", "").lstrip("/")
-                p = (md_root / rel).resolve()
-                if md_resolved not in p.parents or not p.is_file():
-                    self._send_json(404, {"error": "image not found"})
-                    return
-                if not vlm_url or not vlm_model:
-                    self._send_json(400, {"error": "server VLM not configured"})
-                    return
-                rec = describe_image_lazy(
-                    p, base_url=vlm_url, model=vlm_model, caption=body.get("caption", "")
-                )
-                self._send_json(200, rec)
-                return
-
-            if parsed.path == "/v1/upload":
-                # Serialized collaborative upload -> Docling convert -> optional re-index
-                user = body.get("user", "anonymous")
+            if parsed.path == "/v1/stat":
+                items = [db.stat(p) for p in body.get("paths", [])]
+                self._send_json(200, {"items": items})
+            elif parsed.path == "/v1/grep":
+                try:
+                    matches = db.grep(
+                        body.get("pattern", ""),
+                        subdir=body.get("subdir", ""),
+                        vendor=body.get("vendor"),
+                        tool=body.get("tool"),
+                        versions=body.get("versions") or [],
+                        all_versions=bool(body.get("all_versions", False)),
+                        case_sensitive=bool(body.get("case_sensitive", False)),
+                        files_only=bool(body.get("files_only", False)),
+                        count_only=bool(body.get("count_only", False)),
+                        context=int(body.get("context", 0) or 0),
+                    )
+                    self._send_json(200, {"matches": matches})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+            elif parsed.path == "/v1/upload":
                 category = body.get("category", "docs")
                 vendor = body.get("vendor", "general")
                 tool = body.get("tool", "general")
-                version = body.get("version", "latest")
-                filename = Path(body.get("filename", "upload.md")).name
-                content_b64 = body.get("content_b64", "")
-                import base64
-
-                if category in ("feedback", "internal"):
-                    dest = raw_root / "user" / user / category / filename
-                else:
-                    dest = raw_root / category / vendor / tool / version / filename
-
-                with _INGEST_LOCK:
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(base64.b64decode(content_b64))
-                    stats = convert_corpus(raw_root, md_root)
-                    if db_dir.is_dir():
-                        build_index(md_root, db_dir)
-                self._send_json(200, {"uploaded": str(dest.relative_to(raw_root)), "stats": stats.__dict__})
-                return
-
-            self._send_json(404, {"error": "unknown endpoint"})
-
-        def log_message(self, fmt: str, *args: Any) -> None:
-            return  # quiet by default
+                ver = _norm_ver(body.get("version", "v1.0"))
+                is_latest = bool(body.get("is_latest", True))
+                replace = bool(body.get("replace", False))
+                filename = body.get("filename", "uploaded.md")
+                data = base64.b64decode(body.get("content_b64", ""))
+                sha = hashlib.sha256(data).hexdigest()
+                raw_rel = f"raw/{vendor}/{tool}/{ver}-{sha[:12]}/{filename}"
+                md_rel = f"{category}/{ver}/{filename}" if category in ("feedback", "internal") else f"{category}/{vendor}/{tool}/{ver}/{filename}"
+                try:
+                    res = db.upsert(
+                        md_rel, data.decode("utf-8", errors="replace"),
+                        raw_path=raw_rel, raw_sha256=sha, category=category, vendor=vendor,
+                        tool=tool, version=ver, is_latest=is_latest, replace=replace,
+                    )
+                    db.save_snapshot(snap_path)
+                    self._send_json(200, res)
+                except ValueError as exc:
+                    self._send_json(409, {"error": str(exc)})
+            else:
+                self._send_json(404, {"error": "not found"})
 
     srv = ThreadingHTTPServer((host, port), Handler)
-    print(f"docrag server listening on http://{host}:{port} (md={md_root}, db={db_dir})")
+    print(f"docrag listening on http://{host}:{port}", flush=True)
     srv.serve_forever()

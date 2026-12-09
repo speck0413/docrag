@@ -1,0 +1,14 @@
+{
+  "name": "docrag-marketplace",
+  "owner": {
+    "name": "speck0413"
+  },
+  "plugins": [
+    {
+      "name": "docrag",
+      "source": "./plugin",
+      "description": "Install the unified docrag skill and register the read-only `docrag mcp` stdio server. Configure federated `[[sources]]` in `docrag.toml` at install time.",
+      "version": "0.3.0"
+    }
+  ]
+}

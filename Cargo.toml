@@ -1,8 +1,8 @@
 [package]
 name = "docrag"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "Fast, zero-DB pure Rust CLI & collaborative HTTP server for Docling Markdown + lazy VLM documentation stores"
+description = "Zero-auth federated documentation store CLI, HTTP server, and stdio MCP server"
 
 [[bin]]
 name = "docrag"

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "docrag": {
+      "command": "docrag",
+      "args": [
+        "--config",
+        "${DOCRAG_CONFIG:-docrag.toml}",
+        "mcp"
+      ]
+    }
+  }
+}

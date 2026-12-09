@@ -1,0 +1,13 @@
+{
+  "name": "docrag",
+  "version": "0.3.0",
+  "description": "Zero-auth, federated documentation store CLI & stdio MCP server for Docling v2 Markdown + raw figure PNGs.",
+  "author": {
+    "name": "speck0413"
+  },
+  "repository": "https://github.com/speck0413/docrag",
+  "skills": [
+    "../skills/docrag-bash"
+  ],
+  "mcpServers": "./.mcp.json"
+}

@@ -42,7 +42,7 @@
       {"id": "tmp_sda_6", "pattern": "(Pin\\s*6[^\\n]{0,20}SDA|SDA[^\\n]{0,20}Pin\\s*6)"},
       {"id": "ads_addr_1", "pattern": "(Pin\\s*1[^\\n]{0,20}ADDR|ADDR[^\\n]{0,20}Pin\\s*1|\\|\\s*1\\s*\\|\\s*ADDR)"},
       {"id": "ads_scl_10", "pattern": "(Pin\\s*10[^\\n]{0,20}SCL|SCL[^\\n]{0,20}Pin\\s*10|\\|\\s*10\\s*\\|\\s*SCL)"},
-      {"id": "tmp_schem_6k", "pattern": "6\\s*k"}
+      {"id": "tmp_schem_5k", "pattern": "5\\s*(?:k|kOhm|kΩ)"}
     ],
     "forbidden_traps": []
   },

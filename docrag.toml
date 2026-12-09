@@ -1,16 +1,25 @@
 # docrag.toml — lives next to the skill or project root
-# Switch between local/NFS, remote HTTP, or PostgreSQL without changing the skill.
+# Access control is handled outside docrag (OS/NFS folder permissions or one server per group).
 
-mode = "local"                 # "local" | "remote" | "postgres"
-server_url = ""                # e.g. "https://homeai.char-deneb.ts.net:8321" when mode = "remote"
-allow_upload = false           # set true ONLY on authorized uploader machines (default false for mass rollout)
+mode = "local"                 # "local" | "remote" | "postgres" (or use [[sources]] for federation)
+server_url = ""                # e.g. "http://127.0.0.1:8321" when mode = "remote"
+allow_upload = false           # set true ONLY on authorized uploader machines
 
 [paths]
 raw_dir = "corpus/raw"
 md_dir = "corpus/md"
 
+# Federated multi-source example (uncomment to search across multiple stores at once):
+# [[sources]]
+# name = "local-docs"
+# type = "local"
+# md_dir = "corpus/md"
+# raw_dir = "corpus/raw"
+#
+# [[sources]]
+# name = "team-server"
+# type = "remote"
+# url = "http://127.0.0.1:8321"
+
 # [postgres]
-# dsn = "postgresql://docrag_app:secret@pg-host:5432/docrag"
-# user = "alice"
-# groups = ["engineering"]
-# role = "reader"              # "reader" | "writer" | "admin"
+# dsn = "postgresql://docrag:secret@pg-host:5432/docrag"
