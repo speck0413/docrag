@@ -21,6 +21,8 @@ pub struct DocRow {
     pub vendor: String,
     pub tool: String,
     pub version: String,
+    #[serde(default = "default_true")]
+    pub is_latest: bool,
     pub priority: f32,
     pub visibility: String, // "public" | "private"
     pub allowed_users: Vec<String>,
@@ -30,6 +32,8 @@ pub struct DocRow {
     pub headings: String,
     pub body_md: String,
 }
+
+pub fn default_true() -> bool { true }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct MemDb {
@@ -163,6 +167,7 @@ impl MemDb {
         vendor: &str,
         tool: &str,
         version: &str,
+        is_latest: bool,
         visibility: &str,
         allowed_users: &[String],
         allowed_groups: &[String],
@@ -171,14 +176,65 @@ impl MemDb {
         if !caller.can_write(path) {
             return Err("access denied by RLS write policy".to_string());
         }
+        if is_latest {
+            for d in self.docs.values_mut() {
+                if d.category == category && d.vendor == vendor && d.tool == tool && d.version != version {
+                    d.is_latest = false;
+                }
+            }
+        }
         let id = self.docs.get(path).map(|d| d.id).unwrap_or_else(|| {
             self.next_id += 1;
             self.next_id
         });
-        let row = make_row(id, path, category, vendor, tool, version, visibility, allowed_users, allowed_groups, body_md);
+        let mut row = make_row(id, path, category, vendor, tool, version, visibility, allowed_users, allowed_groups, body_md);
+        row.is_latest = is_latest;
         let sha_short = row.sha256[..16].to_string();
         self.docs.insert(path.to_string(), row);
-        Ok(serde_json::json!({"path": path, "sha256": sha_short, "visibility": visibility}))
+        Ok(serde_json::json!({"path": path, "version": version, "is_latest": is_latest, "sha256": sha_short, "visibility": visibility}))
+    }
+
+    pub fn ls(&self, caller: &CallerCtx, subdir: &str) -> Vec<String> {
+        let prefix = if subdir.is_empty() || subdir == "." || subdir == "/" {
+            String::new()
+        } else {
+            format!("{}/", subdir.trim_matches('/'))
+        };
+        let mut entries = std::collections::BTreeSet::new();
+        for d in self.docs.values().filter(|d| caller.can_read(d)) {
+            if let Some(rest) = d.path.strip_prefix(&prefix) {
+                if let Some((dir, _)) = rest.split_once('/') {
+                    entries.insert(format!("{dir}/"));
+                } else {
+                    entries.insert(rest.to_string());
+                }
+            }
+        }
+        entries.into_iter().collect()
+    }
+
+    pub fn stat(&self, caller: &CallerCtx, path: &str) -> serde_json::Value {
+        let norm = path.trim_start_matches('/');
+        let Some(d) = self.docs.get(norm) else {
+            return serde_json::json!({"path": norm, "error": "not found"});
+        };
+        if !caller.can_read(d) {
+            return serde_json::json!({"path": norm, "error": "not found or access denied"});
+        }
+        serde_json::json!({
+            "path": d.path,
+            "category": d.category,
+            "vendor": d.vendor,
+            "tool": d.tool,
+            "version": d.version,
+            "is_latest": d.is_latest,
+            "priority": d.priority,
+            "visibility": d.visibility,
+            "lines": d.body_md.lines().count(),
+            "bytes": d.body_md.len(),
+            "sha256": d.sha256,
+            "title": d.title,
+        })
     }
 
     pub fn grep(
@@ -186,6 +242,10 @@ impl MemDb {
         caller: &CallerCtx,
         pattern: &str,
         subdir: &str,
+        version: Option<&str>,
+        all_versions: bool,
+        files_only: bool,
+        count_only: bool,
         context: usize,
         per_file: usize,
         max_matches: usize,
@@ -205,6 +265,15 @@ impl MemDb {
             .values()
             .filter(|d| caller.can_read(d))
             .filter(|d| sub_prefix.is_empty() || d.path.starts_with(&sub_prefix))
+            .filter(|d| {
+                if let Some(v) = version {
+                    d.version.eq_ignore_ascii_case(v)
+                } else if all_versions {
+                    true
+                } else {
+                    d.is_latest
+                }
+            })
             .collect();
 
         let mut hits: Vec<(f32, String)> = candidates
@@ -216,6 +285,14 @@ impl MemDb {
                 let mut extra = 0usize;
                 for (idx, line) in lines.iter().enumerate() {
                     if re.is_match(line) {
+                        if files_only {
+                            local.push((d.priority, d.path.clone()));
+                            return local;
+                        }
+                        if count_only {
+                            matched += 1;
+                            continue;
+                        }
                         if per_file == 0 || matched < per_file {
                             let s = idx.saturating_sub(context);
                             let e = (idx + context).min(lines.len().saturating_sub(1));
@@ -228,6 +305,12 @@ impl MemDb {
                             extra += 1;
                         }
                     }
+                }
+                if count_only {
+                    if matched > 0 {
+                        local.push((d.priority, format!("{}:{matched}", d.path)));
+                    }
+                    return local;
                 }
                 if extra > 0 {
                     local.push((
@@ -264,7 +347,11 @@ impl MemDb {
                 lines.push(format!("{i}: {}", all[i - 1]));
             }
         }
-        serde_json::json!({"path": norm, "start": s, "end": e, "total_lines": total, "lines": lines})
+        serde_json::json!({
+            "path": norm, "vendor": d.vendor, "tool": d.tool, "version": d.version,
+            "is_latest": d.is_latest, "category": d.category,
+            "start": s, "end": e, "total_lines": total, "lines": lines
+        })
     }
 
     pub fn manifest_tsv(&self, caller: &CallerCtx) -> String {
@@ -325,6 +412,7 @@ fn make_row(
         vendor: vendor.to_string(),
         tool: tool.to_string(),
         version: version.to_string(),
+        is_latest: true,
         priority,
         visibility: visibility.to_string(),
         allowed_users: allowed_users.to_vec(),

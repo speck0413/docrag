@@ -25,9 +25,9 @@ struct Config {
     #[serde(default)]
     server_url: String,
     #[serde(default)]
-    paths: PathsConfig,
+    allow_upload: bool, // false by default for mass read-only rollouts
     #[serde(default)]
-    vlm: VlmConfig,
+    paths: PathsConfig,
     #[serde(default)]
     postgres: PgConfig,
 }
@@ -36,14 +36,6 @@ struct Config {
 struct PathsConfig {
     #[serde(default)]
     md_dir: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct VlmConfig {
-    #[serde(default)]
-    base_url: String,
-    #[serde(default)]
-    model: String,
 }
 
 #[derive(Parser)]
@@ -59,7 +51,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Parallel native regex grep over canonical Markdown/CSV store (supports 1+ batched patterns, local or remote HTTP)
+    /// List directories and files under the doc store (like `ls`, single or batch)
+    Ls {
+        subdirs: Vec<String>,
+        #[arg(long, default_value = "corpus/md")]
+        md: PathBuf,
+    },
+    /// Show provenance metadata (vendor, tool, version, is_latest, lines, sha256) for 1+ paths
+    Stat {
+        #[arg(required = true)]
+        paths: Vec<String>,
+        #[arg(long, default_value = "corpus/md")]
+        md: PathBuf,
+    },
+    /// Parallel native regex grep (1+ batched patterns, unlimited by default, targets latest unless --version/--all-versions)
     Grep {
         #[arg(required = true)]
         patterns: Vec<String>,
@@ -71,6 +76,14 @@ enum Cmd {
         vendor: Option<String>,
         #[arg(long)]
         tool: Option<String>,
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        all_versions: bool,
+        #[arg(short = 'l', long)]
+        files_with_matches: bool,
+        #[arg(short = 'c', long)]
+        count: bool,
         #[arg(short = 'C', long, default_value_t = 0)]
         context: usize,
         /// Optional per-file match limit (0 = unlimited, identical to normal grep)
@@ -108,8 +121,9 @@ enum Cmd {
         #[arg(long, default_value = "corpus/md")]
         md: PathBuf,
     },
-    /// Submit custom docs (one or more files/dirs, --text, or stdin) so they are immediately greppable
-    Submit {
+    /// Upload new/updated docs with required metadata (disabled unless allow_upload = true in docrag.toml)
+    #[command(alias = "submit")]
+    Upload {
         sources: Vec<PathBuf>,
         #[arg(long)]
         name: Option<String>,
@@ -117,12 +131,15 @@ enum Cmd {
         text: Option<String>,
         #[arg(long, default_value = "docs")]
         category: String,
-        #[arg(long, default_value = "custom")]
+        #[arg(long)]
         vendor: String,
-        #[arg(long, default_value = "general")]
+        #[arg(long)]
         tool: String,
-        #[arg(long, default_value = "latest")]
+        #[arg(long)]
         version: String,
+        /// Mark this upload as an older/archived version rather than the latest
+        #[arg(long)]
+        not_latest: bool,
         #[arg(long, default_value = "agent")]
         user: String,
         #[arg(long, default_value = "public")]
@@ -141,18 +158,14 @@ enum Cmd {
         #[arg(long)]
         dsn: Option<String>,
     },
-    /// Lazy-transcribe one or more extracted figure PNGs via OpenAI-compatible VLM (cached in .vlm.json)
-    Describe {
+    /// Resolve or fetch raw figure PNGs so the AI inspects them directly (zero cached VLM bias)
+    Image {
         #[arg(required = true)]
-        images: Vec<PathBuf>,
-        #[arg(long)]
-        vlm_url: Option<String>,
-        #[arg(long)]
-        vlm_model: Option<String>,
-        #[arg(long, default_value = "")]
-        caption: String,
-        #[arg(long)]
-        force: bool,
+        images: Vec<String>,
+        #[arg(long, default_value = "corpus/md")]
+        md: PathBuf,
+        #[arg(short = 'o', long)]
+        out_dir: Option<PathBuf>,
     },
     /// Run collaborative multi-user HTTP server (filesystem or --memory native in-RAM DB with zstd snapshot)
     Serve {
@@ -240,10 +253,54 @@ fn is_searchable_file(p: &Path) -> bool {
     }
 }
 
+fn local_ls(md_root: &Path, subdir: &str) -> Result<Vec<String>, String> {
+    let target = if subdir.is_empty() || subdir == "." || subdir == "/" {
+        fs::canonicalize(md_root).map_err(|e| e.to_string())?
+    } else {
+        safe_join(md_root, subdir)?
+    };
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&target).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        if entry.path().is_dir() {
+            entries.push(format!("{name}/"));
+        } else {
+            entries.push(name);
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+fn local_stat(md_root: &Path, rel: &str) -> Result<serde_json::Value, String> {
+    let p = safe_join(md_root, rel)?;
+    let content = read_text_maybe_zst(&p)?;
+    let mut h = Sha256::new();
+    h.update(content.as_bytes());
+    let sha = format!("{:x}", h.finalize());
+    let parts: Vec<&str> = rel.trim_start_matches('/').split('/').collect();
+    let (cat, vendor, tool, version) = match parts.as_slice() {
+        ["feedback", ..] => ("feedback", "general", "general", "latest"),
+        ["internal", ..] => ("internal", "general", "general", "latest"),
+        [c, v, t, ver, ..] if *c == "docs" || *c == "src" => (*c, *v, *t, *ver),
+        _ => ("docs", "general", "general", "latest"),
+    };
+    Ok(serde_json::json!({
+        "path": rel, "category": cat, "vendor": vendor, "tool": tool, "version": version,
+        "is_latest": true, "lines": content.lines().count(), "bytes": content.len(), "sha256": sha,
+    }))
+}
+
 fn local_grep(
     md_root: &Path,
     pattern: &str,
     subdir: &str,
+    files_only: bool,
+    count_only: bool,
     context: usize,
     per_file_limit: usize,
     max_matches: usize,
@@ -285,6 +342,14 @@ fn local_grep(
             let mut extra = 0usize;
             for (idx, line) in lines.iter().enumerate() {
                 if re.is_match(line) {
+                    if files_only {
+                        local.push(rel);
+                        return local;
+                    }
+                    if count_only {
+                        matched += 1;
+                        continue;
+                    }
                     if per_file_limit == 0 || matched < per_file_limit {
                         let start = idx.saturating_sub(context);
                         let end = (idx + context).min(lines.len().saturating_sub(1));
@@ -297,6 +362,12 @@ fn local_grep(
                         extra += 1;
                     }
                 }
+            }
+            if count_only {
+                if matched > 0 {
+                    local.push(format!("{rel}:{matched}"));
+                }
+                return local;
             }
             if extra > 0 {
                 local.push(format!("{rel}:... (+{extra} more matches; narrow pattern or raise --per-file)"));
@@ -605,6 +676,45 @@ fn run_serve_memory(
                     let text = db.manifest_tsv(&caller);
                     respond_json(req, 200, serde_json::json!({"etag": etag, "manifest": text}), Some(&etag));
                 }
+                ("GET", "/v1/ls") => {
+                    let mut sub = String::new();
+                    for kv in query.split('&') {
+                        if let Some(("subdir", v)) = kv.split_once('=') {
+                            sub = v.replace("%2F", "/").replace("%2f", "/").replace("%20", " ");
+                        }
+                    }
+                    let db = shared.read().unwrap();
+                    respond_json(req, 200, serde_json::json!({"entries": db.ls(&caller, &sub)}), None);
+                }
+                ("POST", "/v1/stat") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let db = shared.read().unwrap();
+                    let mut items = Vec::new();
+                    if let Some(arr) = v["paths"].as_array() {
+                        for p in arr {
+                            items.push(db.stat(&caller, p.as_str().unwrap_or("")));
+                        }
+                    }
+                    respond_json(req, 200, serde_json::json!({"items": items}), None);
+                }
+                ("GET", "/v1/image") => {
+                    let mut p = String::new();
+                    for kv in query.split('&') {
+                        if let Some(("path", v)) = kv.split_once('=') {
+                            p = v.replace("%2F", "/").replace("%2f", "/").replace("%20", " ");
+                        }
+                    }
+                    match safe_join(&md_root, &p).and_then(|img| fs::read(&img).map_err(|e| e.to_string())) {
+                        Ok(bytes) => {
+                            let resp = tiny_http::Response::from_data(bytes)
+                                .with_header(tiny_http::Header::from_bytes("Content-Type", "image/png").unwrap());
+                            let _ = req.respond(resp);
+                        }
+                        Err(e) => respond_json(req, 404, serde_json::json!({"error": e}), None),
+                    }
+                }
                 ("GET", "/v1/read") => {
                     let mut p = String::new();
                     let mut start = 1usize;
@@ -644,6 +754,10 @@ fn run_serve_memory(
                     let _ = req.as_reader().read_to_string(&mut body);
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                     let subdir = v["subdir"].as_str().unwrap_or("");
+                    let ver = v["version"].as_str();
+                    let all_ver = v["all_versions"].as_bool().unwrap_or(false);
+                    let files_only = v["files_only"].as_bool().unwrap_or(false);
+                    let count_only = v["count_only"].as_bool().unwrap_or(false);
                     let ctx = v["context"].as_u64().unwrap_or(0) as usize;
                     let per_file = v["per_file"].as_u64().unwrap_or(0) as usize;
                     let max_m = v["max_matches"].as_u64().unwrap_or(0) as usize;
@@ -652,7 +766,7 @@ fn run_serve_memory(
                         let mut batches = Vec::new();
                         for p in arr.iter() {
                             let pat = p.as_str().unwrap_or("");
-                            match db.grep(&caller, pat, subdir, ctx, per_file, max_m) {
+                            match db.grep(&caller, pat, subdir, ver, all_ver, files_only, count_only, ctx, per_file, max_m) {
                                 Ok(hits) => batches.push(serde_json::json!({"pattern": pat, "hits": hits})),
                                 Err(e) => batches.push(serde_json::json!({"pattern": pat, "error": e, "hits": []})),
                             }
@@ -660,7 +774,7 @@ fn run_serve_memory(
                         respond_json(req, 200, serde_json::json!({"batches": batches}), None);
                     } else {
                         let pat = v["pattern"].as_str().unwrap_or("");
-                        match db.grep(&caller, pat, subdir, ctx, per_file, max_m) {
+                        match db.grep(&caller, pat, subdir, ver, all_ver, files_only, count_only, ctx, per_file, max_m) {
                             Ok(hits) => respond_json(req, 200, serde_json::json!({"hits": hits, "total_shown": hits.len()}), None),
                             Err(e) => respond_json(req, 400, serde_json::json!({"error": e}), None),
                         }
@@ -674,6 +788,7 @@ fn run_serve_memory(
                     let vendor = v["vendor"].as_str().unwrap_or("custom");
                     let tool = v["tool"].as_str().unwrap_or("general");
                     let version = v["version"].as_str().unwrap_or("latest");
+                    let is_latest = v["is_latest"].as_bool().unwrap_or(true);
                     let visibility = v["visibility"].as_str().unwrap_or("public");
                     let allow_u: Vec<String> = v["allowed_users"]
                         .as_array()
@@ -698,7 +813,7 @@ fn run_serve_memory(
                     };
                     let text = String::from_utf8_lossy(&bytes);
                     let mut db = shared.write().unwrap();
-                    match db.upsert(&caller, &doc_path, category, vendor, tool, version, visibility, &allow_u, &allow_g, &text) {
+                    match db.upsert(&caller, &doc_path, category, vendor, tool, version, is_latest, visibility, &allow_u, &allow_g, &text) {
                         Ok(rec) => {
                             let _ = db.save_snapshot(&snap_arc);
                             respond_json(req, 200, rec, None);
@@ -767,6 +882,48 @@ fn run_serve(
                     let text = fs::read_to_string(md_root.join("manifest.tsv")).unwrap_or_default();
                     respond_json(req, 200, serde_json::json!({"etag": etag, "manifest": text}), Some(&etag));
                 }
+                ("GET", "/v1/ls") => {
+                    let mut sub = String::new();
+                    for kv in query.split('&') {
+                        if let Some(("subdir", v)) = kv.split_once('=') {
+                            sub = v.replace("%2F", "/").replace("%2f", "/").replace("%20", " ");
+                        }
+                    }
+                    let entries = local_ls(&md_root, &sub).unwrap_or_default();
+                    respond_json(req, 200, serde_json::json!({"entries": entries}), None);
+                }
+                ("POST", "/v1/stat") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let mut items = Vec::new();
+                    if let Some(arr) = v["paths"].as_array() {
+                        for p in arr {
+                            let rel = p.as_str().unwrap_or("");
+                            match local_stat(&md_root, rel) {
+                                Ok(st) => items.push(st),
+                                Err(e) => items.push(serde_json::json!({"path": rel, "error": e})),
+                            }
+                        }
+                    }
+                    respond_json(req, 200, serde_json::json!({"items": items}), None);
+                }
+                ("GET", "/v1/image") => {
+                    let mut p = String::new();
+                    for kv in query.split('&') {
+                        if let Some(("path", v)) = kv.split_once('=') {
+                            p = v.replace("%2F", "/").replace("%2f", "/").replace("%20", " ");
+                        }
+                    }
+                    match safe_join(&md_root, &p).and_then(|img| fs::read(&img).map_err(|e| e.to_string())) {
+                        Ok(bytes) => {
+                            let resp = tiny_http::Response::from_data(bytes)
+                                .with_header(tiny_http::Header::from_bytes("Content-Type", "image/png").unwrap());
+                            let _ = req.respond(resp);
+                        }
+                        Err(e) => respond_json(req, 404, serde_json::json!({"error": e}), None),
+                    }
+                }
                 ("GET", "/v1/read") => {
                     let mut p = String::new();
                     let mut start = 1usize;
@@ -792,6 +949,8 @@ fn run_serve(
                     let _ = req.as_reader().read_to_string(&mut body);
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                     let subdir = v["subdir"].as_str().unwrap_or("");
+                    let files_only = v["files_only"].as_bool().unwrap_or(false);
+                    let count_only = v["count_only"].as_bool().unwrap_or(false);
                     let ctx = v["context"].as_u64().unwrap_or(0) as usize;
                     let per_file = v["per_file"].as_u64().unwrap_or(0) as usize;
                     let max_m = v["max_matches"].as_u64().unwrap_or(0) as usize;
@@ -799,7 +958,7 @@ fn run_serve(
                         let mut batches = Vec::new();
                         for p in arr.iter() {
                             let pat = p.as_str().unwrap_or("");
-                            match local_grep(&md_root, pat, subdir, ctx, per_file, max_m) {
+                            match local_grep(&md_root, pat, subdir, files_only, count_only, ctx, per_file, max_m) {
                                 Ok(hits) => batches.push(serde_json::json!({"pattern": pat, "hits": hits})),
                                 Err(e) => batches.push(serde_json::json!({"pattern": pat, "error": e, "hits": []})),
                             }
@@ -807,7 +966,7 @@ fn run_serve(
                         respond_json(req, 200, serde_json::json!({"batches": batches}), None);
                     } else {
                         let pattern = v["pattern"].as_str().unwrap_or("");
-                        match local_grep(&md_root, pattern, subdir, ctx, per_file, max_m) {
+                        match local_grep(&md_root, pattern, subdir, files_only, count_only, ctx, per_file, max_m) {
                             Ok(hits) => respond_json(req, 200, serde_json::json!({"hits": hits, "total_shown": hits.len()}), None),
                             Err(e) => respond_json(req, 400, serde_json::json!({"error": e}), None),
                         }
@@ -907,10 +1066,51 @@ fn run() -> Result<(), String> {
             println!("{}", serde_json::json!({"ok": true, "initialized": "postgres"}));
             Ok(())
         }
-        Cmd::Grep { patterns, md, subdir, vendor, tool, context, per_file, max_count } => {
+        Cmd::Ls { subdirs, md } => {
+            let dirs = if subdirs.is_empty() { vec![String::new()] } else { subdirs };
+            let multi = dirs.len() > 1;
+            for sub in &dirs {
+                if multi { println!("=== {} ===", if sub.is_empty() { "." } else { sub }); }
+                let entries: Vec<String> = if let Some(pgc) = pg_cfg {
+                    pg::pg_ls(pgc, sub)?
+                } else if let Some(base) = rurl {
+                    let url = format!("{base}/v1/ls?subdir={}", sub.replace('/', "%2F"));
+                    let v: serde_json::Value = ureq::get(&url).call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+                    v["entries"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+                } else {
+                    local_ls(&md, sub)?
+                };
+                for e in entries { println!("{e}"); }
+            }
+            Ok(())
+        }
+        Cmd::Stat { paths, md } => {
+            let items: Vec<serde_json::Value> = if let Some(pgc) = pg_cfg {
+                pg::pg_stat(pgc, &paths)?
+            } else if let Some(base) = rurl {
+                let v: serde_json::Value = ureq::post(&format!("{base}/v1/stat"))
+                    .send_json(serde_json::json!({"paths": paths}))
+                    .map_err(|e| e.to_string())?
+                    .into_json()
+                    .map_err(|e| e.to_string())?;
+                v["items"].as_array().cloned().unwrap_or_default()
+            } else {
+                let mut out = Vec::new();
+                for p in &paths {
+                    match local_stat(&md, p) {
+                        Ok(v) => out.push(v),
+                        Err(e) => out.push(serde_json::json!({"path": p, "error": e})),
+                    }
+                }
+                out
+            };
+            println!("{}", serde_json::to_string_pretty(&items).unwrap());
+            Ok(())
+        }
+        Cmd::Grep { patterns, md, subdir, vendor, tool, version, all_versions, files_with_matches, count, context, per_file, max_count } => {
             let multi = patterns.len() > 1;
             if let Some(pgc) = pg_cfg {
-                let batches = pg::pg_grep(pgc, &patterns, vendor.as_deref(), tool.as_deref(), &subdir, context, per_file, max_count)?;
+                let batches = pg::pg_grep(pgc, &patterns, vendor.as_deref(), tool.as_deref(), version.as_deref(), all_versions, &subdir, files_with_matches, count, context, per_file, max_count)?;
                 for (pat, hits) in batches {
                     if multi { println!("=== {pat} ==="); }
                     for h in hits { println!("{h}"); }
@@ -920,42 +1120,44 @@ fn run() -> Result<(), String> {
             let eff_subdir = if !subdir.is_empty() {
                 subdir
             } else if let Some(v) = vendor {
-                if let Some(t) = tool { format!("docs/{v}/{t}") } else { format!("docs/{v}") }
+                if let Some(t) = tool {
+                    if let Some(ver) = &version { format!("docs/{v}/{t}/{ver}") } else { format!("docs/{v}/{t}") }
+                } else {
+                    format!("docs/{v}")
+                }
             } else {
                 String::new()
             };
             if let Some(base) = rurl {
+                let payload = if multi {
+                    serde_json::json!({
+                        "patterns": patterns, "subdir": eff_subdir, "version": version, "all_versions": all_versions,
+                        "files_only": files_with_matches, "count_only": count,
+                        "context": context, "per_file": per_file, "max_matches": max_count
+                    })
+                } else {
+                    serde_json::json!({
+                        "pattern": patterns[0], "subdir": eff_subdir, "version": version, "all_versions": all_versions,
+                        "files_only": files_with_matches, "count_only": count,
+                        "context": context, "per_file": per_file, "max_matches": max_count
+                    })
+                };
+                let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
+                    .send_json(payload)
+                    .map_err(|e| e.to_string())?
+                    .into_json()
+                    .map_err(|e| e.to_string())?;
                 if multi {
-                    let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
-                        .send_json(serde_json::json!({
-                            "patterns": patterns, "subdir": eff_subdir, "context": context, "per_file": per_file, "max_matches": max_count
-                        }))
-                        .map_err(|e| e.to_string())?
-                        .into_json()
-                        .map_err(|e| e.to_string())?;
                     if let Some(batches) = v["batches"].as_array() {
                         for b in batches {
                             println!("=== {} ===", b["pattern"].as_str().unwrap_or(""));
                             if let Some(arr) = b["hits"].as_array() {
-                                for h in arr {
-                                    if let Some(s) = h.as_str() { println!("{s}"); }
-                                }
+                                for h in arr { if let Some(s) = h.as_str() { println!("{s}"); } }
                             }
                         }
                     }
-                } else {
-                    let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
-                        .send_json(serde_json::json!({
-                            "pattern": patterns[0], "subdir": eff_subdir, "context": context, "per_file": per_file, "max_matches": max_count
-                        }))
-                        .map_err(|e| e.to_string())?
-                        .into_json()
-                        .map_err(|e| e.to_string())?;
-                    if let Some(arr) = v["hits"].as_array() {
-                        for h in arr {
-                            if let Some(s) = h.as_str() { println!("{s}"); }
-                        }
-                    }
+                } else if let Some(arr) = v["hits"].as_array() {
+                    for h in arr { if let Some(s) = h.as_str() { println!("{s}"); } }
                 }
                 Ok(())
             } else {
@@ -966,7 +1168,7 @@ fn run() -> Result<(), String> {
                 };
                 for pat in &patterns {
                     if multi { println!("=== {pat} ==="); }
-                    let hits = local_grep(&md_dir, pat, &eff_subdir, context, per_file, max_count)?;
+                    let hits = local_grep(&md_dir, pat, &eff_subdir, files_with_matches, count, context, per_file, max_count)?;
                     for h in hits { println!("{h}"); }
                 }
                 Ok(())
@@ -1026,7 +1228,14 @@ fn run() -> Result<(), String> {
                     println!("--- {} ERROR: {err} ---", v["path"].as_str().unwrap_or(""));
                     continue;
                 }
-                println!("--- {} (lines {}-{} of {}) ---", v["path"].as_str().unwrap_or(""), v["start"], v["end"], v["total_lines"]);
+                let meta_tag = match (v["vendor"].as_str(), v["tool"].as_str(), v["version"].as_str()) {
+                    (Some(ven), Some(t), Some(ver)) => {
+                        let fresh = if v["is_latest"].as_bool().unwrap_or(true) { "latest" } else { "superseded" };
+                        format!(" [{ven}/{t} {ver} ({fresh})]")
+                    }
+                    _ => String::new(),
+                };
+                println!("--- {}{} (lines {}-{} of {}) ---", v["path"].as_str().unwrap_or(""), meta_tag, v["start"], v["end"], v["total_lines"]);
                 if let Some(arr) = v["lines"].as_array() {
                     for l in arr {
                         if let Some(s) = l.as_str() { println!("{s}"); }
@@ -1119,7 +1328,11 @@ fn run() -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Submit { sources, name, text, category, vendor, tool, version, user, visibility, allow_user, allow_group, raw, md } => {
+        Cmd::Upload { sources, name, text, category, vendor, tool, version, not_latest, user, visibility, allow_user, allow_group, raw, md } => {
+            if !cfg.allow_upload {
+                return Err("uploads are disabled in docrag.toml (set `allow_upload = true` on authorized uploader machines)".into());
+            }
+            let is_latest = !not_latest;
             let mut items: Vec<(String, Vec<u8>)> = Vec::new();
             if !sources.is_empty() {
                 for src in sources {
@@ -1146,7 +1359,7 @@ fn run() -> Result<(), String> {
                         s
                     }
                 };
-                items.push((name.unwrap_or_else(|| "submitted.md".to_string()), body.into_bytes()));
+                items.push((name.unwrap_or_else(|| "uploaded.md".to_string()), body.into_bytes()));
             }
 
             if let Some(pgc) = pg_cfg {
@@ -1159,7 +1372,7 @@ fn run() -> Result<(), String> {
                     };
                     let body = String::from_utf8_lossy(&data);
                     results.push(pg::pg_upsert_doc(
-                        pgc, &doc_path, &body, &category, &vendor, &tool, &version, &visibility, &allow_user, &allow_group
+                        pgc, &doc_path, &body, &category, &vendor, &tool, &version, is_latest, &visibility, &allow_user, &allow_group
                     )?);
                 }
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({"mode": "postgres", "results": results})).unwrap());
@@ -1171,10 +1384,13 @@ fn run() -> Result<(), String> {
                     let resp: serde_json::Value = ureq::post(&format!("{base}/v1/upload"))
                         .send_json(serde_json::json!({
                             "user": user, "category": category, "vendor": vendor, "tool": tool,
-                            "version": version, "filename": rel, "content_b64": b64
+                            "version": version, "is_latest": is_latest, "visibility": visibility,
+                            "allowed_users": allow_user, "allowed_groups": allow_group,
+                            "filename": rel, "content_b64": b64
                         }))
-                        .map_err(|e| e.to_string())
-                        .and_then(|r| r.into_json().map_err(|e| e.to_string()))?;
+                        .map_err(|e| e.to_string())?
+                        .into_json()
+                        .map_err(|e| e.to_string())?;
                     results.push(resp);
                 }
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({"mode": "remote", "results": results})).unwrap());
@@ -1184,63 +1400,36 @@ fn run() -> Result<(), String> {
                 for (rel, data) in items {
                     written.push(ingest_submitted_file(&raw, &md, &category, &vendor, &tool, &version, &rel, &data)?);
                 }
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"mode": "local", "written": written})).unwrap());
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"mode": "local", "is_latest": is_latest, "written": written})).unwrap());
                 Ok(())
             }
         }
-        Cmd::Describe { images, vlm_url, vlm_model, caption, force } => {
-            if let Some(base) = rurl {
-                if images.len() > 1 {
-                    let paths: Vec<String> = images.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                    let resp: serde_json::Value = ureq::post(&format!("{base}/v1/describe"))
-                        .send_json(serde_json::json!({"image_paths": paths, "caption": caption}))
-                        .map_err(|e| e.to_string())?
-                        .into_json()
-                        .map_err(|e| e.to_string())?;
-                    println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+        Cmd::Image { images, md, out_dir } => {
+            // Fetch or resolve raw PNGs so the AI inspects them directly (zero cached VLM bias)
+            for rel in &images {
+                if let Some(base) = rurl {
+                    let url = format!("{base}/v1/image?path={}", rel.replace('/', "%2F"));
+                    let resp = ureq::get(&url).call().map_err(|e| format!("image fetch {rel}: {e}"))?;
+                    let mut bytes = Vec::new();
+                    resp.into_reader().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                    let dest_dir = out_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("docrag_images"));
+                    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+                    let fname = Path::new(rel).file_name().and_then(|s| s.to_str()).unwrap_or("figure.png");
+                    let out_path = dest_dir.join(fname);
+                    fs::write(&out_path, bytes).map_err(|e| e.to_string())?;
+                    println!("{}", out_path.display());
                 } else {
-                    let resp: serde_json::Value = ureq::post(&format!("{base}/v1/describe"))
-                        .send_json(serde_json::json!({"image_path": images[0].to_string_lossy(), "caption": caption}))
-                        .map_err(|e| e.to_string())?
-                        .into_json()
-                        .map_err(|e| e.to_string())?;
-                    println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+                    let p = safe_join(&md, rel)?;
+                    println!("{}", p.display());
                 }
-                Ok(())
-            } else {
-                let url = vlm_url.unwrap_or(cfg.vlm.base_url);
-                let model = vlm_model.unwrap_or(cfg.vlm.model);
-                let mut out = Vec::new();
-                for img in &images {
-                    out.push(describe_image_lazy(img, &url, &model, &caption, force)?);
-                }
-                if out.len() == 1 {
-                    println!("{}", serde_json::to_string_pretty(&out[0]).unwrap());
-                } else {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({"items": out})).unwrap());
-                }
-                Ok(())
             }
+            Ok(())
         }
         Cmd::Serve { raw, md, host, port, vlm_url, vlm_model, memory, snapshot } => {
             if memory {
-                run_serve_memory(
-                    md,
-                    snapshot,
-                    host,
-                    port,
-                    vlm_url.unwrap_or(cfg.vlm.base_url),
-                    vlm_model.unwrap_or(cfg.vlm.model),
-                )
+                run_serve_memory(md, snapshot, host, port, vlm_url.unwrap_or_default(), vlm_model.unwrap_or_default())
             } else {
-                run_serve(
-                    raw,
-                    md,
-                    host,
-                    port,
-                    vlm_url.unwrap_or(cfg.vlm.base_url),
-                    vlm_model.unwrap_or(cfg.vlm.model),
-                )
+                run_serve(raw, md, host, port, vlm_url.unwrap_or_default(), vlm_model.unwrap_or_default())
             }
         }
     }

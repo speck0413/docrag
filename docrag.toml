@@ -1,18 +1,16 @@
 # docrag.toml — lives next to the skill or project root
-# Switch between local execution and remote server without changing the skill.
+# Switch between local/NFS, remote HTTP, or PostgreSQL without changing the skill.
 
-mode = "local"                 # "local" | "remote"
+mode = "local"                 # "local" | "remote" | "postgres"
 server_url = ""                # e.g. "https://homeai.char-deneb.ts.net:8321" when mode = "remote"
+allow_upload = false           # set true ONLY on authorized uploader machines (default false for mass rollout)
 
 [paths]
 raw_dir = "corpus/raw"
 md_dir = "corpus/md"
-db_dir = "corpus/.lancedb"
 
-[embed]
-model = "BAAI/bge-small-en-v1.5"
-
-[vlm]
-# Used at ingest time to transcribe technical figures/diagrams into searchable Markdown
-base_url = "http://127.0.0.1:18764/v1"
-model = "qwen4-35b-a3b"
+# [postgres]
+# dsn = "postgresql://docrag_app:secret@pg-host:5432/docrag"
+# user = "alice"
+# groups = ["engineering"]
+# role = "reader"              # "reader" | "writer" | "admin"

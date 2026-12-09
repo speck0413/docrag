@@ -48,6 +48,7 @@ def pg_upsert_doc(
     vendor: str = "general",
     tool: str = "general",
     version: str = "latest",
+    is_latest: bool = True,
     visibility: str = "public",
     allowed_users: list[str] | None = None,
     allowed_groups: list[str] | None = None,
@@ -69,17 +70,23 @@ def pg_upsert_doc(
 
     with _connect(dsn, user=user, groups=groups, role=role) as conn:
         with conn.cursor() as cur:
+            if is_latest:
+                cur.execute(
+                    "UPDATE documents SET is_latest = false WHERE category = %s AND vendor = %s AND tool = %s AND version <> %s",
+                    (category, vendor, tool, version),
+                )
             cur.execute(
                 """
                 INSERT INTO documents
-                  (path, category, vendor, tool, version, priority, visibility,
+                  (path, category, vendor, tool, version, is_latest, priority, visibility,
                    allowed_users, allowed_groups, sha256, title, headings, body_md)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (path) DO UPDATE SET
                   category = EXCLUDED.category,
                   vendor = EXCLUDED.vendor,
                   tool = EXCLUDED.tool,
                   version = EXCLUDED.version,
+                  is_latest = EXCLUDED.is_latest,
                   priority = EXCLUDED.priority,
                   visibility = EXCLUDED.visibility,
                   allowed_users = EXCLUDED.allowed_users,
@@ -91,12 +98,12 @@ def pg_upsert_doc(
                   updated_at = now()
                 """,
                 (
-                    path, category, vendor, tool, version, prio, visibility,
+                    path, category, vendor, tool, version, is_latest, prio, visibility,
                     allowed_users or [], allowed_groups or [], sha, title, headings, body_md,
                 ),
             )
         conn.commit()
-    return {"path": path, "sha256": sha[:16], "visibility": visibility}
+    return {"path": path, "version": version, "is_latest": is_latest, "sha256": sha[:16], "visibility": visibility}
 
 
 def pg_grep(

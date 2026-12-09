@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS documents (
     vendor         TEXT NOT NULL DEFAULT 'general',
     tool           TEXT NOT NULL DEFAULT 'general',
     version        TEXT NOT NULL DEFAULT 'latest',
+    is_latest      BOOLEAN NOT NULL DEFAULT true,
     priority       REAL NOT NULL DEFAULT 1.0,
     visibility     TEXT NOT NULL DEFAULT 'public', -- public | private
     allowed_users  TEXT[] NOT NULL DEFAULT '{}',
@@ -37,9 +38,7 @@ CREATE TABLE IF NOT EXISTS figures (
     doc_path        TEXT NOT NULL REFERENCES documents(path) ON DELETE CASCADE,
     fig_name        TEXT NOT NULL,
     caption         TEXT NOT NULL DEFAULT '',
-    vlm_description TEXT NOT NULL DEFAULT '',
-    vlm_model       TEXT NOT NULL DEFAULT '',
-    png_bytes       BYTEA,
+    png_bytes       BYTEA NOT NULL,
     UNIQUE (doc_path, fig_name)
 );
 
