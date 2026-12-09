@@ -107,8 +107,8 @@ def pg_grep(
     tool: str | None = None,
     subdir: str = "",
     context: int = 0,
-    per_file: int = 10,
-    max_matches: int = 40,
+    per_file: int = 0,
+    max_matches: int = 0,
     user: str = "anonymous",
     groups: list[str] | None = None,
     role: str = "reader",
@@ -133,7 +133,7 @@ def pg_grep(
                 sql = (
                     "SELECT path, body_md FROM documents WHERE "
                     + " AND ".join(clauses)
-                    + " ORDER BY priority DESC, path ASC LIMIT 200"
+                    + " ORDER BY priority DESC, path ASC"
                 )
                 cur.execute(sql, params)
                 rx = re.compile(pat, re.IGNORECASE)
@@ -144,20 +144,20 @@ def pg_grep(
                     extra = 0
                     for idx, line in enumerate(lines):
                         if rx.search(line):
-                            if matched < per_file:
+                            if per_file == 0 or matched < per_file:
                                 s = max(0, idx - context)
                                 e = min(len(lines) - 1, idx + context)
                                 for j in range(s, e + 1):
                                     sep = ":" if j == idx else "-"
-                                    hits.append(f"{doc_path}{sep}{j+1}{sep}{lines[j][:240]}")
+                                    hits.append(f"{doc_path}{sep}{j+1}{sep}{lines[j]}")
                                 matched += 1
                             else:
                                 extra += 1
                     if extra > 0:
                         hits.append(f"{doc_path}:... (+{extra} more matches; narrow pattern or raise --per-file)")
-                    if len(hits) >= max_matches:
+                    if max_matches > 0 and len(hits) >= max_matches:
                         break
-                results.append((pat, hits[:max_matches]))
+                results.append((pat, hits[:max_matches] if max_matches > 0 else hits))
     return results
 
 
@@ -184,7 +184,7 @@ def pg_read(
             continue
         all_lines = by_path[p].splitlines()
         s = max(1, start)
-        e = min(len(all_lines), max(s, min(end, s + 200)))
+        e = len(all_lines) if end == 0 else min(len(all_lines), max(s, end))
         out.append(
             {
                 "path": p,
@@ -233,7 +233,7 @@ def pg_find(
                 cur.execute(
                     "SELECT id, priority, category, vendor, tool, version, path, title, headings "
                     "FROM documents WHERE path ILIKE %s OR title ILIKE %s OR headings ILIKE %s "
-                    "ORDER BY priority DESC, path ASC LIMIT 40",
+                    "ORDER BY priority DESC, path ASC",
                     (like, like, like),
                 )
                 rows = [

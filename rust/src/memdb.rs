@@ -257,7 +257,7 @@ impl MemDb {
         let all: Vec<&str> = d.body_md.lines().collect();
         let total = all.len();
         let s = start.max(1);
-        let e = end.max(s).min(s + 200).min(total);
+        let e = if end == 0 { total } else { end.max(s).min(total) };
         let mut lines = Vec::new();
         if s <= total {
             for i in s..=e {

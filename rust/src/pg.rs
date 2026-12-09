@@ -77,7 +77,7 @@ pub fn pg_grep(
                    AND ($2 = '' OR vendor = $2) \
                    AND ($3 = '' OR tool = $3) \
                    AND ($4 = '' OR path LIKE $4) \
-                 ORDER BY priority DESC, path ASC LIMIT 200",
+                 ORDER BY priority DESC, path ASC",
                 &[pat, &v_str, &t_str, &sub_like],
             )
             .map_err(|e| format!("pg_grep query: {e}"))?;
@@ -139,7 +139,7 @@ pub fn pg_read(cfg: &PgConfig, specs: &[(String, usize, usize)]) -> Result<Vec<s
         let all: Vec<&str> = body.lines().collect();
         let total = all.len();
         let s = (*start).max(1);
-        let e = (*end).max(s).min(s + 200).min(total);
+        let e = if *end == 0 { total } else { (*end).max(s).min(total) };
         let mut lines = Vec::new();
         if s <= total {
             for i in s..=e {
@@ -186,7 +186,7 @@ pub fn pg_find(cfg: &PgConfig, queries: &[String]) -> Result<Vec<(String, Vec<St
             .query(
                 "SELECT id, priority, category, vendor, tool, version, path, title, headings \
                  FROM documents WHERE path ILIKE $1 OR title ILIKE $1 OR headings ILIKE $1 \
-                 ORDER BY priority DESC, path ASC LIMIT 40",
+                 ORDER BY priority DESC, path ASC",
                 &[&like],
             )
             .map_err(|e| format!("pg_find query: {e}"))?;

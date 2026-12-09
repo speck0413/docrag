@@ -86,7 +86,8 @@ enum Cmd {
         specs: Vec<String>,
         #[arg(long, default_value_t = 1)]
         start: usize,
-        #[arg(long, default_value_t = 120)]
+        /// End line (0 = read to end of file, like `cat`)
+        #[arg(long, default_value_t = 0)]
         end: usize,
         #[arg(long, default_value = "corpus/md")]
         md: PathBuf,
@@ -317,7 +318,7 @@ fn local_read(md_root: &Path, rel: &str, start: usize, end: usize) -> Result<ser
     let all: Vec<&str> = content.lines().collect();
     let total = all.len();
     let s = start.max(1);
-    let e = end.max(s).min(s + 200).min(total);
+    let e = if end == 0 { total } else { end.max(s).min(total) };
     let mut out = Vec::new();
     if s <= total {
         for i in s..=e {
@@ -629,10 +630,10 @@ fn run_serve_memory(
                     let db = shared.read().unwrap();
                     let mut items = Vec::new();
                     if let Some(arr) = v["requests"].as_array() {
-                        for r in arr.iter().take(12) {
+                        for r in arr.iter() {
                             let p = r["path"].as_str().unwrap_or("");
                             let s = r["start"].as_u64().unwrap_or(1) as usize;
-                            let e = r["end"].as_u64().unwrap_or(120) as usize;
+                            let e = r["end"].as_u64().unwrap_or(0) as usize;
                             items.push(db.read(&caller, p, s, e));
                         }
                     }
@@ -649,7 +650,7 @@ fn run_serve_memory(
                     let db = shared.read().unwrap();
                     if let Some(arr) = v["patterns"].as_array() {
                         let mut batches = Vec::new();
-                        for p in arr.iter().take(10) {
+                        for p in arr.iter() {
                             let pat = p.as_str().unwrap_or("");
                             match db.grep(&caller, pat, subdir, ctx, per_file, max_m) {
                                 Ok(hits) => batches.push(serde_json::json!({"pattern": pat, "hits": hits})),
@@ -796,7 +797,7 @@ fn run_serve(
                     let max_m = v["max_matches"].as_u64().unwrap_or(0) as usize;
                     if let Some(arr) = v["patterns"].as_array() {
                         let mut batches = Vec::new();
-                        for p in arr.iter().take(10) {
+                        for p in arr.iter() {
                             let pat = p.as_str().unwrap_or("");
                             match local_grep(&md_root, pat, subdir, ctx, per_file, max_m) {
                                 Ok(hits) => batches.push(serde_json::json!({"pattern": pat, "hits": hits})),
@@ -818,10 +819,10 @@ fn run_serve(
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                     let mut items = Vec::new();
                     if let Some(arr) = v["requests"].as_array() {
-                        for r in arr.iter().take(12) {
+                        for r in arr.iter() {
                             let p = r["path"].as_str().unwrap_or("");
                             let s = r["start"].as_u64().unwrap_or(1) as usize;
-                            let e = r["end"].as_u64().unwrap_or(120) as usize;
+                            let e = r["end"].as_u64().unwrap_or(0) as usize;
                             match local_read(&md_root, p, s, e) {
                                 Ok(res) => items.push(res),
                                 Err(err) => items.push(serde_json::json!({"path": p, "error": err})),
@@ -837,7 +838,7 @@ fn run_serve(
                     let cap = v["caption"].as_str().unwrap_or("");
                     if let Some(arr) = v["image_paths"].as_array() {
                         let mut items = Vec::new();
-                        for p in arr.iter().take(10) {
+                        for p in arr.iter() {
                             let rel = p.as_str().unwrap_or("");
                             match safe_join(&md_root, rel).and_then(|img| describe_image_lazy(&img, &vlm_url, &vlm_model, cap, false)) {
                                 Ok(rec) => items.push(rec),
@@ -1065,7 +1066,7 @@ fn run() -> Result<(), String> {
             let rows: Vec<&str> = text.lines().skip(1).collect();
             if !filter.is_empty() {
                 let ft = filter.to_ascii_lowercase();
-                for r in rows.into_iter().filter(|r| r.to_ascii_lowercase().contains(&ft)).take(40) {
+                for r in rows.into_iter().filter(|r| r.to_ascii_lowercase().contains(&ft)) {
                     println!("{r}");
                 }
                 Ok(())
@@ -1112,7 +1113,7 @@ fn run() -> Result<(), String> {
             for query in &queries {
                 if multi { println!("=== {query} ==="); }
                 let q = query.to_ascii_lowercase();
-                for r in text.lines().skip(1).filter(|r| r.to_ascii_lowercase().contains(&q)).take(40) {
+                for r in text.lines().skip(1).filter(|r| r.to_ascii_lowercase().contains(&q)) {
                     println!("{r}");
                 }
             }

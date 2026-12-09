@@ -83,13 +83,13 @@ def main(argv: list[str] | None = None) -> int:
     p_grep.add_argument("--vendor", default=None)
     p_grep.add_argument("--tool", default=None)
     p_grep.add_argument("-C", "--context", type=int, default=0)
-    p_grep.add_argument("--per-file", type=int, default=10)
-    p_grep.add_argument("-n", "--max-count", type=int, default=40)
+    p_grep.add_argument("--per-file", type=int, default=0)
+    p_grep.add_argument("-n", "--max-count", type=int, default=0)
 
     p_read = sub.add_parser("read", help="Read 1+ line ranges: path:start-end (local, remote, or Postgres)")
     p_read.add_argument("specs", nargs="+")
     p_read.add_argument("--start", type=int, default=1)
-    p_read.add_argument("--end", type=int, default=120)
+    p_read.add_argument("--end", type=int, default=0)
     p_read.add_argument("--md", type=Path, default=Path("corpus/md"))
 
     p_src = sub.add_parser("sources", help="List indexed corpora (local, remote, or Postgres)")
@@ -277,12 +277,13 @@ def main(argv: list[str] | None = None) -> int:
             if multi:
                 print(f"=== {pat} ===")
             if shutil.which("rg"):
-                cmd = ["rg", "-n", "-i", "--max-count", str(args.per_file), pat, str(target)]
+                cmd = ["rg", "-n", "-i"] + (["--max-count", str(args.per_file)] if args.per_file > 0 else []) + [pat, str(target)]
             else:
-                cmd = ["grep", "-rnEi", "-m", str(args.per_file), pat, str(target)]
+                cmd = ["grep", "-rnEi"] + (["-m", str(args.per_file)] if args.per_file > 0 else []) + [pat, str(target)]
             res = subprocess.run(cmd, capture_output=True, text=True)
             prefix = str(args.md) + "/"
-            lines = [l.replace(prefix, "")[:260] for l in res.stdout.splitlines()[: args.max_count]]
+            raw_lines = [l.replace(prefix, "") for l in res.stdout.splitlines()]
+            lines = raw_lines[: args.max_count] if args.max_count > 0 else raw_lines
             if lines:
                 print("\n".join(lines))
         return 0
@@ -333,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
                     text = p.read_text(encoding="utf-8", errors="replace")
                 all_lines = text.splitlines()
                 s_i = max(1, s)
-                e_i = min(len(all_lines), max(s_i, min(e, s_i + 200)))
+                e_i = len(all_lines) if e == 0 else min(len(all_lines), max(s_i, e))
                 items.append(
                     {
                         "path": p_str,
@@ -370,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
             if multi:
                 print(f"=== {q} ===")
             ql = q.lower()
-            matched = [r for r in all_rows if ql in r.lower()][:40]
+            matched = [r for r in all_rows if ql in r.lower()]
             if matched:
                 print("\n".join(matched))
         return 0
@@ -396,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         rows = manifest_text.splitlines()[1:]
         if args.filter:
             ft = args.filter.lower()
-            matched = [r for r in rows if ft in r.lower()][:40]
+            matched = [r for r in rows if ft in r.lower()]
             print("\n".join(matched))
             return 0
         counts: dict[tuple[str, str, str, str], int] = {}

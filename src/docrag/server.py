@@ -80,14 +80,14 @@ def run_server(
             if parsed.path == "/v1/read":
                 rel = (qs.get("path") or [""])[0].lstrip("/")
                 start = int((qs.get("start") or ["1"])[0])
-                end = int((qs.get("end") or ["120"])[0])
+                end = int((qs.get("end") or ["0"])[0])
                 p = (md_root / rel).resolve()
                 if md_resolved not in p.parents or not p.is_file():
                     self._send_json(404, {"error": "not found"})
                     return
                 lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
                 s = max(1, start)
-                e = min(len(lines), max(s, min(end, s + 200)))
+                e = len(lines) if end == 0 else min(len(lines), max(s, end))
                 self._send_json(
                     200,
                     {
@@ -109,18 +109,20 @@ def run_server(
             if parsed.path == "/v1/grep":
                 pattern = body.get("pattern", "")
                 subdir = body.get("subdir", "").lstrip("/")
-                max_matches = int(body.get("max_matches", 40))
+                max_matches = int(body.get("max_matches", 0))
+                per_file = int(body.get("per_file", 0))
                 target = (md_root / subdir).resolve() if subdir else md_resolved
                 if target != md_resolved and md_resolved not in target.parents:
                     self._send_json(400, {"error": "invalid subdir"})
                     return
                 if shutil.which("rg"):
-                    cmd = ["rg", "-n", "-i", "--max-count", "4", pattern, str(target)]
+                    cmd = ["rg", "-n", "-i"] + (["--max-count", str(per_file)] if per_file > 0 else []) + [pattern, str(target)]
                 else:
-                    cmd = ["grep", "-rnEi", "-m", "4", "--include=*.md", "--include=*.csv", pattern, str(target)]
+                    cmd = ["grep", "-rnEi", "--include=*.md", "--include=*.csv"] + (["-m", str(per_file)] if per_file > 0 else []) + [pattern, str(target)]
                 res = subprocess.run(cmd, capture_output=True, text=True)
                 prefix = str(md_resolved) + "/"
-                hits = [l.replace(prefix, "")[:260] for l in res.stdout.splitlines()[:max_matches]]
+                raw_hits = [l.replace(prefix, "") for l in res.stdout.splitlines()]
+                hits = raw_hits[:max_matches] if max_matches > 0 else raw_hits
                 self._send_json(200, {"hits": hits, "total_shown": len(hits)})
                 return
 
