@@ -111,5 +111,21 @@ Expanded the breaking-point benchmark suite to **7 questions / 53 graded facts**
 3. **Local 35B MoE (`qwen4-35b-a3b` on `homeai`) clears >94% at $0 API cost:** `qwen4-35b-a3b` hit **50/53 (94.3%)** at both `low` and `medium` effort — scoring **13/13 (100%)** on 50-page RP2040, **6/6 (100%)** on the real TI DSBGA drawing (`medium`), and **8/8 (100%)** on the 1,371-page RP2350 multi-package search!
 4. **10/10 models nailed 1,371-page RP2350 (`B7`) at 8/8 (100%):** Every single model and effort level discovered both `QFN-60` and `QFN-80` packages with zero hint and read both image-locked mechanical dimension tables cleanly via `docrag image`.
 
+## Side-by-Side Control (No Tools) vs. With `docrag` (All 53 Image + Text Facts)
+
+Control ran from an empty directory with all tools disabled (pure parametric memory). `docrag` routed 100% of queries through the pure-Rust `--memory` server + raw figure PNGs via `docrag image`:
+
+| Model (Effort) | Control Total (53) | `docrag` Total (53) | Delta | Control Text (36) | `docrag` Text (36) | Control Image (17) | `docrag` Image (17) | Control Private+Img (26) | `docrag` Private+Img (26) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Claude Sonnet 5.5 (Low)** | 33/53 (62.3%) | **52/53 (98.1%)** | **+35.8 pp** | 26/36 (72.2%) | 35/36 (97.2%) | 7/17 (41.2%) | **17/17 (100.0%)** | 7/26 (26.9%) | **26/26 (100.0%)** |
+| **Gemini 4 Hydrogen (High)** | 29/53 (54.7%) | **52/53 (98.1%)** | **+43.4 pp** | 26/36 (72.2%) | 35/36 (97.2%) | 3/17 (17.6%) | **17/17 (100.0%)** | 3/26 (11.5%) | **26/26 (100.0%)** |
+| **Gemini 4 Hydrogen (Medium)** | 32/53 (60.4%) | **51/53 (96.2%)** | **+35.8 pp** | 27/36 (75.0%) | 35/36 (97.2%) | 5/17 (29.4%) | **16/17 (94.1%)** | 5/26 (19.2%) | **25/26 (96.2%)** |
+| **Claude Haiku (High)** | 28/53 (52.8%) | **51/53 (96.2%)** | **+43.4 pp** | 23/36 (63.9%) | 34/36 (94.4%) | 5/17 (29.4%) | **17/17 (100.0%)** | 5/26 (19.2%) | **24/26 (92.3%)** |
+| **Claude Haiku (Medium)** | 31/53 (58.5%) | **50/53 (94.3%)** | **+35.8 pp** | 26/36 (72.2%) | 33/36 (91.7%) | 5/17 (29.4%) | **17/17 (100.0%)** | 5/26 (19.2%) | **24/26 (92.3%)** |
+| **`qwen4-35b-a3b` (Low)** *(local)* | 6/53 (11.3%)* | **50/53 (94.3%)** | **+83.0 pp** | 0/36 (0.0%)* | 34/36 (94.4%) | 6/17 (35.3%) | **16/17 (94.1%)** | 6/26 (23.1%) | **23/26 (88.5%)** |
+| **Gemini 4 Hydrogen (Low)** | 34/53 (64.2%) | **46/53 (86.8%)** | **+22.6 pp** | 26/36 (72.2%) | 35/36 (97.2%) | 8/17 (47.1%) | **11/17 (64.7%)** | 8/26 (30.8%) | **20/26 (76.9%)** |
+| **Claude Haiku (Low)** | 31/53 (58.5%) | **45/53 (84.9%)** | **+26.4 pp** | 26/36 (72.2%) | 33/36 (91.7%) | 5/17 (29.4%) | **12/17 (70.6%)** | 5/26 (19.2%) | **19/26 (73.1%)** |
+
+
 
 
