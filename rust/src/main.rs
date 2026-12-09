@@ -1,7 +1,9 @@
+mod memdb;
 mod pg;
 
 use base64::Engine;
 use clap::{Parser, Subcommand};
+use memdb::{CallerCtx, MemDb};
 use pg::PgConfig;
 use rayon::prelude::*;
 use regex::RegexBuilder;
@@ -12,7 +14,8 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 use walkdir::WalkDir;
 
 #[derive(Debug, Default, Deserialize)]
@@ -148,7 +151,7 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Run collaborative multi-user HTTP server (ETag manifest, parallel grep, read, describe, upload)
+    /// Run collaborative multi-user HTTP server (filesystem or --memory native in-RAM DB with zstd snapshot)
     Serve {
         #[arg(long, default_value = "corpus/raw")]
         raw: PathBuf,
@@ -162,6 +165,12 @@ enum Cmd {
         vlm_url: Option<String>,
         #[arg(long)]
         vlm_model: Option<String>,
+        /// Load entire store into Rust native in-memory DB (single-digit ms grep + zstd snapshot flush/restore)
+        #[arg(long)]
+        memory: bool,
+        /// Snapshot file path for --memory mode (auto-restores if present, flushes atomically on upload)
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
     },
 }
 
@@ -490,6 +499,225 @@ fn respond_json(req: tiny_http::Request, code: u16, val: serde_json::Value, etag
         resp = resp.with_header(tiny_http::Header::from_bytes("ETag", e).unwrap());
     }
     let _ = req.respond(resp);
+}
+
+fn caller_from_headers(req: &tiny_http::Request) -> CallerCtx {
+    let hdr = |name: &'static str| -> String {
+        req.headers()
+            .iter()
+            .find(|h| h.field.equiv(name))
+            .map(|h| h.value.as_str().to_string())
+            .unwrap_or_default()
+    };
+    let user = hdr("X-Docrag-User");
+    let groups: Vec<String> = hdr("X-Docrag-Groups")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let role = hdr("X-Docrag-Role");
+    CallerCtx {
+        user: if user.is_empty() { "anonymous".into() } else { user },
+        groups,
+        role: if role.is_empty() { "reader".into() } else { role },
+    }
+}
+
+fn run_serve_memory(
+    md_root: PathBuf,
+    snapshot: Option<PathBuf>,
+    host: String,
+    port: u16,
+    vlm_url: String,
+    vlm_model: String,
+) -> Result<(), String> {
+    let t0 = Instant::now();
+    let snap_path = snapshot.unwrap_or_else(|| md_root.with_file_name("store.docrag.zst"));
+    let db = if snap_path.is_file() {
+        let loaded = MemDb::load_snapshot(&snap_path)?;
+        println!(
+            "docrag (Rust in-memory DB) restored {} docs ({:.1} MB RAM) from {} in {:.2}s",
+            loaded.len(),
+            loaded.total_bytes() as f64 / 1_048_576.0,
+            snap_path.display(),
+            t0.elapsed().as_secs_f64()
+        );
+        loaded
+    } else {
+        let loaded = MemDb::load_from_md_dir(&md_root)?;
+        let snap_bytes = loaded.save_snapshot(&snap_path)?;
+        println!(
+            "docrag (Rust in-memory DB) loaded {} docs ({:.1} MB RAM) & flushed {:.1} MB zstd snapshot {} in {:.2}s",
+            loaded.len(),
+            loaded.total_bytes() as f64 / 1_048_576.0,
+            snap_bytes as f64 / 1_048_576.0,
+            snap_path.display(),
+            t0.elapsed().as_secs_f64()
+        );
+        loaded
+    };
+
+    let addr = format!("{host}:{port}");
+    let server = tiny_http::Server::http(&addr).map_err(|e| format!("bind error: {e}"))?;
+    println!("docrag (Rust in-memory DB) listening on http://{addr}");
+    let shared = Arc::new(RwLock::new(db));
+    let snap_arc = Arc::new(snap_path);
+
+    for mut req in server.incoming_requests() {
+        let shared = Arc::clone(&shared);
+        let snap_arc = Arc::clone(&snap_arc);
+        let md_root = md_root.clone();
+        let vlm_url = vlm_url.clone();
+        let vlm_model = vlm_model.clone();
+
+        std::thread::spawn(move || {
+            let url = req.url().to_string();
+            let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+            let method = req.method().as_str().to_string();
+            let caller = caller_from_headers(&req);
+
+            match (method.as_str(), path) {
+                ("GET", "/v1/health") => {
+                    let db = shared.read().unwrap();
+                    respond_json(
+                        req,
+                        200,
+                        serde_json::json!({"ok": true, "mode": "memory", "docs": db.len(), "etag": db.etag()}),
+                        None,
+                    );
+                }
+                ("GET", "/v1/manifest") => {
+                    let db = shared.read().unwrap();
+                    let etag = db.etag();
+                    let inm = req
+                        .headers()
+                        .iter()
+                        .find(|h| h.field.equiv("If-None-Match"))
+                        .map(|h| h.value.as_str().to_string());
+                    if inm.as_deref() == Some(etag.as_str()) {
+                        let _ = req.respond(tiny_http::Response::empty(304));
+                        return;
+                    }
+                    let text = db.manifest_tsv(&caller);
+                    respond_json(req, 200, serde_json::json!({"etag": etag, "manifest": text}), Some(&etag));
+                }
+                ("GET", "/v1/read") => {
+                    let mut p = String::new();
+                    let mut start = 1usize;
+                    let mut end = 120usize;
+                    for kv in query.split('&') {
+                        if let Some((k, v)) = kv.split_once('=') {
+                            let dec = v.replace("%2F", "/").replace("%2f", "/").replace("%20", " ");
+                            match k {
+                                "path" => p = dec,
+                                "start" => start = dec.parse().unwrap_or(1),
+                                "end" => end = dec.parse().unwrap_or(120),
+                                _ => {}
+                            }
+                        }
+                    }
+                    let db = shared.read().unwrap();
+                    respond_json(req, 200, db.read(&caller, &p, start, end), None);
+                }
+                ("POST", "/v1/read") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let db = shared.read().unwrap();
+                    let mut items = Vec::new();
+                    if let Some(arr) = v["requests"].as_array() {
+                        for r in arr.iter().take(12) {
+                            let p = r["path"].as_str().unwrap_or("");
+                            let s = r["start"].as_u64().unwrap_or(1) as usize;
+                            let e = r["end"].as_u64().unwrap_or(120) as usize;
+                            items.push(db.read(&caller, p, s, e));
+                        }
+                    }
+                    respond_json(req, 200, serde_json::json!({"items": items}), None);
+                }
+                ("POST", "/v1/grep") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let subdir = v["subdir"].as_str().unwrap_or("");
+                    let ctx = v["context"].as_u64().unwrap_or(0) as usize;
+                    let per_file = v["per_file"].as_u64().unwrap_or(10) as usize;
+                    let max_m = v["max_matches"].as_u64().unwrap_or(40) as usize;
+                    let db = shared.read().unwrap();
+                    if let Some(arr) = v["patterns"].as_array() {
+                        let mut batches = Vec::new();
+                        for p in arr.iter().take(10) {
+                            let pat = p.as_str().unwrap_or("");
+                            match db.grep(&caller, pat, subdir, ctx, per_file, max_m) {
+                                Ok(hits) => batches.push(serde_json::json!({"pattern": pat, "hits": hits})),
+                                Err(e) => batches.push(serde_json::json!({"pattern": pat, "error": e, "hits": []})),
+                            }
+                        }
+                        respond_json(req, 200, serde_json::json!({"batches": batches}), None);
+                    } else {
+                        let pat = v["pattern"].as_str().unwrap_or("");
+                        match db.grep(&caller, pat, subdir, ctx, per_file, max_m) {
+                            Ok(hits) => respond_json(req, 200, serde_json::json!({"hits": hits, "total_shown": hits.len()}), None),
+                            Err(e) => respond_json(req, 400, serde_json::json!({"error": e}), None),
+                        }
+                    }
+                }
+                ("POST", "/v1/upload") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let category = v["category"].as_str().unwrap_or("docs");
+                    let vendor = v["vendor"].as_str().unwrap_or("custom");
+                    let tool = v["tool"].as_str().unwrap_or("general");
+                    let version = v["version"].as_str().unwrap_or("latest");
+                    let visibility = v["visibility"].as_str().unwrap_or("public");
+                    let allow_u: Vec<String> = v["allowed_users"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    let allow_g: Vec<String> = v["allowed_groups"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    let filename = Path::new(v["filename"].as_str().unwrap_or("upload.md"))
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("upload.md");
+                    let doc_path = if category == "feedback" || category == "internal" {
+                        format!("{category}/{filename}")
+                    } else {
+                        format!("{category}/{vendor}/{tool}/{version}/{filename}")
+                    };
+                    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(v["content_b64"].as_str().unwrap_or("")) else {
+                        respond_json(req, 400, serde_json::json!({"error": "invalid base64"}), None);
+                        return;
+                    };
+                    let text = String::from_utf8_lossy(&bytes);
+                    let mut db = shared.write().unwrap();
+                    match db.upsert(&caller, &doc_path, category, vendor, tool, version, visibility, &allow_u, &allow_g, &text) {
+                        Ok(rec) => {
+                            let _ = db.save_snapshot(&snap_arc);
+                            respond_json(req, 200, rec, None);
+                        }
+                        Err(e) => respond_json(req, 403, serde_json::json!({"error": e}), None),
+                    }
+                }
+                ("POST", "/v1/describe") => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().read_to_string(&mut body);
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    let rel = v["image_path"].as_str().unwrap_or("");
+                    let cap = v["caption"].as_str().unwrap_or("");
+                    match safe_join(&md_root, rel).and_then(|img| describe_image_lazy(&img, &vlm_url, &vlm_model, cap, false)) {
+                        Ok(rec) => respond_json(req, 200, rec, None),
+                        Err(e) => respond_json(req, 500, serde_json::json!({"error": e}), None),
+                    }
+                }
+                _ => respond_json(req, 404, serde_json::json!({"error": "unknown endpoint"}), None),
+            }
+        });
+    }
+    Ok(())
 }
 
 fn run_serve(
@@ -990,15 +1218,26 @@ fn run() -> Result<(), String> {
                 Ok(())
             }
         }
-        Cmd::Serve { raw, md, host, port, vlm_url, vlm_model } => {
-            run_serve(
-                raw,
-                md,
-                host,
-                port,
-                vlm_url.unwrap_or(cfg.vlm.base_url),
-                vlm_model.unwrap_or(cfg.vlm.model),
-            )
+        Cmd::Serve { raw, md, host, port, vlm_url, vlm_model, memory, snapshot } => {
+            if memory {
+                run_serve_memory(
+                    md,
+                    snapshot,
+                    host,
+                    port,
+                    vlm_url.unwrap_or(cfg.vlm.base_url),
+                    vlm_model.unwrap_or(cfg.vlm.model),
+                )
+            } else {
+                run_serve(
+                    raw,
+                    md,
+                    host,
+                    port,
+                    vlm_url.unwrap_or(cfg.vlm.base_url),
+                    vlm_model.unwrap_or(cfg.vlm.model),
+                )
+            }
         }
     }
 }

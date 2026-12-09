@@ -66,3 +66,18 @@
 
 *Operational takeaway:* On Claude Haiku and Gemini 4 Hydrogen, **pure remote grep (`docrag` Rust binary, zero DB) already clears >90% (91.7%) and is faster than LanceDB on Gemini (14.2s vs 16.9s)**. Local `qwen4-35b-a3b` hit our 14-turn cap on the 50-page 12-hop RP2040 question under `remote-grep` (needs either a higher turn cap or batched multi-pattern `docrag grep "p1" "p2" "p3"` so it can run 3–5 greps per turn!).
 
+## Rust Native In-Memory DB (`docrag serve --memory`) Profile & 3-Model Batched Parity
+
+- **Profile on all 11,948 docs (165 MB raw)**:
+  - Loaded 11,948 docs into **25.2 MB RAM** and flushed a **5.8 MB single-file `zstd` snapshot** in **0.21s** (28× smaller than raw).
+  - 4-pattern batched HTTP grep over the 615-page RP2040 datasheet in RAM: **0.00s (<10 ms)**.
+  - Full-corpus HTTP grep across all 11,948 docs in RAM: **0.01s (10 ms)**.
+  - Enforces identical Row-Level Security (RLS) to PostgreSQL.
+
+| Model | Backend | Facts (of 36) | Avg Turns | Avg Wall | Notes |
+|---|---|---:|---:|---:|---|
+| **Claude Haiku** | Rust `--memory` (batched) | **35/36 (97.2%)** | **6.5 (-29%)** | 29.1s ($0.0617) | `B1` dropped 17 → **8 turns**; `B3` jumped 7/9 → **9/9** |
+| **Gemini 4 Hydrogen (Low)** | Rust `--memory` (batched) | **35/36 (97.2%)** | — | **14.3s** | **2× faster than Haiku**; `B3` jumped 7/9 → **9/9** |
+| **`qwen4-35b-a3b`** (`homeai`) | Rust `--memory` (batched) | 21/36 (58.3%) | 7.8 | 63.6s | `B4` cut 11 → **5 turns** (5/5); `B2` **9/9**; still hit 14-turn cap on 50-page `B1` without final-turn nudge |
+
+
