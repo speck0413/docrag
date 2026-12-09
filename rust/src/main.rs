@@ -1,5 +1,8 @@
+mod pg;
+
 use base64::Engine;
 use clap::{Parser, Subcommand};
+use pg::PgConfig;
 use rayon::prelude::*;
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
@@ -15,13 +18,15 @@ use walkdir::WalkDir;
 #[derive(Debug, Default, Deserialize)]
 struct Config {
     #[serde(default)]
-    mode: String, // "local" | "remote"
+    mode: String, // "local" | "remote" | "postgres"
     #[serde(default)]
     server_url: String,
     #[serde(default)]
     paths: PathsConfig,
     #[serde(default)]
     vlm: VlmConfig,
+    #[serde(default)]
+    postgres: PgConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -114,10 +119,21 @@ enum Cmd {
         version: String,
         #[arg(long, default_value = "agent")]
         user: String,
+        #[arg(long, default_value = "public")]
+        visibility: String,
+        #[arg(long)]
+        allow_user: Vec<String>,
+        #[arg(long)]
+        allow_group: Vec<String>,
         #[arg(long, default_value = "corpus/raw")]
         raw: PathBuf,
         #[arg(long, default_value = "corpus/md")]
         md: PathBuf,
+    },
+    /// Initialize PostgreSQL schema (pg_trgm, LZ4 TOAST, Row-Level Security policies)
+    InitDb {
+        #[arg(long)]
+        dsn: Option<String>,
     },
     /// Lazy-transcribe one or more extracted figure PNGs via OpenAI-compatible VLM (cached in .vlm.json)
     Describe {
@@ -643,9 +659,32 @@ fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let cfg = load_cfg(cli.config.as_deref());
     let rurl = remote_url(&cfg);
+    let pg_cfg = if cfg.mode == "postgres" && !cfg.postgres.dsn.is_empty() {
+        Some(&cfg.postgres)
+    } else {
+        None
+    };
 
     match cli.cmd {
+        Cmd::InitDb { dsn } => {
+            let eff = dsn.unwrap_or_else(|| cfg.postgres.dsn.clone());
+            if eff.is_empty() {
+                return Err("provide --dsn or set [postgres] dsn in docrag.toml".into());
+            }
+            pg::init_schema(&eff)?;
+            println!("{}", serde_json::json!({"ok": true, "initialized": "postgres"}));
+            Ok(())
+        }
         Cmd::Grep { patterns, md, subdir, vendor, tool, context, per_file, max_count } => {
+            let multi = patterns.len() > 1;
+            if let Some(pgc) = pg_cfg {
+                let batches = pg::pg_grep(pgc, &patterns, vendor.as_deref(), tool.as_deref(), &subdir, context, per_file, max_count)?;
+                for (pat, hits) in batches {
+                    if multi { println!("=== {pat} ==="); }
+                    for h in hits { println!("{h}"); }
+                }
+                return Ok(());
+            }
             let eff_subdir = if !subdir.is_empty() {
                 subdir
             } else if let Some(v) = vendor {
@@ -653,7 +692,6 @@ fn run() -> Result<(), String> {
             } else {
                 String::new()
             };
-            let multi = patterns.len() > 1;
             if let Some(base) = rurl {
                 if multi {
                     let v: serde_json::Value = ureq::post(&format!("{base}/v1/grep"))
@@ -719,7 +757,9 @@ fn run() -> Result<(), String> {
                 })
                 .collect();
 
-            let items: Vec<serde_json::Value> = if let Some(base) = rurl {
+            let items: Vec<serde_json::Value> = if let Some(pgc) = pg_cfg {
+                pg::pg_read(pgc, &parsed)?
+            } else if let Some(base) = rurl {
                 if parsed.len() > 1 {
                     let reqs: Vec<serde_json::Value> = parsed
                         .iter()
@@ -764,6 +804,24 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         Cmd::Sources { md, filter, json } => {
+            if let Some(pgc) = pg_cfg {
+                let items = pg::pg_sources(pgc)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&items).unwrap());
+                } else {
+                    for it in items {
+                        println!(
+                            "{:<10} {}/{}/{} ({} docs)",
+                            it["category"].as_str().unwrap_or(""),
+                            it["vendor"].as_str().unwrap_or(""),
+                            it["tool"].as_str().unwrap_or(""),
+                            it["version"].as_str().unwrap_or(""),
+                            it["docs"].as_i64().unwrap_or(0),
+                        );
+                    }
+                }
+                return Ok(());
+            }
             let text = if let Some(base) = rurl {
                 let v: serde_json::Value = ureq::get(&format!("{base}/v1/manifest"))
                     .call()
@@ -803,6 +861,14 @@ fn run() -> Result<(), String> {
             }
         }
         Cmd::Find { queries, md } => {
+            let multi = queries.len() > 1;
+            if let Some(pgc) = pg_cfg {
+                for (q, rows) in pg::pg_find(pgc, &queries)? {
+                    if multi { println!("=== {q} ==="); }
+                    for r in rows { println!("{r}"); }
+                }
+                return Ok(());
+            }
             let text = if let Some(base) = rurl {
                 let v: serde_json::Value = ureq::get(&format!("{base}/v1/manifest"))
                     .call()
@@ -812,7 +878,6 @@ fn run() -> Result<(), String> {
             } else {
                 fs::read_to_string(md.join("manifest.tsv")).map_err(|e| e.to_string())?
             };
-            let multi = queries.len() > 1;
             for query in &queries {
                 if multi { println!("=== {query} ==="); }
                 let q = query.to_ascii_lowercase();
@@ -822,7 +887,7 @@ fn run() -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Submit { sources, name, text, category, vendor, tool, version, user, raw, md } => {
+        Cmd::Submit { sources, name, text, category, vendor, tool, version, user, visibility, allow_user, allow_group, raw, md } => {
             let mut items: Vec<(String, Vec<u8>)> = Vec::new();
             if !sources.is_empty() {
                 for src in sources {
@@ -852,7 +917,22 @@ fn run() -> Result<(), String> {
                 items.push((name.unwrap_or_else(|| "submitted.md".to_string()), body.into_bytes()));
             }
 
-            if let Some(base) = rurl {
+            if let Some(pgc) = pg_cfg {
+                let mut results = Vec::new();
+                for (rel, data) in items {
+                    let doc_path = if category == "feedback" || category == "internal" {
+                        format!("{category}/{rel}")
+                    } else {
+                        format!("{category}/{vendor}/{tool}/{version}/{rel}")
+                    };
+                    let body = String::from_utf8_lossy(&data);
+                    results.push(pg::pg_upsert_doc(
+                        pgc, &doc_path, &body, &category, &vendor, &tool, &version, &visibility, &allow_user, &allow_group
+                    )?);
+                }
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"mode": "postgres", "results": results})).unwrap());
+                Ok(())
+            } else if let Some(base) = rurl {
                 let mut results = Vec::new();
                 for (rel, data) in items {
                     let b64 = base64::engine::general_purpose::STANDARD.encode(data);

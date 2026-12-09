@@ -51,8 +51,28 @@ def _nfs_lock(md_root: Path, timeout_s: float = 30.0):
             pass
 
 
-def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver: str, ocr: bool, compress: bool = True) -> None:
+def convert_all(
+    src: Path,
+    md_root: Path,
+    cat: str,
+    vendor: str,
+    tool: str,
+    ver: str,
+    ocr: bool,
+    compress: bool = True,
+    pg_dsn: str = "",
+    visibility: str = "public",
+    allow_users: list[str] | None = None,
+    allow_groups: list[str] | None = None,
+    pg_user: str = "ingest",
+    pg_role: str = "writer",
+) -> None:
     import zstandard as zstd
+
+    if pg_dsn:
+        from docrag.pg_store import init_schema, pg_upsert_doc
+
+        init_schema(pg_dsn)
 
     md_root.mkdir(parents=True, exist_ok=True)
     with _nfs_lock(md_root):
@@ -71,7 +91,7 @@ def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver:
             out_md = (md_root / sub).with_suffix(".md.zst" if compress else ".md")
             sha = hashlib.sha256(f.read_bytes()).hexdigest()
             key = out_md.relative_to(md_root).as_posix()
-            if state.get(key, {}).get("sha") == sha and out_md.is_file():
+            if not pg_dsn and state.get(key, {}).get("sha") == sha and out_md.is_file():
                 continue
 
             out_md.parent.mkdir(parents=True, exist_ok=True)
@@ -93,6 +113,25 @@ def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver:
                 if figs:
                     text += "\n\n## Figures\n" + "\n".join(figs) + "\n"
 
+            if pg_dsn:
+                pg_path = sub.with_suffix(".md").as_posix()
+                pg_upsert_doc(
+                    pg_dsn,
+                    path=pg_path,
+                    body_md=text,
+                    category=cat,
+                    vendor=vendor,
+                    tool=tool,
+                    version=ver,
+                    visibility=visibility,
+                    allowed_users=allow_users or [],
+                    allowed_groups=allow_groups or [],
+                    user=pg_user,
+                    role=pg_role,
+                )
+                print(f"upserted (postgres): {pg_path}")
+                continue
+
             if cctx is not None:
                 _atomic_write_bytes(out_md, cctx.compress(text.encode("utf-8")))
             else:
@@ -101,11 +140,12 @@ def convert_all(src: Path, md_root: Path, cat: str, vendor: str, tool: str, ver:
             state[key] = {"sha": sha, "cat": cat, "vendor": vendor, "tool": tool, "ver": ver, "title": (heads[0] if heads else f.stem)[:100], "heads": " | ".join(heads[:8])}
             print(f"converted: {key}")
 
-        _atomic_write(state_p, json.dumps(state, indent=2))
-        rows = ["doc_id\tpriority\tcategory\tvendor\ttool\tversion\tmd_path\traw_path\ttitle\theadings"]
-        for i, (k, v) in enumerate(sorted(state.items()), 1):
-            rows.append(f"{i}\t{PRIO.get(v['cat'], 1.0):.1f}\t{v['cat']}\t{v['vendor']}\t{v['tool']}\t{v['ver']}\t{k}\t{k}\t{v['title']}\t{v['heads']}")
-        _atomic_write(md_root / "manifest.tsv", "\n".join(rows) + "\n")
+        if not pg_dsn:
+            _atomic_write(state_p, json.dumps(state, indent=2))
+            rows = ["doc_id\tpriority\tcategory\tvendor\ttool\tversion\tmd_path\traw_path\ttitle\theadings"]
+            for i, (k, v) in enumerate(sorted(state.items()), 1):
+                rows.append(f"{i}\t{PRIO.get(v['cat'], 1.0):.1f}\t{v['cat']}\t{v['vendor']}\t{v['tool']}\t{v['ver']}\t{k}\t{k}\t{v['title']}\t{v['heads']}")
+            _atomic_write(md_root / "manifest.tsv", "\n".join(rows) + "\n")
 
 
 if __name__ == "__main__":
@@ -118,5 +158,15 @@ if __name__ == "__main__":
     ap.add_argument("--version", default="latest")
     ap.add_argument("--ocr", action="store_true")
     ap.add_argument("--no-compress", action="store_true", help="Write plain .md instead of .md.zst")
+    ap.add_argument("--pg-dsn", default="", help="Optional PostgreSQL DSN to ingest directly into Postgres")
+    ap.add_argument("--visibility", default="public", choices=["public", "private"])
+    ap.add_argument("--allow-user", action="append", default=[])
+    ap.add_argument("--allow-group", action="append", default=[])
+    ap.add_argument("--pg-user", default="ingest")
+    ap.add_argument("--pg-role", default="writer")
     a = ap.parse_args()
-    convert_all(a.source, a.md, a.category, a.vendor, a.tool, a.version, a.ocr, compress=not a.no_compress)
+    convert_all(
+        a.source, a.md, a.category, a.vendor, a.tool, a.version, a.ocr,
+        compress=not a.no_compress, pg_dsn=a.pg_dsn, visibility=a.visibility,
+        allow_users=a.allow_user, allow_groups=a.allow_group, pg_user=a.pg_user, pg_role=a.pg_role,
+    )
