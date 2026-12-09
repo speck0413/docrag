@@ -1,4 +1,4 @@
-name: Release docrag binaries
+name: Release
 
 on:
   push:
@@ -18,36 +18,70 @@ jobs:
       # Hermetic: temp stores, 127.0.0.1 servers, offline hash embedder; slow PDF tests need DOCRAG_TEST_PDF.
       - run: uv run pytest tests -q
 
-  build:
+  bundle:
     needs: tests
     strategy:
       matrix:
         include:
+          # Static MUSL build: runs on any Linux. No ONNX Runtime exists for musl, so local `search` is left out
+          # (search through a docrag server still works).
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+            target: x86_64-unknown-linux-musl
+            features: --no-default-features
             bin: docrag
-            asset: docrag-linux-x86_64
+            platform: linux-x86_64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            features: ""
             bin: docrag.exe
-            asset: docrag-windows-x86_64.exe
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bin: docrag
-            asset: docrag-macos-arm64
+            platform: windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: cargo build --release --target ${{ matrix.target }}
-      - name: Stage artifact
+      - uses: astral-sh/setup-uv@v5
+      - if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --target ${{ matrix.target }} ${{ matrix.features }}
+      - run: uv build --wheel --out-dir wheel
+      - name: Assemble one folder with everything
+        shell: bash
+        run: |
+          ver="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || ver="dev"
+          d="docrag-$ver-${{ matrix.platform }}"
+          echo "BUNDLE=$d" >> "$GITHUB_ENV"
+          mkdir -p "$d/python"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$d/"
+          cp wheel/*.whl "$d/python/"
+          cp -r docs plugin .claude-plugin "$d/"
+          cp README.md AGENTS.md LICENSE BENCHMARK_REPORT.md docrag.toml "$d/"
+      - name: Compress (tar.zst on Linux, zip on Windows so Explorer can open it)
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+          if [ "${{ runner.os }}" = Windows ]; then
+            7z a -tzip "dist/$BUNDLE.zip" "$BUNDLE" > /dev/null
+          else
+            tar -cf - "$BUNDLE" | zstd -19 -T0 -o "dist/$BUNDLE.tar.zst"
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          name: ${{ matrix.platform }}
+          path: dist/*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "docrag $GITHUB_REF_NAME" --generate-notes

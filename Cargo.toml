@@ -2,6 +2,7 @@
 name = "docrag"
 version = "0.3.0"
 edition = "2021"
+license = "MIT"
 description = "Documentation store for AI agents: grep, read, figures, citations and semantic search over local folders and docrag servers"
 
 [[bin]]
@@ -11,17 +12,23 @@ path = "rust/src/main.rs"
 [dependencies]
 base64 = "0.22"
 clap = { version = "4.5", features = ["derive"] }
-fastembed = "7.8"
+fastembed = { version = "7.8", optional = true }
 rayon = "1.10"
 regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
+tar = "0.4"
 tiny_http = "0.12"
 toml = "0.8"
 ureq = { version = "2.10", default-features = false, features = ["json", "tls"] }
 walkdir = "2.5"
 zstd = "0.13"
+
+[features]
+# The ONNX search model. Off in the static MUSL build (no ONNX Runtime for musl); `search` then needs a docrag server.
+default = ["onnx"]
+onnx = ["dep:fastembed"]
 
 [profile.release]
 lto = true

@@ -289,6 +289,10 @@ fn run_ingest(target: &Source, ingester: &Ingester, files: Vec<(String, PathBuf)
     Ok(results)
 }
 
+fn tempdir_for_upload() -> PathBuf {
+    std::env::temp_dir().join(format!("docrag-pack-{}", std::process::id()))
+}
+
 /// Print a line; exit quietly if the reader went away (e.g. `docrag grep ... | head`).
 fn emit(s: &str) {
     let mut out = io::stdout().lock();
@@ -380,12 +384,20 @@ fn main() {
                 if matches!(target, Source::Local { .. }) && !ingester.available() {
                     return Err(Fail::Msg(format!("{} is not installed (pip install docrag-ingest)", ingester.cmd[0])));
                 }
-                let files = handoff::collect_files(&paths, name.as_deref())?;
+                // To a server, each folder goes up as one compressed archive (tar.zst) that the server unpacks.
+                let packed = tempdir_for_upload();
+                let files = if matches!(target, Source::Remote { .. }) {
+                    handoff::pack_folders(&paths, name.as_deref(), &packed)?
+                } else {
+                    handoff::collect_files(&paths, name.as_deref())?
+                };
                 let o = AddOpts {
                     category: &category, vendor: &vendor, tool: &tool, version: &version,
                     is_latest: !not_latest, replace, index: cfg.search,
                 };
-                let results = run_ingest(&target, &ingester, files, &o, cfg.max_upload_bytes())?;
+                let results = run_ingest(&target, &ingester, files, &o, cfg.max_upload_bytes());
+                let _ = std::fs::remove_dir_all(&packed);
+                let results = results?;
                 emit(&serde_json::to_string_pretty(&json!({"results": results})).unwrap());
             }
             Cmd::Search { query, limit, versions, all_versions, md } => {
@@ -401,7 +413,7 @@ fn main() {
                 };
                 let cfg_server = server::ServerCfg {
                     md: md_dir, raw: raw_dir, allow_upload: cfg.allow_upload, search: cfg.search, ingester,
-                    max_upload_bytes: cfg.max_upload_bytes(),
+                    max_upload_bytes: cfg.max_upload_bytes(), pool: server::Pool::new(cfg.max_conversions),
                 };
                 server::run(cfg_server, &host, port)?;
             }

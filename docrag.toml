@@ -8,7 +8,8 @@ raw_dir = "corpus/raw"        # originals, byte for byte (default: next to md_di
 
 allow_upload = false          # true: offer `docrag ingest` (runs docrag-ingest on this machine)
 search = false                # true: semantic search (`docrag-ingest index` builds the index)
-# max_upload_mb = 1024        # largest file or zip `docrag ingest` sends / the server accepts
+# max_upload_mb = 1024        # largest file or archive `docrag ingest` sends / the server accepts
+# max_conversions = 4          # server: conversions at once; further uploads wait in a queue
 # ingest_command = ["docrag-ingest"]   # how to run the Python pipeline, if not on PATH
 
 # --- Server: the same file on the server, then `docrag serve --host 0.0.0.0 --port 8321` ---

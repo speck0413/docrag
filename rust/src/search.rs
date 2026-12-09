@@ -9,7 +9,9 @@ use crate::store;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "onnx")]
+use std::path::PathBuf;
 use walkdir::WalkDir;
 
 pub const INDEX_DIR: &str = ".docrag-index";
@@ -22,9 +24,11 @@ pub fn model_name() -> String {
 
 pub enum Embedder {
     Hash,
+    #[cfg(feature = "onnx")]
     Onnx(Box<fastembed::TextEmbedding>),
 }
 
+#[cfg(feature = "onnx")]
 fn cache_dir() -> PathBuf {
     if let Ok(p) = std::env::var("FASTEMBED_CACHE_PATH") {
         return PathBuf::from(p);
@@ -37,6 +41,9 @@ impl Embedder {
     pub fn load() -> Result<Self, String> {
         match model_name().as_str() {
             "hash" => Ok(Embedder::Hash),
+            #[cfg(not(feature = "onnx"))]
+            DEFAULT_MODEL => Err("this docrag build has no local search model (static build); use a docrag server for search".into()),
+            #[cfg(feature = "onnx")]
             DEFAULT_MODEL => {
                 let opts = fastembed::TextInitOptions::new(fastembed::EmbeddingModel::BGESmallENV15Q)
                     .with_cache_dir(cache_dir())
@@ -50,8 +57,9 @@ impl Embedder {
     }
 
     pub fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        let raw = match self {
+        let raw: Vec<Vec<f32>> = match self {
             Embedder::Hash => texts.iter().map(|t| hash_embed(t)).collect(),
+            #[cfg(feature = "onnx")]
             Embedder::Onnx(m) => m.embed(texts.to_vec(), Some(32)).map_err(|e| format!("embedding error: {e}"))?,
         };
         Ok(raw.into_iter().map(normalise).collect())

@@ -19,6 +19,41 @@ pub struct ServerCfg {
     pub search: bool,
     pub ingester: Ingester,
     pub max_upload_bytes: u64,
+    pub pool: Pool,
+}
+
+/// At most N conversions at once (each is a Docling process with several GB of models); the rest queue in order.
+pub struct Pool {
+    state: Mutex<(usize, u64, u64)>, // (free slots, next ticket, now serving)
+    cv: std::sync::Condvar,
+}
+
+pub struct Slot<'a>(&'a Pool);
+
+impl Pool {
+    pub fn new(n: usize) -> Self {
+        Pool { state: Mutex::new((n.max(1), 0, 0)), cv: std::sync::Condvar::new() }
+    }
+
+    pub fn acquire(&self) -> Slot<'_> {
+        let mut st = self.state.lock().unwrap();
+        let ticket = st.1;
+        st.1 += 1;
+        while !(st.0 > 0 && st.2 == ticket) {
+            st = self.cv.wait(st).unwrap();
+        }
+        st.0 -= 1;
+        st.2 += 1;
+        self.cv.notify_all();
+        Slot(self)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().0 += 1;
+        self.0.cv.notify_all();
+    }
 }
 
 static UPLOADS: AtomicU64 = AtomicU64::new(0);
@@ -171,8 +206,7 @@ fn handle(mut req: tiny_http::Request, cfg: &ServerCfg, embedder: &Mutex<Option<
                 Ok(n) => n,
                 Err(e) => return respond(req, 400, json!({"error": e})),
             };
-            let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
-            if !store::INGEST_EXTS.contains(&ext.as_str()) {
+            if !store::can_ingest(&name) {
                 return respond(req, 415, json!({"error": format!("unsupported file type: {name}")}));
             }
             let Ok(data) = base64::engine::general_purpose::STANDARD.decode(field("content_b64")) else {
@@ -197,7 +231,10 @@ fn handle(mut req: tiny_http::Request, cfg: &ServerCfg, embedder: &Mutex<Option<
                 replace: body["replace"].as_bool().unwrap_or(false),
                 index: cfg.search,
             };
-            let outcome = cfg.ingester.add(md, &cfg.raw, &name, &file, &o, true);
+            let outcome = {
+                let _slot = cfg.pool.acquire(); // waits here while max_conversions are already running
+                cfg.ingester.add(md, &cfg.raw, &name, &file, &o, true)
+            };
             let _ = std::fs::remove_dir_all(&dir);
             match outcome {
                 Outcome::Done(res) => respond(req, 200, json!({"results": res})),

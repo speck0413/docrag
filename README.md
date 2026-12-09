@@ -31,9 +31,19 @@ Both modes use the same `docrag.toml` ([example](docrag.toml)).
 
 ![who owns what](docs/architecture.png)
 
+**Contributing / agents:** [AGENTS.md](AGENTS.md) · **License:** MIT
+
 **Guides:** [user guide](docs/USER_GUIDE.md) · [deployment](docs/DEPLOYMENT.md) · [development](docs/DEVELOPMENT.md) · [store format](docs/STORE_FORMAT.md)
 
 ## Install
+
+Download the bundle for your platform from the GitHub release. It contains the `docrag` binary, the
+`docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
+- **Linux** (`.tar.zst`): a static build that runs on any distribution. Local semantic search isn't included;
+  search through a docrag server still works.
+- **Windows** (`.zip`).
+
+From source:
 
 ```bash
 # readers and agents: the docrag binary from the GitHub release for your platform, or
@@ -75,8 +85,9 @@ docrag-ingest add datasheet.pdf --md /mnt/share/md --vendor ti --tool tmp102 --v
 docrag ingest bundle.zip --category internal --version 2026-12                      # a zip is ingested like a folder
 ```
 
-- **Originals:** kept byte for byte and read-only under `raw/`. A folder keeps its subfolders. Supported: PDF, DOCX, PPTX, XLSX, HTML, CSV, Markdown, text, and zips of these.
-- **Size limit:** 1 GB per file or zip by default (`max_upload_mb`). The server answers 413 above it.
+- **Originals:** kept byte for byte and read-only under `raw/`. A folder keeps its subfolders. Supported: PDF, DOCX, PPTX, XLSX, HTML, CSV, Markdown, text, and `.zip`, `.tar.gz` and `.tar.zst` archives of these. A folder sent to a server is packed into one `.tar.zst` first.
+- **Size limit:** 1 GB per file or archive by default (`max_upload_mb`). The server answers 413 above it.
+- **Server queue:** at most 4 conversions run at once (`max_conversions`). Further uploads wait their turn.
 - **Unchanged files:** ingesting the same file again does nothing.
 - **Changed files:** different content under an existing version stops with exit code 3.
   - `--replace` replaces it and moves the old original to `archive/`.

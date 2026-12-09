@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from pathlib import Path
 
 from conftest import INGEST, docrag, write_cfg
@@ -150,3 +151,48 @@ def test_upload_size_limit(tmp_path: Path, env: dict, serve) -> None:
     client = write_cfg(tmp_path / "client", url=srv.url, allow_upload=True, ingest_command=None, extra="max_upload_mb = 1")
     r = docrag(args(f), client, env)
     assert r.returncode == 1 and "larger than max_upload_mb" in r.stderr
+
+
+def test_folder_upload_is_packed_and_tar_archives_unpack(tmp_path: Path, env: dict, serve) -> None:
+    import tarfile
+
+    srv = serve(server_store(tmp_path, allow_upload=True))
+    client = write_cfg(tmp_path / "client", url=srv.url, allow_upload=True, ingest_command=None)
+    folder = tmp_path / "manuals"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "top.md").write_text("# Top\n")
+    (folder / "sub" / "deep.txt").write_text("deep\n")
+    (folder / ".hidden.md").write_text("# no\n")
+    r = docrag(args(folder), client, env)
+    assert r.returncode == 0, r.stderr
+    assert sorted(x["path"] for x in json.loads(r.stdout)["results"]) == [
+        "docs/acme/widget/v1.0/sub/deep.txt.zst", "docs/acme/widget/v1.0/top.md.zst"]
+    tgz = tmp_path / "more.tar.gz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(folder / "top.md", arcname="gz/top.md")
+    r = docrag(args(tgz), client, env)
+    assert r.returncode == 0, r.stderr
+    assert [x["path"] for x in json.loads(r.stdout)["results"]] == ["docs/acme/widget/v1.0/gz/top.md.zst"]
+
+
+def test_conversions_queue_beyond_max_conversions(tmp_path: Path, serve) -> None:
+    import concurrent.futures
+
+    log = tmp_path / "spans.txt"
+    wrapper = tmp_path / "slow_ingest.py"  # records when each conversion runs, then hands over to docrag-ingest
+    wrapper.write_text(
+        "import sys, time, runpy\n"
+        f"log = {str(log)!r}\n"
+        "t0 = time.time(); time.sleep(0.3)\n"
+        "try:\n"
+        "    sys.argv = ['docrag-ingest', *sys.argv[1:]]; runpy.run_module('docrag_ingest', run_name='__main__')\n"
+        "finally:\n"
+        "    open(log, 'a').write(f'{t0} {time.time()}\\n')\n")
+    srv = serve(server_store(tmp_path, allow_upload=True, ingest_command=[sys.executable, str(wrapper)],
+                             extra="max_conversions = 1"))
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        codes = list(ex.map(lambda i: srv.post("/v1/ingest", upload(f"q{i}.md", f"# Q{i}\n".encode()))[0], range(4)))
+    assert codes == [200, 200, 200, 200]
+    spans = sorted(tuple(map(float, ln.split())) for ln in log.read_text().splitlines())
+    assert len(spans) == 4
+    assert all(a_end <= b_start for (_, a_end), (b_start, _) in zip(spans, spans[1:])), spans  # never two at once

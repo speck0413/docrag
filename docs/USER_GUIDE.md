@@ -36,12 +36,15 @@ the server does the conversion.
 ```bash
 docrag ingest datasheet.pdf --vendor ti --tool tmp102 --version A
 docrag ingest manuals/ --vendor acme --tool widget --version 2.0          # a folder: subfolders kept
-docrag ingest bundle.zip --category internal --version 2026-12            # a zip: ingested like a folder
+docrag ingest bundle.zip --category internal --version 2026-12            # an archive: ingested like a folder
+docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip, .tar.gz/.tgz, .tar.zst/.tzst
 ```
 
-- **Supported:** PDF, DOCX, PPTX, XLSX, HTML, CSV, Markdown, text, and zips of these.
-  - Other files in a zip are skipped.
-- **Size limit:** 1 GB per file or zip by default (`max_upload_mb`).
+- **Supported:** PDF, DOCX, PPTX, XLSX, HTML, CSV, Markdown, text, and `.zip`, `.tar.gz` or `.tar.zst` archives of these.
+  - Other files in an archive are skipped.
+  - A folder sent to a server is packed into one `.tar.zst` automatically.
+- **Size limit:** 1 GB per file or archive by default (`max_upload_mb`).
+- **On a server:** up to 4 conversions run at once, and the rest wait in a queue.
 - **Same file again:** nothing happens.
 - **Changed file under the same version:** exit code 3. `--replace` swaps it, and the old original is kept in `archive/`.
 - **New version:** becomes the latest for that document. `--not-latest` adds an older one.

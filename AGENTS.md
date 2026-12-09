@@ -1,0 +1,92 @@
+# AGENTS.md: rules for working on docrag
+
+Read this before changing anything. It applies to people and coding agents alike. Background is in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), and the contract is [docs/STORE_FORMAT.md](docs/STORE_FORMAT.md).
+
+## What docrag is
+A documentation store for AI agents. Documents are converted to Markdown once, and agents then `grep` and `read`
+them with citations back to the original page. They also get figures as PNGs, versions, and an optional semantic search.
+
+## Architecture (one diagram: docs/architecture.png)
+| part | owns | never |
+|---|---|---|
+| `docrag` (Rust, `rust/src/`) | every read: CLI, MCP (`docrag mcp`), HTTP server (`docrag serve`), federation of several stores, the query side of search; `docrag ingest` only *hands files over* | writes `md/`, `raw/`, `archive/` or the index |
+| `docrag-ingest` (Python, `src/docrag_ingest/`) | every write: Docling conversion, originals, manifests, versions and latest, replace and archive, archive unpacking, search index, SharePoint/OneDrive | serves readers, or speaks HTTP or MCP |
+| the store on disk | the contract, in `docs/STORE_FORMAT.md` | n/a |
+
+- **The only link between the two programs** is the `docrag-ingest add` command line:
+  - stdout `{"results":[...]}`.
+  - Exit codes: 0 ok, 3 exists with different content, 1 error.
+  - Rust never imports, embeds or links Python.
+- **Modes** are chosen by external config (`docrag.toml`), never by separate builds or code forks:
+  - **standalone** (default): a local or shared store.
+  - **client:** `mode = "remote"`.
+  - **server:** `docrag serve`.
+- **Features are switched in config and off by default:**
+  - `allow_upload`, `search` and captions (`--caption-url`).
+  - Limits: `max_upload_mb` (1024) and `max_conversions` (4).
+
+## In scope
+- Converting documentation to faithful, citable Markdown: PDF, DOCX, PPTX, XLSX, HTML, CSV, MD, TXT, plus
+  `.zip`, `.tar.gz` and `.tar.zst` archives of them. Figures are saved as PNGs.
+- Versions, latest per document, priorities (feedback 3 > internal 2 > other 1), and archiving replaced originals.
+- Read tools for agents (CLI, MCP, HTTP) that give the same answers locally and remotely.
+- Optional semantic search over the same Markdown.
+- Pulling from SharePoint/OneDrive into the store.
+- Easy deployment: one download per platform, one config file.
+
+## Out of scope (do not add)
+- **Authentication, authorisation, TLS, users and roles.** Put a proxy or network rules in front of the server.
+- **A database server.** The store is plain files on disk or a share.
+- **Answer generation or an LLM inside docrag.** Agents do the reasoning; docrag gives them sources.
+- **Editing documents in the store.** Change the original and ingest it again.
+- **A web UI.**
+- **Vision-language conversion by default.** granite-docling was evaluated and tabled; captions stay opt-in.
+
+## Rules
+1. **Format first.** A change to the layout or manifest starts in `docs/STORE_FORMAT.md`, then Python (writer),
+   then Rust (reader), then a test in `tests/test_contract.py`.
+2. **YAGNI.** Build only what a user asked for or a test needs. Leave no dead flags, compatibility shims or
+   speculative options.
+3. **Keep these the same on both sides:**
+   - `INGEST_EXTS`, the archive suffixes and `clean_rel_name` (`store.py`/`store.rs`).
+   - The search model and chunking (`search.py`/`search.rs`).
+4. **Tests are hermetic.**
+   - Each test makes its own temp store, binds `127.0.0.1` on free ports, and uses `DOCRAG_EMBED_MODEL=hash`.
+   - Tests never read the user's config or the network.
+   - Every behaviour change gets a test.
+5. **Safety on write:**
+   - Originals are byte-identical and read-only.
+   - Writes run under `md/.ingest.lock` with atomic renames.
+   - Archives reject `..` and absolute paths, and refuse more than 8 GB or 20,000 files.
+6. **Errors are plain sentences** that say what to do next (for example "pass --replace to replace it").
+7. **Versions move together:** `Cargo.toml`, `pyproject.toml`, `src/docrag_ingest/__init__.py` and
+   `plugin/.claude-plugin/plugin.json`.
+8. **Git:** never commit to `main` directly when a branch is in use. Never commit corpora (`corpus*/`) or results
+   with secrets.
+
+## How to grow it
+| you want to… | do this |
+|---|---|
+| support a new input format | add the extension to both `INGEST_EXTS`, convert it in `ingest.py` (Docling first), add a case to `tests/test_ingest_units.py` |
+| add a read command | implement it in `engine.rs` (local and federated), expose it in `main.rs`, `mcp.rs` and `server.rs`, and add a parity case to `tests/test_client.py` |
+| add a config key | `engine.rs` `Config` (Rust) and/or `cli.py` (Python), document it in `docrag.toml` and `docs/DEPLOYMENT.md`, default it to off or safe |
+| add a document source (another sync) | a module in `src/docrag_ingest/` that calls `ingest_path`, a subcommand in `cli.py`, and a fake-backed test |
+| change the server API | `server.rs`, plus the client side in `main.rs`/`engine.rs`; keep local and remote answers identical |
+
+## Build, test, release
+```bash
+uv sync --extra dev --extra search && cargo build --release && uv run pytest tests -q
+```
+- **Releases:** push a tag `vX.Y.Z`. CI tests, then publishes one bundle per platform:
+  - Contents: binary, Python wheel, docs, plugin, example config, license.
+  - Linux is a static MUSL build without the local ONNX search model.
+
+## Roadmap (agreed direction, not yet built)
+- **One program:** merge back into a single `docrag` once conversion can run in Rust (docling.rs). Config picks
+  standalone (default), client or server. The 2026-12 evaluation found that docling.rs matches Python Docling on our
+  test PDF and on Office/HTML. It is young, though: about 5 months old, one main author, and frequent releases.
+  - **Pilot:** a `convert` cargo feature, with whole-corpus diffs against Python.
+  - **Switch** once scores match within 1% and the project has been stable for about 3 months.
+  - **Cost:** the converting build needs ONNX Runtime, so it is glibc/MSVC rather than MUSL.
+- Tabled for later: granite-docling v2 on extracted figures, and captions by default.

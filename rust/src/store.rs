@@ -21,7 +21,19 @@ pub const CATEGORIES: [&str; 4] = ["docs", "src", "internal", "feedback"];
 /// Text files in the store that grep, read and stat work on (`.zst`-compressed or not).
 pub const TEXT_EXTS: [&str; 3] = ["md", "txt", "csv"];
 /// File types `docrag-ingest` accepts (used to pick files out of folders before handing them over).
-pub const INGEST_EXTS: [&str; 10] = ["pdf", "html", "htm", "docx", "pptx", "xlsx", "csv", "md", "txt", "zip"];
+pub const INGEST_EXTS: [&str; 9] = ["pdf", "html", "htm", "docx", "pptx", "xlsx", "csv", "md", "txt"];
+/// Archives `docrag-ingest` unpacks like a folder (.zip, .tar.gz/.tgz, .tar.zst/.tzst).
+pub const ARCHIVE_SUFFIXES: [&str; 5] = [".zip", ".tar.gz", ".tgz", ".tar.zst", ".tzst"];
+
+pub fn is_archive(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    ARCHIVE_SUFFIXES.iter().any(|s| low.ends_with(s))
+}
+
+pub fn can_ingest(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    is_archive(&low) || low.rsplit_once('.').is_some_and(|(_, x)| INGEST_EXTS.contains(&x))
+}
 
 /// Exit code for "same version already exists with a different hash".
 pub const EXIT_EXISTS: i32 = 3;

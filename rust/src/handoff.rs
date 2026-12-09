@@ -5,7 +5,7 @@
 //!   stdout  {"results": [result, ...]} as JSON (a zip gives one result per file in it)
 //!   exit 0  done; 3 the version exists with different content (rerun with --replace); anything else failed
 
-use crate::store::{EXIT_EXISTS, INGEST_EXTS};
+use crate::store::{can_ingest, EXIT_EXISTS};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -63,9 +63,7 @@ pub fn collect_files(paths: &[PathBuf], name: Option<&str>) -> Result<Vec<(Strin
                 .into_iter()
                 .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
             for e in walker.filter_map(|e| e.ok()) {
-                let fname = e.file_name().to_string_lossy().to_lowercase();
-                let ext = fname.rsplit_once('.').map(|(_, x)| x).unwrap_or("");
-                if e.file_type().is_file() && INGEST_EXTS.contains(&ext) {
+                if e.file_type().is_file() && can_ingest(&e.file_name().to_string_lossy()) {
                     let rel = e.path().strip_prefix(p).unwrap().to_string_lossy().replace('\\', "/");
                     out.push((rel, e.into_path()));
                 }
@@ -73,6 +71,38 @@ pub fn collect_files(paths: &[PathBuf], name: Option<&str>) -> Result<Vec<(Strin
         } else {
             return Err(format!("not found: {}", p.display()));
         }
+    }
+    Ok(out)
+}
+
+/// Like `collect_files`, but each folder becomes one `<folder>.tar.zst` in `tmp` (zstd: fast and small), so an
+/// upload is one request per folder. Paths inside keep the folder's layout, exactly as a local ingest would.
+pub fn pack_folders(paths: &[PathBuf], name: Option<&str>, tmp: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut out = Vec::new();
+    for p in paths {
+        if !p.is_dir() {
+            out.extend(collect_files(std::slice::from_ref(p), name)?);
+            continue;
+        }
+        let files = collect_files(std::slice::from_ref(p), None)?;
+        if files.is_empty() {
+            continue;
+        }
+        let base = p.canonicalize().ok().and_then(|c| c.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let archive = format!("{}.tar.zst", base.unwrap_or_else(|| "folder".into()));
+        std::fs::create_dir_all(tmp).map_err(|e| e.to_string())?;
+        let dest = tmp.join(format!("{}-{archive}", out.len()));
+        let pack = || -> std::io::Result<()> {
+            let enc = zstd::Encoder::new(std::fs::File::create(&dest)?, 3)?.auto_finish();
+            let mut tar = tar::Builder::new(enc);
+            for (rel, f) in &files {
+                tar.append_path_with_name(f, rel)?;
+            }
+            tar.into_inner()?;
+            Ok(())
+        };
+        pack().map_err(|e| format!("{}: {e}", p.display()))?;
+        out.push((archive, dest));
     }
     Ok(out)
 }

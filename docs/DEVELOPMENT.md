@@ -46,12 +46,14 @@ BENCH_MODELS=haiku BENCH_MD=corpus_v3/md uv run python scripts/run_v2_3arm_bench
 - Results are written up in `BENCHMARK_REPORT.md`.
 
 ## Release
-- CI (`.github/workflows/release.yml`) runs the test suite, then builds `docrag` for each platform.
+- Push a tag `vX.Y.Z`. CI (`.github/workflows/release.yml`) runs the tests, then builds one bundle per platform
+  and attaches it to a GitHub release:
+  - Linux: a static MUSL `.tar.zst`, built with `--no-default-features` (no ONNX search model).
+  - Windows: a `.zip`.
+- The `onnx` cargo feature (default on) is the local search model.
 - Bump the version in `Cargo.toml`, `pyproject.toml`, `src/docrag_ingest/__init__.py` and `plugin/.claude-plugin/plugin.json` together.
 - Check the plugin with `claude plugin validate plugin` and `claude plugin validate .`.
 
 ## Tabled for later
-- granite-docling v2 on extracted figures. Full-page use was slower and no better on CPU.
-- Figure captions by default.
-- docling.rs, or embedding Python in Rust.
-- Limiting concurrent conversions on the server.
+See the roadmap in [AGENTS.md](../AGENTS.md): one `docrag` program via docling.rs (pilot first), granite-docling v2
+on extracted figures, and captions by default.

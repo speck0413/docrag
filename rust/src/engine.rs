@@ -26,6 +26,9 @@ pub struct Config {
     /// Largest file `docrag ingest` uploads, and the server accepts, in MB (default 1024 = 1 GB).
     #[serde(default = "default_max_upload_mb")]
     pub max_upload_mb: u64,
+    /// Server: conversions run at once; further uploads wait their turn (default 4).
+    #[serde(default = "default_max_conversions")]
+    pub max_conversions: usize,
     /// How to run the Python ingestion pipeline (default `["docrag-ingest"]`).
     #[serde(default)]
     pub ingest_command: Vec<String>,
@@ -33,6 +36,10 @@ pub struct Config {
     pub paths: PathsConfig,
     #[serde(default)]
     pub sources: Vec<SourceConfig>,
+}
+
+fn default_max_conversions() -> usize {
+    4
 }
 
 fn default_max_upload_mb() -> u64 {
