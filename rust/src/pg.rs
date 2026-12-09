@@ -91,13 +91,12 @@ pub fn pg_grep(
             let mut extra = 0usize;
             for (idx, line) in lines.iter().enumerate() {
                 if re.is_match(line) {
-                    if matched < per_file {
+                    if per_file == 0 || matched < per_file {
                         let start = idx.saturating_sub(context);
                         let end = (idx + context).min(lines.len().saturating_sub(1));
                         for j in start..=end {
                             let sep = if j == idx { ':' } else { '-' };
-                            let snip: String = lines[j].chars().take(240).collect();
-                            hits.push(format!("{doc_path}{sep}{}{sep}{snip}", j + 1));
+                            hits.push(format!("{doc_path}{sep}{}{sep}{}", j + 1, lines[j]));
                         }
                         matched += 1;
                     } else {
@@ -108,11 +107,13 @@ pub fn pg_grep(
             if extra > 0 {
                 hits.push(format!("{doc_path}:... (+{extra} more matches; narrow pattern or raise --per-file)"));
             }
-            if hits.len() >= max_matches {
+            if max_matches > 0 && hits.len() >= max_matches {
                 break;
             }
         }
-        hits.truncate(max_matches);
+        if max_matches > 0 {
+            hits.truncate(max_matches);
+        }
         out.push((pat.clone(), hits));
     }
     Ok(out)

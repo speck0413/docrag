@@ -216,13 +216,12 @@ impl MemDb {
                 let mut extra = 0usize;
                 for (idx, line) in lines.iter().enumerate() {
                     if re.is_match(line) {
-                        if matched < per_file {
+                        if per_file == 0 || matched < per_file {
                             let s = idx.saturating_sub(context);
                             let e = (idx + context).min(lines.len().saturating_sub(1));
                             for j in s..=e {
                                 let sep = if j == idx { ':' } else { '-' };
-                                let snip: String = lines[j].chars().take(240).collect();
-                                local.push((d.priority, format!("{}{sep}{}{sep}{snip}", d.path, j + 1)));
+                                local.push((d.priority, format!("{}{sep}{}{sep}{}", d.path, j + 1, lines[j])));
                             }
                             matched += 1;
                         } else {
@@ -241,7 +240,10 @@ impl MemDb {
             .collect();
 
         hits.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        Ok(hits.into_iter().take(max_matches).map(|(_, s)| s).collect())
+        if max_matches > 0 {
+            hits.truncate(max_matches);
+        }
+        Ok(hits.into_iter().map(|(_, s)| s).collect())
     }
 
     pub fn read(&self, caller: &CallerCtx, path: &str, start: usize, end: usize) -> serde_json::Value {

@@ -78,6 +78,6 @@
 |---|---|---:|---:|---:|---|
 | **Claude Haiku** | Rust `--memory` (batched) | **35/36 (97.2%)** | **6.5 (-29%)** | 29.1s ($0.0617) | `B1` dropped 17 → **8 turns**; `B3` jumped 7/9 → **9/9** |
 | **Gemini 4 Hydrogen (Low)** | Rust `--memory` (batched) | **35/36 (97.2%)** | — | **14.3s** | **2× faster than Haiku**; `B3` jumped 7/9 → **9/9** |
-| **`qwen4-35b-a3b`** (`homeai`) | Rust `--memory` (batched) | 21/36 (58.3%) | 7.8 | 63.6s | `B4` cut 11 → **5 turns** (5/5); `B2` **9/9**; still hit 14-turn cap on 50-page `B1` without final-turn nudge |
+| **`qwen4-35b-a3b`** (`homeai`) | Rust `--memory` (batched) | **34/36 (94.4%)** | **6.5** | 69.5s ($0 local) | **`B1` 13/13 (100%, 10 turns)**; `B2` 9/9; `B4` 5/5; `B3` 7/9 (grepped `R44` instead of `U11` in BOM) |
 
 

@@ -73,9 +73,11 @@ enum Cmd {
         tool: Option<String>,
         #[arg(short = 'C', long, default_value_t = 0)]
         context: usize,
-        #[arg(long, default_value_t = 10)]
+        /// Optional per-file match limit (0 = unlimited, identical to normal grep)
+        #[arg(long, default_value_t = 0)]
         per_file: usize,
-        #[arg(short = 'n', long, default_value_t = 40)]
+        /// Optional total match limit (0 = unlimited, identical to normal grep)
+        #[arg(short = 'n', long, default_value_t = 0)]
         max_count: usize,
     },
     /// Read one or more line ranges: `docrag read path:10-80 path2:1-50` or `docrag read path --start 10 --end 80`
@@ -282,13 +284,12 @@ fn local_grep(
             let mut extra = 0usize;
             for (idx, line) in lines.iter().enumerate() {
                 if re.is_match(line) {
-                    if matched < per_file_limit {
+                    if per_file_limit == 0 || matched < per_file_limit {
                         let start = idx.saturating_sub(context);
                         let end = (idx + context).min(lines.len().saturating_sub(1));
                         for j in start..=end {
                             let sep = if j == idx { ':' } else { '-' };
-                            let snip: String = lines[j].chars().take(240).collect();
-                            local.push(format!("{rel}{sep}{}{sep}{snip}", j + 1));
+                            local.push(format!("{rel}{sep}{}{sep}{}", j + 1, lines[j]));
                         }
                         matched += 1;
                     } else {
@@ -304,7 +305,9 @@ fn local_grep(
         .collect();
 
     hits.sort();
-    hits.truncate(max_matches);
+    if max_matches > 0 {
+        hits.truncate(max_matches);
+    }
     Ok(hits)
 }
 
@@ -641,8 +644,8 @@ fn run_serve_memory(
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                     let subdir = v["subdir"].as_str().unwrap_or("");
                     let ctx = v["context"].as_u64().unwrap_or(0) as usize;
-                    let per_file = v["per_file"].as_u64().unwrap_or(10) as usize;
-                    let max_m = v["max_matches"].as_u64().unwrap_or(40) as usize;
+                    let per_file = v["per_file"].as_u64().unwrap_or(0) as usize;
+                    let max_m = v["max_matches"].as_u64().unwrap_or(0) as usize;
                     let db = shared.read().unwrap();
                     if let Some(arr) = v["patterns"].as_array() {
                         let mut batches = Vec::new();
@@ -789,8 +792,8 @@ fn run_serve(
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                     let subdir = v["subdir"].as_str().unwrap_or("");
                     let ctx = v["context"].as_u64().unwrap_or(0) as usize;
-                    let per_file = v["per_file"].as_u64().unwrap_or(10) as usize;
-                    let max_m = v["max_matches"].as_u64().unwrap_or(40) as usize;
+                    let per_file = v["per_file"].as_u64().unwrap_or(0) as usize;
+                    let max_m = v["max_matches"].as_u64().unwrap_or(0) as usize;
                     if let Some(arr) = v["patterns"].as_array() {
                         let mut batches = Vec::new();
                         for p in arr.iter().take(10) {

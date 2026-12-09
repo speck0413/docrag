@@ -106,7 +106,7 @@ def _exec_rust(argv: list[str]) -> str:
     return (proc.stdout or proc.stderr)[:14000]
 
 
-def run_qwen4(q: dict[str, Any]) -> dict[str, Any]:
+def run_qwen4(q: dict[str, Any], *, max_turns: int = 16, trace: bool = False) -> dict[str, Any]:
     client = OpenAI(base_url="http://127.0.0.1:18764/v1", api_key="none", timeout=180.0)
     tools = [
         {
@@ -163,7 +163,7 @@ def run_qwen4(q: dict[str, Any]) -> dict[str, Any]:
     t0 = time.perf_counter()
     turns = 0
     ans = ""
-    for turn in range(1, 15):
+    for turn in range(1, max_turns + 1):
         turns = turn
         resp = client.chat.completions.create(
             model="qwen4-35b-a3b", temperature=0.0, max_tokens=2048, messages=msgs, tools=tools, tool_choice="auto"
@@ -186,10 +186,23 @@ def run_qwen4(q: dict[str, Any]) -> dict[str, Any]:
                     argv = ["read", *list(args.get("specs", []))[:6]]
                 else:
                     argv = ["sources"]
-                msgs.append({"role": "tool", "tool_call_id": tc.id, "content": _exec_rust(argv)})
+                out = _exec_rust(argv)
+                if trace:
+                    print(f"    t{turn:02d} {fn}({json.dumps(args)[:120]}) -> {len(out)} chars", flush=True)
+                msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})
         else:
             ans = (msg.content or "").strip()
             break
+
+    # Final-turn synthesis guard: never throw away gathered evidence if max_turns is hit
+    if not ans:
+        msgs.append({"role": "user", "content": "Stop searching. Synthesize your final cited answer now using the evidence already gathered."})
+        resp = client.chat.completions.create(
+            model="qwen4-35b-a3b", temperature=0.0, max_tokens=2048, messages=msgs
+        )
+        ans = (resp.choices[0].message.content or "").strip()
+        turns += 1
+
     wall = round(time.perf_counter() - t0, 2)
     return {"model": "qwen4-35b-a3b", "qid": q["id"], "turns": turns, "wall_s": wall, **grade(ans, q)}
 
