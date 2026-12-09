@@ -106,13 +106,65 @@ def pg_upsert_doc(
     return {"path": path, "version": version, "is_latest": is_latest, "sha256": sha[:16], "visibility": visibility}
 
 
+def pg_ls(
+    dsn: str,
+    subdir: str = "",
+    *,
+    user: str = "anonymous",
+    groups: list[str] | None = None,
+    role: str = "reader",
+) -> list[str]:
+    prefix = "" if subdir in ("", ".", "/") else subdir.strip("/") + "/"
+    entries: set[str] = set()
+    with _connect(dsn, user=user, groups=groups, role=role) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT path FROM documents WHERE path LIKE %s ORDER BY path ASC", (prefix + "%",))
+            for (p,) in cur.fetchall():
+                rest = p[len(prefix):] if p.startswith(prefix) else p
+                if "/" in rest:
+                    entries.add(rest.split("/", 1)[0] + "/")
+                else:
+                    entries.add(rest)
+    return sorted(entries)
+
+
+def pg_stat(
+    dsn: str,
+    paths: list[str],
+    *,
+    user: str = "anonymous",
+    groups: list[str] | None = None,
+    role: str = "reader",
+) -> list[dict[str, Any]]:
+    by_path: dict[str, dict[str, Any]] = {}
+    with _connect(dsn, user=user, groups=groups, role=role) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT path, category, vendor, tool, version, is_latest, priority, visibility, sha256, title, body_md "
+                "FROM documents WHERE path = ANY(%s)",
+                (paths,),
+            )
+            for r in cur.fetchall():
+                body = r[10]
+                by_path[r[0]] = {
+                    "path": r[0], "category": r[1], "vendor": r[2], "tool": r[3], "version": r[4],
+                    "is_latest": r[5], "priority": float(r[6]), "visibility": r[7], "sha256": r[8],
+                    "title": r[9], "lines": len(body.splitlines()), "bytes": len(body.encode("utf-8")),
+                }
+    return [by_path.get(p, {"path": p, "error": "not found or access denied"}) for p in paths]
+
+
 def pg_grep(
     dsn: str,
     patterns: list[str],
     *,
     vendor: str | None = None,
     tool: str | None = None,
+    version: str | None = None,
+    all_versions: bool = False,
     subdir: str = "",
+    files_only: bool = False,
+    count_only: bool = False,
     context: int = 0,
     per_file: int = 0,
     max_matches: int = 0,
@@ -136,6 +188,11 @@ def pg_grep(
                 if subdir:
                     clauses.append("path LIKE %s")
                     params.append(subdir.rstrip("/") + "/%")
+                if version:
+                    clauses.append("lower(version) = lower(%s)")
+                    params.append(version)
+                elif not all_versions:
+                    clauses.append("is_latest = true")
 
                 sql = (
                     "SELECT path, body_md FROM documents WHERE "
@@ -151,6 +208,13 @@ def pg_grep(
                     extra = 0
                     for idx, line in enumerate(lines):
                         if rx.search(line):
+                            if files_only:
+                                hits.append(doc_path)
+                                matched = 1
+                                break
+                            if count_only:
+                                matched += 1
+                                continue
                             if per_file == 0 or matched < per_file:
                                 s = max(0, idx - context)
                                 e = min(len(lines) - 1, idx + context)
@@ -160,7 +224,9 @@ def pg_grep(
                                 matched += 1
                             else:
                                 extra += 1
-                    if extra > 0:
+                    if count_only and matched > 0:
+                        hits.append(f"{doc_path}:{matched}")
+                    if not files_only and not count_only and extra > 0:
                         hits.append(f"{doc_path}:... (+{extra} more matches; narrow pattern or raise --per-file)")
                     if max_matches > 0 and len(hits) >= max_matches:
                         break
@@ -177,24 +243,33 @@ def pg_read(
     role: str = "reader",
 ) -> list[dict[str, Any]]:
     paths = list({p for p, _, _ in specs})
-    by_path: dict[str, str] = {}
+    by_path: dict[str, tuple[str, str, str, bool, str, str]] = {}
     with _connect(dsn, user=user, groups=groups, role=role) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT path, body_md FROM documents WHERE path = ANY(%s)", (paths,))
-            for p, body in cur.fetchall():
-                by_path[p] = body
+            cur.execute(
+                "SELECT path, vendor, tool, version, is_latest, category, body_md FROM documents WHERE path = ANY(%s)",
+                (paths,),
+            )
+            for r in cur.fetchall():
+                by_path[r[0]] = (r[1], r[2], r[3], r[4], r[5], r[6])
 
     out = []
     for p, start, end in specs:
         if p not in by_path:
             out.append({"path": p, "error": "not found or access denied"})
             continue
-        all_lines = by_path[p].splitlines()
+        vendor, tool, version, is_latest, category, body = by_path[p]
+        all_lines = body.splitlines()
         s = max(1, start)
         e = len(all_lines) if end == 0 else min(len(all_lines), max(s, end))
         out.append(
             {
                 "path": p,
+                "vendor": vendor,
+                "tool": tool,
+                "version": version,
+                "is_latest": is_latest,
+                "category": category,
                 "start": s,
                 "end": e,
                 "total_lines": len(all_lines),
