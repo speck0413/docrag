@@ -9,3 +9,5 @@ dist/
 *.egg-info/
 *.tar.zst
 *.sha256
+target/
+corpus_v3/

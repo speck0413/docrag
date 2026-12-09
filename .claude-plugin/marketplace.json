@@ -1,0 +1,15 @@
+{
+  "name": "docrag-marketplace",
+  "description": "docrag: documentation store tools for agents (grep, read, figures, citations).",
+  "owner": {
+    "name": "speck0413"
+  },
+  "plugins": [
+    {
+      "name": "docrag",
+      "source": "./plugin",
+      "description": "docrag skill and read-only docrag MCP server (set DOCRAG_CONFIG to your docrag.toml).",
+      "version": "0.3.0"
+    }
+  ]
+}

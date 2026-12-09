@@ -1,25 +1,30 @@
-# docrag.toml — lives next to the skill or project root
-# Access control is handled outside docrag (OS/NFS folder permissions or one server per group).
+# docrag.toml: read by `docrag` (Rust client/server) and `docrag-ingest` (Python pipeline).
+# No logins: who can read or write is decided by folder permissions, or by who can reach the server.
 
-mode = "local"                 # "local" | "remote" | "postgres" (or use [[sources]] for federation)
-server_url = ""                # e.g. "http://127.0.0.1:8321" when mode = "remote"
-allow_upload = false           # set true ONLY on authorized uploader machines
-
+# --- Standalone: everything on this computer, store on a local disk or network share ---
 [paths]
-raw_dir = "corpus/raw"
-md_dir = "corpus/md"
+md_dir = "corpus/md"          # Markdown, figures, manifests (and the search index)
+raw_dir = "corpus/raw"        # originals, byte for byte (default: next to md_dir)
 
-# Federated multi-source example (uncomment to search across multiple stores at once):
+allow_upload = false          # true: offer `docrag ingest` (runs docrag-ingest on this machine)
+search = false                # true: semantic search (`docrag-ingest index` builds the index)
+# max_upload_mb = 1024        # largest file or zip `docrag ingest` sends / the server accepts
+# ingest_command = ["docrag-ingest"]   # how to run the Python pipeline, if not on PATH
+
+# --- Server: the same file on the server, then `docrag serve --host 0.0.0.0 --port 8321` ---
+# allow_upload = true lets clients upload with `docrag ingest`; search = true serves search.
+
+# --- Client of a server: replace [paths] above with ---
+# mode = "remote"
+# server_url = "http://docs-server:8321"
+# allow_upload = true         # offer `docrag ingest` (the server decides whether it accepts)
+
+# --- Several stores at once (results are merged, duplicates by original hash shown once) ---
 # [[sources]]
-# name = "local-docs"
-# type = "local"
-# md_dir = "corpus/md"
-# raw_dir = "corpus/raw"
+# name = "team"
+# type = "remote"
+# url = "http://docs-server:8321"
 #
 # [[sources]]
-# name = "team-server"
-# type = "remote"
-# url = "http://127.0.0.1:8321"
-
-# [postgres]
-# dsn = "postgresql://docrag:secret@pg-host:5432/docrag"
+# name = "mine"
+# md_dir = "/mnt/share/docs/md"

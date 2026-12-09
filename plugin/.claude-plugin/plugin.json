@@ -1,13 +1,9 @@
 {
   "name": "docrag",
   "version": "0.3.0",
-  "description": "Zero-auth, federated documentation store CLI & stdio MCP server for Docling v2 Markdown + raw figure PNGs.",
+  "description": "docrag skill and read-only `docrag mcp` server: grep, read, figures and citations over a documentation store.",
   "author": {
     "name": "speck0413"
   },
-  "repository": "https://github.com/speck0413/docrag",
-  "skills": [
-    "../skills/docrag-bash"
-  ],
-  "mcpServers": "./.mcp.json"
+  "repository": "https://github.com/speck0413/docrag"
 }

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  parity-tests:
+  tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,10 +15,11 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --extra dev
       - run: cargo build --release
-      - run: uv run pytest tests/test_parity.py -v
+      # Hermetic: temp stores, 127.0.0.1 servers, offline hash embedder; slow PDF tests need DOCRAG_TEST_PDF.
+      - run: uv run pytest tests -q
 
   build:
-    needs: parity-tests
+    needs: tests
     strategy:
       matrix:
         include:

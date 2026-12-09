@@ -1,12 +1,12 @@
-//! Thin stdio JSON-RPC 2.0 MCP server built into the `docrag` binary (zero extra dependencies).
-//! Exposes read-only tools: ls, find, grep, read, stat, image (returns MCP image content), sources.
-//! Never exposes upload. Exposes `search` ONLY when a LanceDB index is present at runtime.
+//! Stdio JSON-RPC 2.0 MCP server built into the `docrag` binary.
+//! Read-only tools: ls, sources, find, stat, grep, read, image (returns MCP image content),
+//! plus `search` only when a search index exists. Never exposes ingest.
 
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
 pub trait McpBackend {
-    fn has_lancedb(&self) -> bool;
+    fn has_search(&self) -> bool;
     fn call_tool(&self, name: &str, args: &Value) -> Result<Vec<Value>, String>;
 }
 
@@ -84,7 +84,7 @@ pub fn run_stdio_mcp<B: McpBackend>(backend: &B) -> Result<(), String> {
                     }),
                     json!({
                         "name": "grep",
-                        "description": "Regex grep across documentation (targets latest by default; supports --version/--all-versions, -l, -c, -C, case_sensitive). Unlimited output with summary header and figure paths.",
+                        "description": "Regex grep across the documentation (latest versions unless versions/all_versions is given). Starts with a match-count summary; hits near a figure carry its PNG path and caption.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -94,7 +94,7 @@ pub fn run_stdio_mcp<B: McpBackend>(backend: &B) -> Result<(), String> {
                                 "tool": {"type": "string"},
                                 "versions": {"type": "array", "items": {"type": "string"}},
                                 "all_versions": {"type": "boolean"},
-                                "case_sensitive": {"type": "boolean"},
+                                "ignore_case": {"type": "boolean"},
                                 "files_only": {"type": "boolean"},
                                 "count_only": {"type": "boolean"},
                                 "context": {"type": "integer"}
@@ -104,7 +104,7 @@ pub fn run_stdio_mcp<B: McpBackend>(backend: &B) -> Result<(), String> {
                     }),
                     json!({
                         "name": "read",
-                        "description": "Read 1+ files or line ranges (e.g. 'path:120-180' or 'path').",
+                        "description": "Read 1+ files or line ranges (e.g. 'path:120-180', 'path:42' or 'path').",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -125,15 +125,17 @@ pub fn run_stdio_mcp<B: McpBackend>(backend: &B) -> Result<(), String> {
                         }
                     }),
                 ];
-                if backend.has_lancedb() {
+                if backend.has_search() {
                     tools.push(json!({
                         "name": "search",
-                        "description": "Optional hybrid semantic + keyword search across LanceDB indices (RRF-merged across sources).",
+                        "description": "Semantic search for passages by meaning when you don't know the exact words (latest versions unless versions/all_versions is given).",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
                                 "query": {"type": "string"},
-                                "limit": {"type": "integer"}
+                                "limit": {"type": "integer"},
+                                "versions": {"type": "array", "items": {"type": "string"}},
+                                "all_versions": {"type": "boolean"}
                             },
                             "required": ["query"]
                         }

@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Add Section 14.3 eval fixtures (versions, overrides, caption-vs-image, meeting notes)
-and ensure clean per-folder manifests exist in corpus_large/md/.
+"""Add the eval fixtures (versions, overrides, caption-vs-image, meeting notes) to corpus_large/
+through docrag's own ingest, so they are stored exactly like real documents. Safe to re-run.
 """
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 from pathlib import Path
 
-from docrag.memdb import load_all_manifests, write_folder_manifest
-from docrag.pg_store import PRIO
+from docrag_ingest.store import IngestOpts, ingest_file
 
 
 def main() -> None:
@@ -60,7 +58,7 @@ def main() -> None:
                 "# Field Feedback Override: Thermal Policy\n"
                 "<!-- page: 1 -->\n"
                 "Following Q3 field returns on Sensor-Board units, the mandated thermal shutdown "
-                "threshold is lowered from 95 C to 85 C immediately. This overrides internal/v1.0/thermal_policy.md.\n"
+                "threshold is 85 C, effective immediately.\n"
             ),
         },
         # 3. Caption-vs-Image discrepancy fixture (real TI TMP102 fig_005.png shows 5kOhm, caption wrongly says 6 kOhm)
@@ -92,74 +90,18 @@ def main() -> None:
         },
     ]
 
-    # Copy real TMP102 fig_005.png
+    # Oldest first, so the latest version of each document is ingested last.
+    for fx in fixtures:
+        o = IngestOpts(category=fx["category"], vendor=fx["vendor"], tool=fx["tool"], version=fx["version"],
+                       is_latest=fx["is_latest"], replace=True, compress=False)
+        res = ingest_file(md_root, raw_root, fx["filename"], fx["body"].encode("utf-8"), o)
+        print(f"{res['status']:16} {res['path']}")
+
+    # The caption-vs-image fixture links the real TMP102 figure (it shows 5 kOhm; the caption says 6 kOhm).
     src_png = Path("corpus/md/docs/ti/tmp102/latest/tmp102_assets/fig_005.png")
     dst_png = md_root / "docs" / "ti" / "tmp102" / "v1.0" / "tmp102_assets" / "fig_005.png"
     dst_png.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src_png, dst_png)
-
-    # Load any existing manifests per top-level folder
-    per_folder: dict[str, dict[str, dict]] = {}
-    existing_all = load_all_manifests(md_root)
-    for md_p, meta in existing_all.items():
-        top = md_p.split("/", 1)[0]
-        per_folder.setdefault(top, {})[md_p] = meta
-
-    for fx in fixtures:
-        cat, ven, tl, ver = fx["category"], fx["vendor"], fx["tool"], fx["version"]
-        body = fx["body"]
-        data = body.encode("utf-8")
-        sha = hashlib.sha256(data).hexdigest()
-        sha12 = sha[:12]
-
-        if cat in ("internal", "feedback"):
-            md_rel = f"{cat}/{ver}/{fx['filename']}"
-            raw_rel = f"raw/{cat}/{ver}-{sha12}/{fx['filename']}"
-        else:
-            md_rel = f"{cat}/{ven}/{tl}/{ver}/{fx['filename']}"
-            raw_rel = f"raw/{ven}/{tl}/{ver}-{sha12}/{fx['filename']}"
-
-        md_p = md_root / md_rel
-        md_p.parent.mkdir(parents=True, exist_ok=True)
-        md_p.write_bytes(data)
-
-        raw_p = raw_root.parent / raw_rel
-        raw_p.parent.mkdir(parents=True, exist_ok=True)
-        raw_p.write_bytes(data)
-
-        first_h = next((l.lstrip("# ").strip() for l in body.splitlines() if l.startswith("#")), fx["filename"])
-        per_folder.setdefault(cat, {})[md_rel] = {
-            "md_path": md_rel, "raw_path": raw_rel, "raw_sha256": sha,
-            "category": cat, "vendor": ven, "tool": tl, "version": ver,
-            "is_latest": fx["is_latest"], "priority": PRIO.get(cat, 1.0),
-            "docling_version": "", "source_url": "", "source_version": "",
-            "title": first_h, "headings": first_h,
-        }
-
-    # Ensure every file in corpus_large/md/docs is also represented in docs/manifest.tsv
-    docs_map = per_folder.setdefault("docs", {})
-    for p in sorted((md_root / "docs").rglob("*.md")):
-        rel = p.relative_to(md_root).as_posix()
-        if rel not in docs_map:
-            parts = rel.split("/")
-            ven, tl, ver = (parts[1], parts[2], parts[3]) if len(parts) >= 4 else ("general", "general", "v1.0")
-            docs_map[rel] = {
-                "md_path": rel, "raw_path": "", "raw_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-                "category": "docs", "vendor": ven, "tool": tl, "version": ver,
-                "is_latest": True, "priority": 1.0,
-                "docling_version": "", "source_url": "", "source_version": "",
-                "title": p.stem, "headings": p.stem,
-            }
-
-    for folder, rows in per_folder.items():
-        write_folder_manifest(md_root / folder, rows)
-        print(f"Wrote {md_root / folder / 'manifest.tsv'} ({len(rows)} entries)")
-
-    # Remove legacy root manifest.tsv so root holds only top-level folders
-    root_m = md_root / "manifest.tsv"
-    if root_m.is_file():
-        root_m.unlink()
-        print("Removed legacy root manifest.tsv")
 
 
 if __name__ == "__main__":
