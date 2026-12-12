@@ -39,7 +39,7 @@ Both modes use the same `docrag.toml` ([example](docrag.toml)).
 
 Download the bundle for your platform from the GitHub release. It contains the `docrag` binary, the
 `docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
-- **Linux** (`.tar.zst`): a static build that runs on any distribution. Local semantic search isn't included;
+- **Linux** (`.tar.zst`, or `.tar.gz`): a static build that runs on any distribution. Local semantic search isn't included;
   search through a docrag server still works.
 - **Windows** (`.zip`).
 

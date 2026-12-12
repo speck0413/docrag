@@ -3,7 +3,7 @@
 ![who owns what](architecture.png)
 
 ## Getting it
-Each GitHub release has one bundle per platform: `docrag-<ver>-linux-x86_64.tar.zst` (static, any distribution)
+Each GitHub release has one bundle per platform: `docrag-<ver>-linux-x86_64.tar.zst` or `.tar.gz` (static, any distribution)
 and `docrag-<ver>-windows-x86_64.zip`. Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs,
 the plugin, `docrag.toml` and the license. Install the wheel with `pip install python/docrag_ingest-*.whl`.
 The Linux build has no local search model; use a docrag server (on Windows, or built from source) for search.

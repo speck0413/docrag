@@ -176,6 +176,8 @@ def test_pdf_conversion(tmp_path: Path, env: dict) -> None:
     md = (tmp_path / "store/md/docs/acme/widget/v1.0/tmp102.md").read_text(encoding="utf-8")
     assert md.count("<!-- page: ") == 33 and "<!-- image -->" not in md
     assert "0.0625" in md
+    assert "> [text in figure, from the PDF: SCL" in md and "0.01µF" in md     # labels inside the p.1 schematic
+    assert "| tRD | Data rise time | See Figure 6-1 |" in md                    # split table row mended
 
 
 # ---------- benchmark grader ----------
@@ -205,3 +207,23 @@ def test_grader_rules(tmp_path: Path) -> None:
     assert grade({"r": "4.7k"}, {"r": "docs/acme/x/v1.0/a.md:3"})["r"].startswith("OK_UNCITED")  # wrong lines
     assert grade({"r": "4.7k or 10k"}, {})["r"].startswith("MISS")  # hedged answers are wrong
     assert grade({"r": "10 k"}, {})["r"] == "FORBIDDEN(10 k)"
+
+
+def test_mend_split_rows_repeats_labels_of_a_split_table_row() -> None:
+    from docrag_ingest.ingest import mend_split_rows
+
+    md = ("| Symbol | Parameter | Conditions | Min | Max | Unit |\n|---|---|---|---|---|---|\n"
+          "| | Data rise time | See Figure 6-1 | | 300 | ns |\n"
+          "| tRD | | SCLK ≤ 100 kHz, See Figure 6-1 | | 1000 | ns |\n")
+    out = mend_split_rows(md).splitlines()
+    assert out[2] == "| tRD | Data rise time | See Figure 6-1 |  | 300 | ns |"
+    assert out[3] == "| tRD | Data rise time | SCLK ≤ 100 kHz, See Figure 6-1 |  | 1000 | ns |"
+
+
+def test_mend_split_rows_leaves_different_rows_alone() -> None:
+    from docrag_ingest.ingest import mend_split_rows
+
+    md = ("| | Range | Range | | -40 | | 125 | °C |\n"                       # a range row, then an accuracy row
+          "| Accuracy (temperature error) | | | -25°C to 85°C | | ± 0.5 | ± 2 | °C |\n"
+          "| | Header only | | | | |\n| tX | | | | 5 | ns |\n")             # not both data rows
+    assert mend_split_rows(md) == md

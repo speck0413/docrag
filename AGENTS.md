@@ -80,7 +80,7 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
 ```
 - **Releases:** push a tag `vX.Y.Z`. CI tests, then publishes one bundle per platform:
   - Contents: binary, Python wheel, docs, plugin, example config, license.
-  - Linux is a static MUSL build without the local ONNX search model.
+  - Linux (`.tar.zst` and `.tar.gz`) is a static MUSL build without the local ONNX search model.
 
 ## Roadmap (agreed direction, not yet built)
 - **One program:** merge back into a single `docrag` once conversion can run in Rust (docling.rs). Config picks

@@ -57,7 +57,7 @@ jobs:
           cp wheel/*.whl "$d/python/"
           cp -r docs plugin .claude-plugin "$d/"
           cp README.md AGENTS.md LICENSE BENCHMARK_REPORT.md docrag.toml "$d/"
-      - name: Compress (tar.zst on Linux, zip on Windows so Explorer can open it)
+      - name: Compress (Linux tar.zst and tar.gz; Windows zip so Explorer can open it)
         shell: bash
         run: |
           mkdir -p dist
@@ -65,6 +65,7 @@ jobs:
             7z a -tzip "dist/$BUNDLE.zip" "$BUNDLE" > /dev/null
           else
             tar -cf - "$BUNDLE" | zstd -19 -T0 -o "dist/$BUNDLE.tar.zst"
+            tar -czf "dist/$BUNDLE.tar.gz" "$BUNDLE"
           fi
       - uses: actions/upload-artifact@v4
         with:
