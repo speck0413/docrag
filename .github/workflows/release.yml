@@ -63,7 +63,7 @@ jobs:
         include:
           # Static MUSL build: runs on any Linux. No ONNX Runtime exists for musl, so local `search` is left out
           # (search through a docrag server still works).
-          - os: ubuntu-latest
+          - os: ubuntu-24.04  # pinned: the install smoke step uses its python3.12-venv
             target: x86_64-unknown-linux-musl
             features: --no-default-features
             bin: docrag

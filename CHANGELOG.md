@@ -4,6 +4,8 @@
 
 Unreleased
 
+Markdown output, the store format and search are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
+
 
 - **`install.sh` in the Linux bundles** installs a server into a folder you own without root: the programs,
   the Python writer, the store, models, temporary files and an editable `start.sh` that the service runs.
@@ -16,7 +18,9 @@ Unreleased
   imports directly, is now a declared dependency.
 - install.sh installs only into a new or empty folder (or one it made), leaves uploads off unless
   `--allow-upload` is given, stops before installing when Python is missing, refuses paths with spaces or
-  quotes, and reuses the first install's choices on re-runs.
+  quotes, and reuses the first install's choices on re-runs. It refuses folders it cannot list, damaged
+  install records and bundles whose reader does not run, replaces the reader only after the writer installs,
+  keeps files private (umask 027), and never takes over another folder's `docrag.service`.
 
 ## 0.4.0
 

@@ -11,7 +11,8 @@ Each GitHub release has three bundles:
 | `docrag-<ver>-linux-x86_64.tar.gz` (or `.tar.zst`) | any x86-64 Linux (static) | only through a docrag server |
 | `docrag-<ver>-windows-x86_64.zip` | Windows x86-64 | yes |
 
-Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs, the plugin, `docrag.toml` and the license.
+Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, `constraints.txt`, docs, the plugin,
+`docrag.toml` and the license. Both Linux bundles also hold `install.sh`.
 Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
@@ -97,6 +98,7 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
   address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
   Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
+  `pip check` in that venv lists Docling, torch and torchvision as missing; that is expected.
 - **Safety:** it installs only into a new or empty folder, or one it made before, and replaces only what it
   owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
 - **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and
@@ -613,7 +615,8 @@ docmill has no public release yet, so there is no upstream link: get a build fro
 Operators must build or obtain the **full** binary from the docmill project.
 The docmill converter is experimental and not yet supported for production.
 Use a trusted full build with drawing support and embedded DoclingDocument JSON output on the writer host.
-The geometry-only build can miss drawings. Keep the normal Python dependencies installed.
+The geometry-only build can miss drawings. A writer installed with `install.sh --docmill` has no Docling or
+torch; any other writer keeps the normal Python dependencies.
 Set these global keys above any tables in `docrag.toml` on that host.
 
 ```toml
@@ -623,7 +626,7 @@ docmill_binary = "/opt/docmill/bin/docmill"
 
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
-DoclingDocument JSON. docrag 0.4.0 was tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
+DoclingDocument JSON. docrag 0.4.0 and 0.4.1 were tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`

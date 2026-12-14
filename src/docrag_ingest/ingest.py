@@ -36,6 +36,10 @@ def docling_version() -> str:
         return ""
 
 
+class ConverterMissing(ValueError):
+    """The configured converter isn't installed: nothing is wrong with the document."""
+
+
 def _converter(ocr: bool) -> Any:
     """Docling's standard pipeline: layout model + TableFormer (ACCURATE) for PDFs; Office/HTML use Docling's parsers."""
     try:
@@ -45,7 +49,7 @@ def _converter(ocr: bool) -> Any:
     except ModuleNotFoundError as missing:
         if (missing.name or "").partition(".")[0] != "docling":
             raise  # Docling is there but broken: show the real error
-        raise ValueError('Docling is not installed in this writer, which was set up for docmill. Convert with docmill '
+        raise ConverterMissing('Docling is not installed in this writer, which was set up for docmill. Convert with docmill '
                          '(converter = "docmill" in docrag.toml, and no --converter docling), or install the writer '
                          'without --docmill to convert with Docling.') from None
 
@@ -683,8 +687,8 @@ def ingest_path(md_root: Path, raw_root: Path, rel_name: str, src: Path, o: stor
                 return convert_document(snapshot, stage, md_name, converter=converter, docmill_binary=docmill_binary,
                                         ocr=ocr, caption_url=caption_url,
                                         caption_model=caption_model)
-            except OSError:
-                # Preserve the filesystem path and errno for batch diagnostics.
+            except (OSError, ConverterMissing):
+                # Preserve the filesystem path and errno for batch diagnostics; a missing converter is not the document's fault.
                 raise
             except Exception as exc:
                 reason = " ".join(str(exc).split()) or type(exc).__name__

@@ -12,6 +12,8 @@
 # Run it again from a newer bundle to upgrade, with the service and writers stopped. It reuses the choices
 # above and keeps env.sh, start.sh and docrag.toml as you edited them.
 set -euo pipefail
+umask 027  # documents can be private: nothing here is world-readable
+args=("$@")
 
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -42,7 +44,13 @@ plain_path folder "$folder"
 
 # A folder install.sh made remembers its choices; a re-run reuses them and refuses to change them silently.
 state="$folder/.docrag-install"
+if [ -e "$folder" ] && { [ ! -r "$folder" ] || [ ! -x "$folder" ]; }; then
+  fail "$folder can't be listed, so install.sh can't tell what is in it. Choose a folder you can read, or ask IT to fix its permissions."
+fi
 if [ -f "$state" ]; then
+  for key in mode host port service upload; do
+    grep -q "^$key=." "$state" || fail "$state is damaged (no $key). Restore it or install into a new folder."
+  done
   while IFS='=' read -r key value; do
     case "$key" in
       mode|host|port|service|docmill|upload) printf -v "was_$key" '%s' "$value" ;;
@@ -60,7 +68,7 @@ if [ -f "$state" ]; then
   reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
   host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
   docmill=${was_docmill:-} upload=${was_upload:-false}
-elif [ -d "$folder" ] && [ -n "$(ls -A "$folder" 2>/dev/null)" ]; then
+elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder")" ]; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
@@ -79,6 +87,14 @@ mode=full; [ "$reader_only" = 0 ] || mode=reader; [ -z "$docmill" ] || mode=docm
 
 bundle=$(cd "$(dirname "$0")" && pwd)
 [ -x "$bundle/docrag" ] || fail "Run install.sh from the extracted docrag bundle: $bundle/docrag is missing."
+version=$("$bundle/docrag" --version 2>&1) && [ "${version%% *}" = docrag ] \
+  || fail "The bundled docrag doesn't run on this machine: ${version:-no output}. Check that you have the right bundle."
+version=${version#docrag }
+wheel=
+if [ "$reader_only" = 0 ]; then
+  for found in "$bundle"/python/docrag_ingest-*.whl; do [ ! -f "$found" ] || { wheel=$found; break; }; done
+  [ -n "$wheel" ] || fail "The bundle has no Python wheel in $bundle/python. Extract the whole bundle and retry."
+fi
 me=$(id -un) group=$(id -gn)
 glibc_bundle=0; [ -f "$bundle/libonnxruntime.so.1" ] && glibc_bundle=1
 
@@ -152,17 +168,28 @@ unit_text() {
   echo "# bash runs start.sh, so start.sh can be edited without relabelling it for SELinux"
   echo "ExecStart=/usr/bin/bash $folder/start.sh"
   echo "Restart=on-failure"
+  echo "RestartSec=10"
+  echo "UMask=0027"
   echo "LimitNOFILE=4096"
   echo
   echo "[Install]"
   [ "$service" = user ] && echo "WantedBy=default.target" || echo "WantedBy=multi-user.target"
 }
+other=
+if [ "$service" = user ]; then
+  other=$(systemctl --user cat docrag.service 2>/dev/null | grep '^Description=' || true)
+else
+  other=$(grep '^Description=' /etc/systemd/system/docrag.service 2>/dev/null || true)
+fi
+case "$other" in ''|*"($folder)") ;; *)
+  fail "This machine already has a $service docrag.service for another folder (${other#Description=}). Run one docrag service per account, or use --service $([ "$service" = user ] && echo system || echo user)." ;;
+esac
 if [ "$service" = user ]; then
   if [ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" != yes ]; then
     need "The service keeps running after you log out and starts at boot." "sudo loginctl enable-linger $me"
   fi
 elif [ "$(unit_text)" != "$(cat /etc/systemd/system/docrag.service 2>/dev/null)" ]; then
-  it+=("sudo install -m 0644 $unit /etc/systemd/system/docrag.service"
+  it+=("sudo install -m 0644 $unit /etc/systemd/system/docrag.service   # $unit is written by the install"
        "sudo systemctl daemon-reload"
        "sudo systemctl enable docrag.service")
 fi
@@ -182,7 +209,7 @@ if [ -n "$docmill" ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^converter = 
 fi
 
 report() {
-  printf '\ndocrag %s for %s, as %s in %s\n' "$("$bundle/docrag" --version | awk '{print $2}')" \
+  printf '\ndocrag %s for %s, as %s in %s\n' "$version" \
     "$([ "$reader_only" = 1 ] && echo 'reading only' || { [ -n "$docmill" ] && echo 'reading and writing with docmill' || echo 'reading and writing'; })" "$me" "$folder"
   if [ ${#missing[@]} -eq 0 ]; then
     printf '\nNothing is missing.\n'
@@ -199,7 +226,8 @@ report() {
 
 if [ "$check" = 1 ]; then
   report
-  printf '\nNothing was changed (--check). Run ./install.sh %s to install.\n' "$folder"
+  rest=(); for a in "${args[@]}"; do [ "$a" = --check ] || rest+=("$a"); done
+  printf '\nNothing was changed (--check). To install, run: %s %s\n' "$0" "${rest[*]}"
   exit 0
 fi
 if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ -z "$python" ]; }; then
@@ -214,8 +242,6 @@ printf 'mode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
   "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state"
 mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
 mkdir -p -m 0700 "$folder/tmp"
-install -m 0755 "$bundle/docrag" "$folder/bin/docrag"
-[ "$glibc_bundle" = 0 ] || install -m 0644 "$bundle/libonnxruntime.so.1" "$folder/bin/libonnxruntime.so.1"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
   [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -r "$bundle/$item" "$folder/share/$item"; }
 done
@@ -224,7 +250,7 @@ keep() {  # write a file only if it isn't there, so later edits survive upgrades
   if [ -e "$1" ]; then printf 'Kept your %s\n' "$1"; else cat > "$1"; chmod "$2" "$1"; printf 'Wrote %s\n' "$1"; fi
 }
 
-keep "$folder/env.sh" 0644 <<EOF
+keep "$folder/env.sh" 0600 <<EOF
 # Environment for the docrag service and for bin/docrag-ingest. Edit freely; install.sh keeps it.
 export DOCRAG_CONFIG="$folder/docrag.toml"
 export PATH="$folder/bin:\$PATH"
@@ -232,9 +258,10 @@ export TMPDIR="$folder/tmp"                       # uploads and archives are unp
 export XDG_CACHE_HOME="$folder/cache"             # Docling's models download here
 export FASTEMBED_CACHE_PATH="$folder/cache/fastembed"  # the search model
 # export HTTPS_PROXY=http://proxy.example:8080
+umask 027                                         # converted documents stay as private as the folder
 EOF
 
-keep "$folder/start.sh" 0755 <<EOF
+keep "$folder/start.sh" 0750 <<EOF
 #!/usr/bin/env bash
 # The service runs this. Edit freely (address, port, extra flags); install.sh keeps it.
 # Restart the service afterwards to apply changes.
@@ -248,7 +275,7 @@ ingest=; [ "$reader_only" = 1 ] || ingest="ingest_command = [\"$folder/bin/docra
 [ -z "$docmill" ] || ingest="$ingest
 converter = \"docmill\"
 docmill_binary = \"$docmill\""
-keep "$folder/docrag.toml" 0644 <<EOF
+keep "$folder/docrag.toml" 0640 <<EOF
 # docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.
 allow_upload = $upload       # true: anyone who can reach the server may add documents (no logins)
 search = false               # true once you have built an index: bin/docrag-ingest index
@@ -268,12 +295,10 @@ if [ "$reader_only" = 0 ] && [ -n "$python" ]; then
   fi
   [ -x "$venv/bin/python" ] || "$python" -m venv "$venv"
   export PIP_CACHE_DIR="$folder/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1 TMPDIR="$folder/tmp"
-  wheel=("$bundle"/python/docrag_ingest-*.whl)
-  [ -f "${wheel[0]}" ] || fail "The bundle has no Python wheel in $bundle/python."
   if [ -n "$docmill" ]; then
     echo "Installing the writer for docmill into $venv, without Docling or torch..."
     # The wheel's own requirements (with search), minus Docling and torch, which docmill replaces.
-    "$venv/bin/python" -I - "${wheel[0]}" > "$folder/tmp/requirements.txt" <<'PY'
+    "$venv/bin/python" -I - "$wheel" > "$folder/tmp/requirements.txt" <<'PY'
 import re, sys, zipfile
 from email.parser import Parser
 with zipfile.ZipFile(sys.argv[1]) as z:
@@ -284,16 +309,17 @@ for req in meta.get_all("Requires-Dist") or []:
     extra = re.search(r"extra\s*==\s*['\"]([^'\"]+)['\"]", marker)
     if name in {"docling", "torch", "torchvision"} or (extra and extra.group(1) != "search"):
         continue
-    marker = re.sub(r"\s*(and\s+)?extra\s*==\s*['\"]search['\"]", "", marker).strip()
+    terms = [t for t in re.split(r"\s+and\s+", marker) if t and not re.fullmatch(r"\(?\s*extra\s*==\s*['\"]search['\"]\s*\)?", t)]
+    marker = " and ".join(terms)
     print(spec + (f"; {marker}" if marker else ""))
 PY
     "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" -r "$folder/tmp/requirements.txt"
-    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" --no-deps "${wheel[0]}"
+    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" --no-deps "$wheel"
   else
     echo "Installing the writer into $venv (this downloads about 3 GB the first time)..."
     "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" \
       --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
-    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel[0]}[search]"
+    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel}[search]"
   fi
   cat > "$folder/bin/docrag-ingest" <<EOF
 #!/usr/bin/env bash
@@ -304,11 +330,14 @@ EOF
   chmod 0755 "$folder/bin/docrag-ingest"
 fi
 
+# The reader goes in last, so a failed writer install leaves the previous version whole.
+[ "$glibc_bundle" = 0 ] || install -m 0644 "$bundle/libonnxruntime.so.1" "$folder/bin/libonnxruntime.so.1"
+install -m 0755 "$bundle/docrag" "$folder/bin/docrag"
 unit_text > "$unit"
 if [ "$service" = user ]; then
-  systemctl --user link "$unit" >/dev/null 2>&1 && systemctl --user enable docrag.service >/dev/null 2>&1 \
-    && systemctl --user daemon-reload >/dev/null 2>&1 \
-    || notes+=("Couldn't reach your systemd user session. Log in over SSH (not su) and run: systemctl --user link $unit && systemctl --user enable docrag.service")
+  if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
+    notes+=("Couldn't register the user service: ${out##*$'\n'} Log in as $me over SSH (not su) and run: systemctl --user link $unit && systemctl --user enable docrag.service")
+  fi
 fi
 
 # --- Tell IT and the owner what is left -------------------------------------------------------

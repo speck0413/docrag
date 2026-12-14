@@ -22,6 +22,8 @@ def bundle(tmp_path: Path) -> Path:
     if (RUST.parent / "libonnxruntime.so.1").is_file():  # the glibc build loads it from beside the binary
         shutil.copy(RUST.parent / "libonnxruntime.so.1", b / "libonnxruntime.so.1")
     shutil.copytree(REPO / "templates", b / "templates")
+    (b / "python").mkdir()
+    (b / "python" / "docrag_ingest-0-py3-none-any.whl").write_bytes(b"placeholder: these tests never pip install")
     return b
 
 
@@ -169,3 +171,106 @@ def test_uploads_are_off_unless_asked_and_reruns_keep_the_first_choices(tmp_path
 
     r = run(b, ["--reader-only", "--allow-upload", str(tmp_path / "other")], env)
     assert r.returncode == 1 and "needs the writer" in r.stderr
+
+
+def fake_systemd(tmp_path: Path, other_unit: str = "") -> tuple[Path, Path]:
+    """systemctl and loginctl stand-ins that log their arguments, so tests never touch a real user session."""
+    tools = tmp_path / "systemd-bin"
+    tools.mkdir(parents=True)
+    log = tmp_path / "systemctl.log"
+    cat = f"printf '[Unit]\\nDescription={other_unit}\\n'; exit 0" if other_unit else "exit 1"
+    (tools / "systemctl").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncase "$*" in *" cat "*) {cat} ;; esac\nexit 0\n')
+    (tools / "loginctl").write_text("#!/bin/sh\necho no\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    return tools, log
+
+
+def test_the_default_user_service_is_linked_and_never_takes_another_folders(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    folder = tmp_path / "home" / "docrag"
+    tools, log = fake_systemd(tmp_path)
+    path_env = {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"}
+    r = run(b, ["--reader-only", str(folder)], path_env)
+    assert r.returncode == 0, r.stderr
+    assert f"--user link {folder}/docrag.service" in log.read_text() and "--user enable docrag.service" in log.read_text()
+    assert "sudo loginctl enable-linger" in (folder / "IT-REQUEST.txt").read_text()
+    unit = (folder / "docrag.service").read_text()
+    assert "User=" not in unit and "WantedBy=default.target" in unit and "UMask=0027" in unit
+
+    tools2, _ = fake_systemd(tmp_path / "x", other_unit="docrag documentation server (/srv/elsewhere)")
+    r = run(b, ["--reader-only", str(tmp_path / "second")],
+            {**env, "PATH": f"{tools2}{os.pathsep}{env['PATH']}"})
+    assert r.returncode == 1 and "for another folder" in r.stderr and not (tmp_path / "second").exists()
+
+
+def test_preflight_refuses_unreadable_folders_broken_bundles_and_damaged_records(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    hidden = tmp_path / "hidden"
+    hidden.mkdir()
+    (hidden / "keep").write_text("theirs")
+    hidden.chmod(0o300)  # writable and searchable, but can't be listed
+    try:
+        if os.geteuid() != 0:
+            r = run(b, ["--reader-only", str(hidden)], env)
+            assert r.returncode == 1 and "can't be listed" in r.stderr
+    finally:
+        hidden.chmod(0o755)
+    assert sorted(os.listdir(hidden)) == ["keep"]
+
+    folder = tmp_path / "docrag"
+    assert run(b, ["--reader-only", "--service", "system", str(folder)], env).returncode == 0
+    before = (folder / "bin" / "docrag").read_bytes()
+    broken = tmp_path / "broken"
+    shutil.copytree(b, broken)
+    (broken / "docrag").write_text("#!/bin/sh\nexit 127\n")
+    r = run(broken, [str(folder)], env)
+    assert r.returncode == 1 and "doesn't run on this machine" in r.stderr
+    assert (folder / "bin" / "docrag").read_bytes() == before
+
+    (folder / ".docrag-install").write_text("mode=reader\n")
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 1 and "is damaged" in r.stderr
+
+    r = run(b, ["--check", "--reader-only", "--service", "system", "--port", "19001", str(tmp_path / "new")], env)
+    assert r.returncode == 0 and f"--reader-only --service system --port 19001 {tmp_path / 'new'}" in r.stdout
+
+
+def test_a_writer_install_without_a_wheel_changes_nothing(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    shutil.rmtree(b / "python")
+    folder = tmp_path / "docrag"
+    r = run(b, ["--service", "system", str(folder)], env)
+    assert r.returncode == 1 and "no Python wheel" in r.stderr and not folder.exists()
+
+
+def test_the_docmill_requirements_come_from_the_wheel_minus_docling_and_torch(tmp_path: Path):
+    import sys
+    import zipfile
+
+    script = (REPO / "install.sh").read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    wheel = tmp_path / "docrag_ingest-9-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("docrag_ingest-9.dist-info/METADATA", "\n".join([
+            "Metadata-Version: 2.4", "Name: docrag-ingest", "Version: 9",
+            "Requires-Dist: docling>=2.157.0",
+            "Requires-Dist: docling-core>=2.110.0",
+            "Requires-Dist: torch==2.15.0+cpu; sys_platform == 'linux'",
+            "Requires-Dist: Torchvision==0.29.2+cpu; sys_platform == 'linux'",
+            "Requires-Dist: pypdfium2",
+            "Requires-Dist: fastembed>=0.5.0; extra == 'search'",
+            "Requires-Dist: onnx; python_version < '3.13' and extra == \"search\"",
+            "Requires-Dist: openai>=1.60.0; extra == 'captions'", ""]))
+    out = subprocess.run([sys.executable, "-I", "-", str(wheel)], input=script, capture_output=True, text=True,
+                         check=True).stdout.splitlines()
+    assert out == ["docling-core>=2.110.0", "pypdfium2", "fastembed>=0.5.0", "onnx; python_version < '3.13'"]
+
+
+def test_installed_files_are_not_world_readable(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    folder = tmp_path / "docrag"
+    assert run(b, ["--reader-only", "--service", "system", str(folder)], {**env}).returncode == 0
+    assert (folder / "env.sh").stat().st_mode & 0o777 == 0o600
+    assert (folder / "docrag.toml").stat().st_mode & 0o007 == 0
+    assert (folder / "store" / "md").stat().st_mode & 0o007 == 0
+    assert "umask 027" in (folder / "env.sh").read_text()

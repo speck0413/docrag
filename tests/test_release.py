@@ -156,7 +156,7 @@ def test_bundle_gates_and_fixture():
     assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"] == ">=3.11,<3.14"
     targets = jobs["bundle"]["strategy"]["matrix"]["include"]
     assert {t["platform"]: (t["os"], t["features"]) for t in targets} == {
-        "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-latest", "--no-default-features"),
+        "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-24.04", "--no-default-features"),
         "linux-x86_64-glibc": ("ubuntu-latest", "")}
     glibc, = [t for t in targets if "container" in t]
     # Built on the oldest supported glibc, from a pinned image, against a checksummed ONNX Runtime shared library.

@@ -87,6 +87,7 @@ def test_a_docmill_writer_needs_no_docling_or_torch(tmp_path, fake):
     r = run("b.html", "--converter", "docling")
     assert r.returncode == 1 and "Traceback" not in r.stderr
     assert 'Docling is not installed' in r.stderr and 'converter = "docmill"' in r.stderr
+    assert "Check the document" not in r.stderr
 
 
 @pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")
