@@ -1285,7 +1285,7 @@ impl<'a> FigureIndex<'a> {
             while found.get(k).is_some_and(|f| f.1 <= a) {
                 k += 1;
             }
-            if outside(a) && !found.get(k).is_some_and(|f| f.0 <= a) {
+            if outside(a) && found.get(k).is_none_or(|f| f.0 > a) {
                 blockers.push((a, a + 2, None));
             }
         }
