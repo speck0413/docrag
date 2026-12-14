@@ -135,6 +135,55 @@ pub fn collect_files(paths: &[PathBuf], name: Option<&str>, errors: &mut Vec<Str
     Ok(out)
 }
 
+/// Compression ratio above which a packed folder is sent stored: well under the writer's 1000:1 limit.
+const STORED_ABOVE_RATIO: u64 = 100;
+
+/// A zstd frame of raw (stored) blocks: valid zstd that any decoder reads, expanding about 1:1.
+struct StoredZstd<W: std::io::Write> {
+    out: W,
+    block: Vec<u8>,
+}
+
+impl<W: std::io::Write> StoredZstd<W> {
+    const BLOCK: usize = 128 << 10; // the largest block, with a 128 KiB window
+
+    fn new(mut out: W) -> std::io::Result<Self> {
+        // magic number; frame header: no content size, checksum or dictionary; window 2^(10+7) = 128 KiB
+        out.write_all(&[0x28, 0xB5, 0x2F, 0xFD, 0x00, 7 << 3])?;
+        Ok(StoredZstd { out, block: Vec::with_capacity(Self::BLOCK) })
+    }
+
+    fn emit(&mut self, last: bool) -> std::io::Result<()> {
+        // block header: last-block bit, type 0 (raw), 21-bit size, little-endian
+        let header = (self.block.len() as u32) << 3 | last as u32;
+        self.out.write_all(&header.to_le_bytes()[..3])?;
+        self.out.write_all(&self.block)?;
+        self.block.clear();
+        Ok(())
+    }
+
+    fn finish(mut self) -> std::io::Result<W> {
+        self.emit(true)?;
+        self.out.flush()?;
+        Ok(self.out)
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for StoredZstd<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = buf.len().min(Self::BLOCK - self.block.len());
+        self.block.extend_from_slice(&buf[..n]);
+        if self.block.len() == Self::BLOCK {
+            self.emit(false)?;
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
+}
+
 /// Pack ordinary files together. Submit archives separately to avoid nested extraction.
 pub fn pack_folders(paths: &[PathBuf], name: Option<&str>, tmp: &Path, errors: &mut Vec<String>, cfg: &crate::engine::Config) -> Result<Vec<(String, PathBuf)>, String> {
     if name.is_some() {
@@ -176,6 +225,16 @@ pub fn pack_folders(paths: &[PathBuf], name: Option<&str>, tmp: &Path, errors: &
                 tar.append_path_with_name(f, rel)?;
             }
             tar.into_inner()?.finish()?;
+            // The writer refuses archives that expand past 1000:1 (a bomb guard), so very repetitive files (logs)
+            // are sent stored instead: still zstd, in raw blocks.
+            let unpacked: u64 = files.iter().filter_map(|(_, f)| f.metadata().ok()).map(|m| m.len()).sum();
+            if unpacked > (1 << 20).max(std::fs::metadata(&dest)?.len().saturating_mul(STORED_ABOVE_RATIO)) {
+                let mut tar = tar::Builder::new(StoredZstd::new(std::fs::File::create(&dest)?)?);
+                for (rel, f) in &files {
+                    tar.append_path_with_name(f, rel)?;
+                }
+                tar.into_inner()?.finish()?;
+            }
             Ok(())
         };
         pack().map_err(|e| format!("{}: {e}", p.display()))?;

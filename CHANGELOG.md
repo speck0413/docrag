@@ -59,7 +59,7 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   their paragraph or quote, as in CommonMark, and escaped backticks are text), and quoted, wrapped and empty image
   links, alt text with brackets, page-marker lines and `.MD` files cite the right figure or none. Reference-style
   images (`![alt][label]`) are left as they are, with a warning. Image syntax docrag doesn't parse (deeper bracket
-  nesting, shortcut references, alt text across lines) never borrows a neighbouring figure's citation, and a code
+  nesting, shortcut references, alt text across lines, with the rest of its paragraph) never borrows a neighbouring figure's citation, and a code
   span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
 - Agents can fetch an original file, or render one PDF page as a PNG, with `docrag original <doc> [--page N] --out FILE`
   (also on MCP and HTTP). This is off by default: grant it per category, vendor or tool with `allow_originals`.
@@ -115,6 +115,8 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 - New `linux-x86_64-glibc` bundle with local semantic search, built on Rocky Linux 9 for glibc 2.34 or later.
   It ships Microsoft's ONNX Runtime 1.31.0 as `libonnxruntime.so.1`, to keep beside `docrag`.
   docs/DEPLOYMENT.md has a Rocky Linux 9 install.
+- A remote client sends a folder that compresses past the writer's 1000:1 guard (a repetitive log) stored, as raw
+  zstd blocks, so it ingests remotely as it does locally.
 - ONNX Runtime's usage telemetry to Microsoft is turned off: both programs set `ORT_DISABLE_TELEMETRY=1` unless it is
   already set.
 - Verify downloads against SHA256SUMS. BENCHMARK_REPORT.md has the v0.4.0 benchmark (n=3, Haiku and Sonnet).

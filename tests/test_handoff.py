@@ -588,6 +588,8 @@ raise SystemExit(cli.main())
         bundle.writestr("slow.pdf", b"converter input")
     result = docrag(args(archive), client, env)
     assert (tmp_path / "started").exists() and "timed out" in result.stderr
+    # The writer ignores the stop request inside a native call, so it is killed: nothing is published or reported.
+    assert "0 completed results" in result.stderr and not list(md.rglob("*.md.zst"))
     assert not list(md.rglob(".ingest-stage.*"))
     assert not list(Path(env["TMPDIR"]).glob("docrag-writer-*"))
 
@@ -1052,3 +1054,19 @@ def test_onnx_runtime_telemetry_is_off(tmp_path, env):
         assert (tmp_path / "writer.py.seen").read_text() == expected
     script = "import os, docrag_ingest; print(os.environ['ORT_DISABLE_TELEMETRY'])"
     assert subprocess.check_output([sys.executable, "-c", script], env=clean, text=True).strip() == "1"
+
+
+def test_remote_folder_with_repetitive_log(tmp_path, env, serve):
+    """A folder that compresses past the writer's 1000:1 bomb guard (a repetitive log) ingests remotely as it does
+    locally: the client sends it stored."""
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    (folder / "run.txt").write_text("2026-12-14 tick OK\n" * 120_000 + "LASTLINE\n")  # about 2.3 MB
+    (folder / "notes.md").write_text("# Notes\nshort\n")
+    empty_store(tmp_path / "md")
+    server = serve(write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True))
+    client = write_cfg(tmp_path / "client", url=server.url, allow_upload=True)
+    result = docrag(args(folder), client, env)
+    assert result.returncode == 0, result.stderr
+    assert len(json.loads(result.stdout)["results"]) == 2
+    assert "LASTLINE" in docrag(["grep", "LASTLINE"], client, env).stdout

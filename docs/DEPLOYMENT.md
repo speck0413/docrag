@@ -163,7 +163,10 @@ docrag serve --host 0.0.0.0 --port 8321
   Set the global `conversion_timeout_secs` to a positive number of seconds and restart the server.
   The deadline runs from writer startup through unpacking, conversion and indexing of the whole
   upload, including packed folders. HTTP 409 and writer failures (HTTP 500) include completed
-  rows in `results`. Check `docrag stat` for work in progress at interruption. Retry smaller
+  rows in `results`. At the deadline the writer is asked to stop and publishes the documents it has
+  finished. If it is still inside a long conversion step 2 seconds later (30 seconds while it publishes),
+  it is killed: the store stays consistent, but that batch's converted, unpublished documents are lost
+  and the reply lists only what was published. Check `docrag stat` for work in progress at interruption. Retry smaller
   batches and run `docrag-ingest index` if indexing was interrupted. For custom roots
   use `docrag-ingest index --md /path/to/md --raw /path/to/raw --archive /path/to/archive`.
   On timeout the server requests termination. It waits up to two seconds while
