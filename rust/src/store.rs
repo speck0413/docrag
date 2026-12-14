@@ -977,50 +977,85 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
 }
 
 /// An image link whose destination continues on the next line: `![alt](start-of-path` at the end of a line.
-/// Where an image construct stands at the end of a line: inside its alt text or its destination, at a depth.
+/// Where an image construct stands at the end of a line: in its alt text (bracket depth), its destination
+/// (parenthesis depth, and whether it has started), an `<…>` destination, or a title (its closing quote).
 #[derive(Clone, Copy)]
 enum Construct {
     Alt(u32),
-    Destination(u32),
+    Destination { depth: u32, started: bool },
+    Angle,
+    Title(u8),
 }
 
 /// Follow an image construct from `pos` as CommonMark pairs it: brackets in the alt text, then, if `(` follows at
-/// once, parentheses in the destination (a title inside it included). Ok(end) is where the construct ends on this
-/// line (an alt text not followed by `(` is no inline image and ends there); Err(state) means it runs on.
+/// once, the destination: an `<…>` form or parentheses by depth, then an optional title in quotes, whose
+/// parentheses don't count. Ok(end) is where the construct ends on this line (an alt text not followed by `(` is no
+/// inline image and ends there); Err(state) means it runs on to the next line.
 fn follow_construct(line: &str, mut pos: usize, mut state: Construct) -> Result<usize, Construct> {
     let b = line.as_bytes();
     while pos < b.len() {
-        match (b[pos], &mut state) {
-            (b'\\', _) => pos += 1,
-            (b'[', Construct::Alt(depth)) => *depth += 1,
-            (b']', Construct::Alt(depth)) => {
-                *depth -= 1;
-                if *depth == 0 {
-                    if b.get(pos + 1) != Some(&b'(') {
-                        return Ok(pos + 1);
+        let c = b[pos];
+        // a line break before this line counts as the whitespace a title needs
+        let after_space = pos == 0 || b[pos - 1].is_ascii_whitespace();
+        match &mut state {
+            _ if c == b'\\' => pos += 1,
+            Construct::Alt(depth) => match c {
+                b'[' => *depth += 1,
+                b']' => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        if b.get(pos + 1) != Some(&b'(') {
+                            return Ok(pos + 1);
+                        }
+                        pos += 1;
+                        state = Construct::Destination { depth: 1, started: false };
                     }
-                    pos += 1;
-                    state = Construct::Destination(1);
+                }
+                _ => {}
+            },
+            Construct::Destination { started: false, .. } if c.is_ascii_whitespace() => {}
+            Construct::Destination { started: false, .. } if c == b'<' => state = Construct::Angle,
+            Construct::Destination { depth, started } => {
+                *started = true;
+                match c {
+                    b'(' => *depth += 1,
+                    b')' => {
+                        *depth -= 1;
+                        if *depth == 0 {
+                            return Ok(pos + 1);
+                        }
+                    }
+                    b'"' | b'\'' if *depth == 1 && after_space => state = Construct::Title(c),
+                    _ => {}
                 }
             }
-            (b'(', Construct::Destination(depth)) => *depth += 1,
-            (b')', Construct::Destination(depth)) => {
-                *depth -= 1;
-                if *depth == 0 {
-                    return Ok(pos + 1);
+            // `<` can't occur inside an `<…>` destination: the destination is then plain text
+            Construct::Angle if c == b'>' || c == b'<' => state = Construct::Destination { depth: 1, started: true },
+            Construct::Angle => {}
+            Construct::Title(quote) => {
+                if c == *quote {
+                    state = Construct::Destination { depth: 1, started: true };
                 }
             }
-            _ => {}
         }
         pos += 1;
     }
     Err(state)
 }
 
+/// An ATX heading (`# …`): a block of its own, so no image construct runs into or out of it.
+fn is_heading(line: &str) -> bool {
+    let text = line.trim_start_matches(' ');
+    let rest = text.trim_start_matches('#');
+    line.len() - text.len() <= 3
+        && (1..=6).contains(&(text.len() - rest.len()))
+        && (rest.is_empty() || rest.starts_with([' ', '\t']))
+}
+
 fn image_rx() -> &'static Regex {
     static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     RX.get_or_init(|| {
-        Regex::new(r"!\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\((<[^>]*>|[^)]*)\)").unwrap()
+        Regex::new(r"!\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\((<[^<>]*>|[^)]*)\)").unwrap()
     })
 }
 
@@ -1210,6 +1245,10 @@ impl<'a> FigureIndex<'a> {
                 running = None;
                 continue;
             }
+            let heading = is_heading(line);
+            if heading {
+                running = None;
+            }
             let mut pos = 0;
             if let Some(state) = running.take() {
                 match follow_construct(line, 0, state) {
@@ -1232,7 +1271,7 @@ impl<'a> FigureIndex<'a> {
                     Ok(end) => pos = end,
                     Err(state) => {
                         index.open_from[i] = Some(at);
-                        running = Some(state);
+                        running = (!heading).then_some(state);
                         break;
                     }
                 }

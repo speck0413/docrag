@@ -271,7 +271,7 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
 # Whitespace runs are possessive and a run inside the destination must be followed by more of it, so a link left
 # unfinished (`![x](` and many spaces) fails in linear time instead of trying every split of the spaces.
 _IMAGE = re.compile(
-    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*+(?:<([^>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]++(?=[^\s)])|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s++(?:"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*+\)"""
+    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*+(?:<([^<>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]++(?=[^\s)])|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s++(?:"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*+\)"""
 )
 
 _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")

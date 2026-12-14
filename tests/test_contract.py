@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import stat
@@ -3238,6 +3239,37 @@ def test_recovery_checks_markdown_already_renamed_into_place(tmp_path, monkeypat
     assert store.read_text_maybe_zst(dest) == "# New\n\nVersion one.\n"
 
 
+@pytest.mark.parametrize("kind,entry", [("zip", "../meta/"), ("zip", "/meta/"), ("tar.gz", "../meta"),
+                                        ("tar.gz", "/meta")])
+def test_archive_directory_entries_with_unsafe_names_are_refused(tmp_path, capsys, kind, entry):
+    """A directory entry with a parent reference or an absolute name rejects the whole archive before extraction,
+    as a file entry does (AGENTS.md rule 5), even though directories themselves are never written."""
+    import tarfile
+    import zipfile
+    from docrag_ingest import cli
+
+    archive = tmp_path / f"bundle.{kind}"
+    if kind == "zip":
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr(entry, b"")
+            z.writestr("a.md", b"# A\n")
+    else:
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo(entry)
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+            info = tarfile.TarInfo("a.md")
+            info.size = 4
+            tar.addfile(info, io.BytesIO(b"# A\n"))
+    md = tmp_path / "md"
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(archive), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    assert cli.main(argv) != 0
+    assert "invalid file name" in capsys.readouterr().err
+    assert not list(md.rglob("*.md*"))
+
+
 def test_figure_citations_round_ten(tmp_path, env):
     src = tmp_path / "input"
     src.mkdir()
@@ -3308,7 +3340,8 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
 
     src = tmp_path / "input"
     src.mkdir()
-    for color, name in enumerate(("one", "two", "three", "four", "five", "six", "seven")):
+    for color, name in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                                  "eleven")):
         (src / f"{name}.png").write_bytes(png_bytes(color))
     (src / "a.md").write_text(
         "![multi\nline MULTI](one.png)\n\n"
@@ -3317,15 +3350,21 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
         "![paren\nalt (with) parens\nthen MISPREDICT](four.png)\n\n"  # ) inside the alt text
         "![test [V]\nMISNEST](five.png)\n\n"  # a nested [ before the line break
         "![ext](http://example.com/a(b)c\n\"MISTITLE\")\n\n"  # ) in the destination, title on the next line
-        "See ![x] SHORTREF here\n![real](six.png) REAL\n\n"  # 002: a shortcut reference holds nothing open
-        "![a [b\nc] d\ne](one.png) CLOSED\n![valid](seven.png) AFTERVALID\n\n"  # 003 after a multiline alt closes
+        # External links are stored as written, so these reach the reader verbatim; a figure follows each.
+        "![ext](<https://example.org/a)b>\n\"MISANGLE\")\n\n![fa](eight.png) FA\n\n"  # ) inside <…>
+        "![ext](http://x.com/a \"t)\nmore TITLEWORD\") after\n![fb](nine.png) FB\n\n"  # ) inside a title
+        "See ![x] SHORTREF here\n![real](six.png) REAL\n\n"  # a shortcut reference holds nothing open
+        "![a [b\nc] d\ne](one.png) CLOSED\n![valid](seven.png) AFTERVALID\n\n"  # after a multiline alt closes
+        "![a](<x(y.png>) ANGPAREN\n![fig2](ten.png) FIG2\n\n"  # a ( inside <…>
+        "![ext](http://example.org/x \"See (\")\n![after](eleven.png) AFTEROPEN\n\n"  # a ( inside a title
+        "![unfinished\n# Heading\n![head](one.png) AFTERHEAD\n\n"  # a heading ends the open alt text
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n")  # reference images too
     root, work = tmp_path / "store", cfg(tmp_path)
     result = add(root, [src], work, env)
     assert result.returncode == 0
     assets = root / "md/docs/acme/widget/v1.0/a_assets"
-    assert sorted(p.name for p in assets.iterdir()) == ["fig_001.png", "fig_002.png", "fig_003.png"]
+    assert len(list(assets.iterdir())) == 8
     warnings = json.loads(result.stdout)["results"][0]["warnings"]
     assert sum("alt text runs across lines" in w for w in warnings) == 5  # multi, three, paren, MISNEST, CLOSED
     assert any("![multi line MULTI](…)" in w for w in warnings)
@@ -3334,11 +3373,14 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
         line, = [l for l in docrag(["grep", word], work, env).stdout.splitlines() if word in l]
         return line
 
-    for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED"):
+    for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED",
+                 "MISANGLE", "TITLEWORD"):
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
-    assert "a_assets/fig_002.png | real]" in hit("REAL")
-    assert "a_assets/fig_003.png | valid]" in hit("AFTERVALID")
+    assert " | real]" in hit("REAL")
+    assert " | valid]" in hit("AFTERVALID")
+    for word, caption in (("FA", "fa"), ("FB", "fb"), ("FIG2", "fig2"), ("AFTEROPEN", "after"), ("AFTERHEAD", "head")):
+        assert f" | {caption}]" in hit(word), word
     for word in ("MANY", "REFS"):
         started = time.monotonic()
         assert "[figure: " not in hit(word)

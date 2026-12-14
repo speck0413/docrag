@@ -1409,3 +1409,18 @@ def test_export_fills_placeholders_with_body_pictures(tmp_path):
     assert "x_assets/fig_002.png" in body and "fig_001" not in body  # the blue body picture in place
     assert "x_assets/fig_001.png" in extra  # the header picture kept, under Figures
     assert Image.open(tmp_path / "x_assets/fig_002.png").getpixel((1, 1)) == (0, 0, 255)
+
+
+def test_image_link_parsing_scales_linearly(tmp_path):
+    """Malformed image links can't make the writer backtrack: unfinished links with long whitespace runs (council 14)
+    and repeated `![x](<` openers (council 15) each parse 64,000 repetitions in well under the old quadratic time."""
+    import time
+
+    from docrag_ingest import ingest
+
+    for unit in ("![x](<", "![e](a", "![x](a \"", "![x](", "![e](a" + " " * 50, "![example](" + " " * 50):
+        doc = tmp_path / "a.md"
+        doc.write_text(unit * 64_000 + "\n", encoding="utf-8")
+        started = time.monotonic()
+        ingest._linked_images(doc, doc, None, [])
+        assert time.monotonic() - started < 5, repr(unit)

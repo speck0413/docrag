@@ -234,6 +234,14 @@ class _ZstdReader:
         return bytes(result)
 
 
+def _check_member_name(name: str, apath: Path) -> str:
+    """An archive entry's relative name; absolute names, drives and parent references are refused."""
+    rel = name.replace("\\", "/").removeprefix("./")
+    if ntpath.splitdrive(rel)[0] or rel.startswith("/") or ".." in rel.split("/"):
+        raise ValueError(f"invalid file name: {name} (in {apath.name}). Repack with relative names without parent references.")
+    return rel
+
+
 def _members(apath: Path, limits, *, headers_only=False, warnings=None):
     """Exhaust and verify the complete archive during collection, before publication."""
     low = apath.name.lower()
@@ -333,6 +341,7 @@ def _unpack(apath: Path, prefix: str, into: Path, limits=None, roots=(), reserve
     expanded = entries = 0
     for name, size, _ in _members(apath, limits, headers_only=True):
         store.check_utf8(name)
+        _check_member_name(name, apath)  # every entry, directories and links included
         expanded += size
         # Include implicit parent directories, even if the archive omitted them.
         entries += 1 + (prefix + name.replace("\\", "/")).count("/")
@@ -343,9 +352,7 @@ def _unpack(apath: Path, prefix: str, into: Path, limits=None, roots=(), reserve
                          f"in total on {staging} or split the archive and retry.")
     _check_inodes(staging, roots, entries, reserved if reserved is not None else {})
     for fname, size, open_member in _members(apath, limits, warnings=warnings):
-        rel = fname.replace("\\", "/").removeprefix("./")
-        if ntpath.splitdrive(rel)[0] or rel.startswith("/") or ".." in rel.split("/"):
-            raise ValueError(f"invalid file name: {fname} (in {apath.name}). Repack with relative names without parent references.")
+        rel = _check_member_name(fname, apath)
         if any(p.startswith(".") for p in rel.split("/")):
             continue
         if store.ext_lower(rel) not in store.INGEST_EXTS + store.IMAGE_EXTS:
