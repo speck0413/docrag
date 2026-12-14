@@ -73,8 +73,24 @@ jobs:
             features: ""
             bin: docrag.exe
             platform: windows-x86_64
+          # glibc 2.34 or later (RHEL, Rocky and Alma 9, Ubuntu 22.04, Debian 12) with local search. Built on Rocky Linux 9
+          # against Microsoft's ONNX Runtime shared library, which ships beside the binary: the static library that
+          # ort-sys downloads needs glibc 2.38.
+          - os: ubuntu-latest
+            container: docker.io/rockylinux/rockylinux:9@sha256:7b2eba7b6bf1c5c93f343c5f03a582e4e32ffd7c19187010c6aa2a848bce295a
+            target: x86_64-unknown-linux-gnu
+            features: ""
+            bin: docrag
+            platform: linux-x86_64-glibc
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
+      - name: Install the Rocky Linux build tools
+        if: matrix.container
+        run: |
+          dnf -y install git gcc gcc-c++ make pkgconf-pkg-config openssl-devel python3.12 python3.12-pip tar zstd findutils which binutils diffutils procps-ng xz
+          ln -sf /usr/bin/python3.12 /usr/local/bin/python
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
@@ -85,6 +101,16 @@ jobs:
       - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v5.4.1
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Fetch Microsoft's ONNX Runtime 1.31.0 shared library
+        if: matrix.container
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz
+          echo "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57  ort.tgz" | sha256sum -c -
+          tar -xzf ort.tgz
+          echo "ORT_LIB_LOCATION=$RUNNER_TEMP/onnxruntime-linux-x64-1.31.0/lib" >> "$GITHUB_ENV"
+          echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
+          echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
       - run: cargo build --locked --release --target ${{ matrix.target }} ${{ matrix.features }}
       - name: Run integration tests against the target binary
         shell: bash
@@ -93,12 +119,13 @@ jobs:
         run: |
           mkdir -p target/release
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" target/release/
+          if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" target/release/; fi
           uv sync --locked --extra dev --extra search --python 3.12
           cargo fetch --locked
           uv run --frozen --offline pytest tests -q
       - run: uv build --wheel --out-dir wheel
       - name: Fetch the matching native ONNX Runtime notices
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' || matrix.container
         run: |
           python -m pip download --only-binary=:all: --no-deps --python-version 3.12 onnxruntime==1.31.0 -d ort-notices
       - name: Assemble one folder with everything
@@ -109,6 +136,7 @@ jobs:
           echo "BUNDLE=$d" >> "$GITHUB_ENV"
           mkdir -p "$d/python"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$d/"
+          if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" "$d/"; fi
           cp wheel/*.whl "$d/python/"
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin "$d/"

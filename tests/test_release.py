@@ -154,7 +154,15 @@ def test_bundle_gates_and_fixture():
     assert set(matrix["python"]) == {"3.11", "3.12", "3.13"} and set(matrix["static"]) == {True, False}
     assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"] == ">=3.11,<3.14"
     targets = jobs["bundle"]["strategy"]["matrix"]["include"]
-    assert {t["os"]: t["features"] for t in targets} == {"windows-latest": "", "ubuntu-latest": "--no-default-features"}
+    assert {t["platform"]: (t["os"], t["features"]) for t in targets} == {
+        "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-latest", "--no-default-features"),
+        "linux-x86_64-glibc": ("ubuntu-latest", "")}
+    glibc, = [t for t in targets if "container" in t]
+    # Built on the oldest supported glibc, from a pinned image, against a checksummed ONNX Runtime shared library.
+    assert re.fullmatch(r"docker\.io/rockylinux/rockylinux:9@sha256:[0-9a-f]{64}", glibc["container"])
+    assert jobs["bundle"]["container"] == "${{ matrix.container }}"
+    ort, = [s["run"] for s in jobs["bundle"]["steps"] if "ORT_LIB_LOCATION=" in s.get("run", "")]
+    assert "sha256sum -c" in ort and "onnxruntime-linux-x64-1.31.0.tgz" in ort and "rpath,$ORIGIN" in ort
     for job in jobs.values():
         for step in job["steps"]:
             if "uses" in step:
@@ -230,6 +238,11 @@ def test_bundle_smoke_runs_offline(tmp_path, env, monkeypatch):
     monkeypatch.setenv("DOCRAG_CONFIG", "unrelated.toml")
     monkeypatch.setenv("DOCRAG_EMBED_MODEL", "hash")
     shutil.copy2(RUST, tmp_path / RUST.name)
+    # A glibc build with search loads ONNX Runtime from beside the binary, as in its bundle.
+    ort = RUST.with_name("libonnxruntime.so.1")
+    if ort.is_file():
+        shutil.copy2(ort, tmp_path / ort.name)
+    native = os.name == "nt" or ort.is_file()
     for document in ("README.md", "BENCHMARK_REPORT.md"):
         (tmp_path / document).write_text("/tree/fixture/scripts) /tree/fixture/eval)")
     (tmp_path / "THIRD_PARTY_NOTICES.txt").write_text(
@@ -242,7 +255,7 @@ def test_bundle_smoke_runs_offline(tmp_path, env, monkeypatch):
     def execute(args, **kwargs):
         if args[0] == tmp_path / RUST.name:
             assert "DOCRAG_CONFIG" not in os.environ
-            assert os.getenv("DOCRAG_EMBED_MODEL") == (None if os.name == "nt" else "hash")
+            assert os.getenv("DOCRAG_EMBED_MODEL") == (None if native else "hash")
             # Check the smoke script's model selection, then use the hermetic test environment.
             commands.append(args[1])
             kwargs["env"] = env

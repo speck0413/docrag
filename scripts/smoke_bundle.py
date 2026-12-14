@@ -8,9 +8,11 @@ import zipfile
 from docrag_ingest import __version__
 
 binary = Path.cwd() / ("docrag.exe" if os.name == "nt" else "docrag")
+# The Windows and glibc bundles search locally with ONNX Runtime; the static MUSL bundle does not.
+native = os.name == "nt" or Path("libonnxruntime.so.1").is_file()
 os.environ.pop("DOCRAG_CONFIG", None)
-if os.name == "nt":
-    # Exercise real Python indexing and Rust ONNX inference in the extracted Windows bundle.
+if native:
+    # Exercise real Python indexing and Rust ONNX inference in the extracted bundle.
     os.environ.pop("DOCRAG_EMBED_MODEL", None)
 else:
     os.environ["DOCRAG_EMBED_MODEL"] = "hash"
@@ -27,7 +29,7 @@ for document in ("README.md", "BENCHMARK_REPORT.md"):
 
 notices = Path("THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
 assert "zstd/LICENSE" in notices
-if os.name == "nt":
+if native:
     assert "ONNX Runtime 1.31.0 / ThirdPartyNotices.txt" in notices and "oniguruma/COPYING" in notices
 else:
     assert "musl libc (MIT)" in notices and "Rich Felker" in notices

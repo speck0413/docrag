@@ -3,12 +3,21 @@
 ![who owns what](architecture.png)
 
 ## Getting it
-Each GitHub release has one bundle per platform: `docrag-<ver>-linux-x86_64.tar.zst` or `.tar.gz` (static, any distribution)
-and `docrag-<ver>-windows-x86_64.zip`. Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs,
-the plugin, `docrag.toml` and the license. Add `docrag` to `PATH` for the plugin.
-The static Linux bundle cannot run semantic search locally, but it can search through a remote server built with the default features.
-Use the Windows bundle or build from source with the default features to serve search.
-**A Linux server with search** (0.4.0 has no prebuilt Linux binary with search): on a glibc host with a Rust
+Each GitHub release has three bundles:
+
+| bundle | runs on | local search |
+|---|---|---|
+| `docrag-<ver>-linux-x86_64-glibc.tar.gz` (or `.tar.zst`) | glibc 2.34 or later: RHEL, Rocky and Alma Linux 9 or later, Ubuntu 22.04 or later, Debian 12 or later | yes |
+| `docrag-<ver>-linux-x86_64.tar.gz` (or `.tar.zst`) | any x86-64 Linux (static) | only through a docrag server |
+| `docrag-<ver>-windows-x86_64.zip` | Windows x86-64 | yes |
+
+Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs, the plugin, `docrag.toml` and the license.
+Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
+`libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
+there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime, which these
+distributions install by default. Use the glibc bundle for a Linux server with search.
+
+**Building from source** (other CPUs, or to change the build): on a glibc host with a Rust
 toolchain, build the reader with the default features and the writer with the search extra. Building needs
 `pkg-config`, the OpenSSL headers and a C/C++ toolchain (Debian/Ubuntu: `sudo apt install build-essential pkg-config
 libssl-dev`), and the server needs OpenSSL 3 at runtime (`libssl3`):
@@ -45,6 +54,25 @@ python -m pip install -c constraints.txt python/*.whl
 
 On Windows, run only the second command with the exact wheel filename.
 For optional features, quote the exact wheel path with `[search]` or `[captions]` appended.
+
+### Rocky Linux 9 (and RHEL or Alma Linux 9)
+
+Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 from AppStream and use the glibc bundle:
+
+```bash
+sudo dnf install -y python3.12
+tar -xzf docrag-0.4.0-linux-x86_64-glibc.tar.gz && cd docrag-0.4.0-linux-x86_64-glibc
+sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
+sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
+sudo python3.12 -m venv /opt/venv
+sudo /opt/venv/bin/python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
+sudo /opt/venv/bin/python -m pip install -c constraints.txt "$(ls python/*.whl)[search]"
+```
+
+Then follow the service setup in [Server](#server) with `python3.12`. The unit there binds `127.0.0.1`, so put a
+proxy in front of it. With SELinux enforcing, let the proxy connect to it with
+`sudo setsebool -P httpd_can_network_connect 1`. To reach `docrag serve` from other machines directly instead, bind
+`--host 0.0.0.0` and open the port with `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload`.
 
 ### Linux GPU installation
 
@@ -169,7 +197,8 @@ docrag serve --host 0.0.0.0 --port 8321
   `sudo install -d -m 0700 -o docrag -g docrag /srv/docrag/tmp`. Put the configuration at
   `/srv/docrag/docrag.toml`. Give the service account access to its store and use the absolute
   path `ingest_command = ["/opt/venv/bin/docrag-ingest"]` above `[paths]`.
-  From the extracted Linux bundle, install the service binaries at the paths used below.
+  From the extracted Linux bundle, install the service binaries at the paths used below. From the glibc bundle,
+  install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9).
   Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount and choose a first
   document readable by the service account. The final command works with a nologin shell.
 

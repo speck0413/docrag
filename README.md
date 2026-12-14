@@ -44,8 +44,11 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 
 Download the bundle for your platform from the GitHub release. It contains the `docrag` binary, the
 `docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
-- **Linux** (`.tar.zst`, or `.tar.gz`): a static build that runs on any distribution. It cannot run semantic search locally,
-  but it can search through a remote server built with the default features, including the Windows bundle.
+- **Linux with search** (`linux-x86_64-glibc`, `.tar.gz` or `.tar.zst`): for glibc 2.34 or later, such as Rocky,
+  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` beside `docrag`.
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#rocky-linux-9-and-rhel-or-alma-linux-9) has a Rocky Linux 9 install.
+- **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search
+  locally, but it can search through a docrag server.
 - **Windows** (`.zip`).
 
 Download `SHA256SUMS` alongside the bundle. Before unpacking, run

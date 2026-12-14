@@ -112,6 +112,9 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 - Federated reads, find, search and grep distinguish different conversions of the same original.
 - Install the bundled wheel with constraints.txt. Linux x86-64 uses CPU PyTorch.
   The static Linux reader needs a search-capable remote server for semantic search.
+- New `linux-x86_64-glibc` bundle with local semantic search, built on Rocky Linux 9 for glibc 2.34 or later.
+  It ships Microsoft's ONNX Runtime 1.31.0 as `libonnxruntime.so.1`, to keep beside `docrag`.
+  docs/DEPLOYMENT.md has a Rocky Linux 9 install.
 - Verify downloads against SHA256SUMS. BENCHMARK_REPORT.md has the v0.4.0 benchmark (n=3, Haiku and Sonnet).
 
 ## 0.3.0
