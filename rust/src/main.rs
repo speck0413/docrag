@@ -487,6 +487,14 @@ fn main() {
     if wants_search && Engine::new(&pre_cfg, None).has_search() {
         cmd = cmd.mut_subcommand("search", |s| s.hide(false));
     }
+    // The read-selection flags are global for the read commands; serve and ingest refuse them, so hide them there.
+    for name in ["serve", "ingest"] {
+        cmd = cmd.mut_subcommand(name, |s| {
+            [("unscoped", "unscoped"), ("with_supplemental", "with-supplemental")].into_iter().fold(s, |s, (id, long)| {
+                s.arg(clap::Arg::new(id).long(long).action(clap::ArgAction::SetTrue).hide(true))
+            })
+        });
+    }
     let mut cli = match Cli::from_arg_matches(&cmd.get_matches()) {
         Ok(c) => c,
         Err(e) => e.exit(),

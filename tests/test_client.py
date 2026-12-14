@@ -1219,6 +1219,9 @@ def test_write_commands_refuse_read_selection(tmp_path, env):
     c = write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True)
     result = docrag(["ingest", "x.md", "--unscoped", "--vendor", "v", "--tool", "t", "--version", "1"], c, env)
     assert result.returncode and "read commands" in result.stderr
+    for cmd, shown in (("serve", False), ("ingest", False), ("grep", True), ("mcp", True)):
+        help_text = docrag([cmd, "--help"], c, env).stdout
+        assert ("--unscoped" in help_text) is shown and ("--with-supplemental" in help_text) is shown, cmd
 
 
 @pytest.mark.parametrize("value", ["-1", "false", "0.5"])
