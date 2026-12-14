@@ -160,15 +160,18 @@ def main() -> int:
                                                        a.timeout_min * 60, a.claude_model, a.context), members))
     finally:
         if not a.keep:
-            for m in members:
-                subprocess.run(["git", "worktree", "remove", "--force", str(snaps / m)], cwd=REPO,
-                               capture_output=True)
-            for d, dirs, files in os.walk(snaps):  # members may leave read-only test stores behind
+            # Members may leave read-only test stores behind, which make `git worktree remove` fail: make the
+            # snapshots writable first, remove them, and prune any registration left behind.
+            for d, dirs, files in os.walk(snaps):
                 for name in dirs + files:
                     path = Path(d) / name
                     if not path.is_symlink():
                         path.chmod(path.stat().st_mode | 0o700)
+            for m in members:
+                subprocess.run(["git", "worktree", "remove", "--force", str(snaps / m)], cwd=REPO,
+                               capture_output=True)
             shutil.rmtree(snaps, ignore_errors=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=REPO, capture_output=True)
             if snaps.exists():
                 print(f"warning: could not remove {snaps}; delete it to free /tmp", file=sys.stderr)
 
