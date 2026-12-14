@@ -10,6 +10,10 @@ Unreleased
   `--check` reports what is missing, and every step that needs root is written to `IT-REQUEST.txt`
   (at most installing Python, creating the folder, and enabling the service). Re-running it upgrades and keeps
   `start.sh`, `env.sh` and `docrag.toml`. See docs/DEPLOYMENT.md.
+- **A docmill writer without Docling or torch.** `install.sh --docmill PATH` installs the writer's requirements
+  except Docling, torch and torchvision (about 400 MB instead of 3 GB) and sets `converter = "docmill"`.
+  Asking such a writer for a Docling conversion says plainly what to change. `docling-core`, which the writer
+  imports directly, is now a declared dependency.
 
 ## 0.4.0
 

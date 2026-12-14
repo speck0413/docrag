@@ -94,6 +94,9 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
 - **The system service** runs as you, never as root. To restart it without a password, IT can allow
   `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
 - **Upgrading:** extract the new bundle, run its `./install.sh /data/docrag`, then restart the service.
+- **docmill instead of Docling:** `--docmill /path/to/docmill` installs the writer without Docling or torch
+  (about 400 MB instead of 3 GB, and no model downloads) and sets `converter = "docmill"` in `docrag.toml`.
+  docrag does not ship docmill; supply the executable yourself.
 - **Options:** `--reader-only` installs only the reader (no Python, no uploads); `--host` and `--port` set
   where it listens (default `127.0.0.1:8321`). Installing the writer downloads about 3 GB from PyPI and
   download.pytorch.org, and the first conversion fetches models from huggingface.co. Behind a proxy, set

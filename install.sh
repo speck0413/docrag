@@ -5,19 +5,21 @@
 #   ./install.sh --check /data/docrag    report what is missing; change nothing
 #   ./install.sh /data/docrag            install, then print the IT request
 #
-# Options: --reader-only (no Python writer: read-only server), --host ADDR (default 127.0.0.1),
+# Options: --reader-only (no Python writer: read-only server), --docmill PATH (convert with your docmill
+#          executable; installs the writer without Docling or torch), --host ADDR (default 127.0.0.1),
 #          --port N (default 8321), --service user|system (default user).
 # Run it again from a newer bundle to upgrade. It keeps env.sh, start.sh and docrag.toml as you edited them.
 set -euo pipefail
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-check=0 reader_only=0 host=127.0.0.1 port=8321 service=user folder=
+check=0 reader_only=0 host=127.0.0.1 port=8321 service=user folder= docmill=
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --reader-only) reader_only=1 ;;
+    --docmill) [ $# -ge 2 ] || fail "Pass the docmill executable after --docmill, for example --docmill /opt/docmill/docmill."; docmill=$2; shift ;;
     --host) [ $# -ge 2 ] || fail "Pass an address after --host, for example --host 0.0.0.0."; host=$2; shift ;;
     --port) [ $# -ge 2 ] || fail "Pass a number after --port, for example --port 8321."; port=$2; shift ;;
     --service) [ $# -ge 2 ] || fail "Pass user or system after --service."; service=$2; shift ;;
@@ -31,6 +33,11 @@ done
 case "$port" in ''|*[!0-9]*) fail "--port must be a number from 1024 to 65535, not '$port'." ;; esac
 [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "--port must be from 1024 to 65535 so no root is needed, not $port."
 case "$service" in user|system) ;; *) fail "--service must be user or system, not '$service'." ;; esac
+if [ -n "$docmill" ]; then
+  [ "$reader_only" = 0 ] || fail "--docmill is for the writer; leave out --reader-only."
+  case "$docmill" in /*) ;; *) docmill="$PWD/$docmill" ;; esac
+  [ -f "$docmill" ] && [ -x "$docmill" ] || fail "$docmill is not an executable file. Pass the path to your docmill program."
+fi
 
 bundle=$(cd "$(dirname "$0")" && pwd)
 [ -x "$bundle/docrag" ] || fail "Run install.sh from the extracted docrag bundle: $bundle/docrag is missing."
@@ -129,13 +136,18 @@ fi
 if [ "$host" != 127.0.0.1 ] && [ "$host" != localhost ] && command -v firewall-cmd >/dev/null 2>&1; then
   it+=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
 fi
-if [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
+if [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
+  notes+=("Installing the writer downloads about 400 MB from pypi.org and files.pythonhosted.org. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
+elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 3 GB from pypi.org, files.pythonhosted.org and download.pytorch.org, and the first conversion downloads models from huggingface.co. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
+fi
+if [ -n "$docmill" ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^converter = "docmill"' "$folder/docrag.toml"; then
+  notes+=("Your docrag.toml is kept as it is. To convert with docmill, set converter = \"docmill\" and docmill_binary = \"$docmill\" in it, above [paths].")
 fi
 
 report() {
   printf '\ndocrag %s for %s, installed as %s in %s\n' "$("$bundle/docrag" --version | awk '{print $2}')" \
-    "$([ "$reader_only" = 1 ] && echo 'reading only' || echo 'reading and writing')" "$me" "$folder"
+    "$([ "$reader_only" = 1 ] && echo 'reading only' || { [ -n "$docmill" ] && echo 'reading and writing with docmill' || echo 'reading and writing'; })" "$me" "$folder"
   if [ ${#missing[@]} -eq 0 ]; then
     printf '\nNothing is missing.\n'
   else
@@ -196,6 +208,9 @@ EOF
 if [ "$reader_only" = 1 ]; then upload=false; ingest=; else
   upload=true; ingest="ingest_command = [\"$folder/bin/docrag-ingest\"]"
 fi
+[ -z "$docmill" ] || ingest="$ingest
+converter = \"docmill\"
+docmill_binary = \"$docmill\""
 keep "$folder/docrag.toml" 0644 <<EOF
 # docrag server configuration. Every key is described in docs/DEPLOYMENT.md and the bundle's docrag.toml.
 allow_upload = $upload          # true: accept uploads from clients (docrag ingest)
@@ -218,10 +233,31 @@ if [ "$reader_only" = 0 ] && [ -n "$python" ]; then
   export PIP_CACHE_DIR="$folder/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1 TMPDIR="$folder/tmp"
   wheel=("$bundle"/python/docrag_ingest-*.whl)
   [ -f "${wheel[0]}" ] || fail "The bundle has no Python wheel in $bundle/python."
-  echo "Installing the writer into $venv (this downloads about 3 GB the first time)..."
-  "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" \
-    --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
-  "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel[0]}[search]"
+  if [ -n "$docmill" ]; then
+    echo "Installing the writer for docmill into $venv, without Docling or torch..."
+    # The wheel's own requirements (with search), minus Docling and torch, which docmill replaces.
+    "$venv/bin/python" -I - "${wheel[0]}" > "$folder/tmp/requirements.txt" <<'PY'
+import re, sys, zipfile
+from email.parser import Parser
+with zipfile.ZipFile(sys.argv[1]) as z:
+    meta = Parser().parsestr(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode())
+for req in meta.get_all("Requires-Dist") or []:
+    spec, _, marker = (part.strip() for part in req.partition(";"))
+    name = re.match(r"[A-Za-z0-9._-]+", spec).group().lower().replace("_", "-")
+    extra = re.search(r"extra\s*==\s*['\"]([^'\"]+)['\"]", marker)
+    if name in {"docling", "torch", "torchvision"} or (extra and extra.group(1) != "search"):
+        continue
+    marker = re.sub(r"\s*(and\s+)?extra\s*==\s*['\"]search['\"]", "", marker).strip()
+    print(spec + (f"; {marker}" if marker else ""))
+PY
+    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" -r "$folder/tmp/requirements.txt"
+    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" --no-deps "${wheel[0]}"
+  else
+    echo "Installing the writer into $venv (this downloads about 3 GB the first time)..."
+    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" \
+      --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
+    "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel[0]}[search]"
+  fi
   cat > "$folder/bin/docrag-ingest" <<EOF
 #!/usr/bin/env bash
 # Runs the writer with the same environment as the service.

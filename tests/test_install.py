@@ -107,3 +107,19 @@ def test_reader_install_serves_from_its_folder_and_keeps_edits(tmp_path: Path, e
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def test_docmill_install_is_checked_before_anything_changes(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    folder = tmp_path / "opt" / "docrag"
+    docmill = tmp_path / "docmill"
+    docmill.write_text("#!/bin/sh\n")
+    for args, message in ([["--docmill", str(tmp_path / "missing")], "is not an executable file"],
+                          [["--docmill", str(docmill)], "is not an executable file"],
+                          [["--docmill", str(docmill), "--reader-only"], "leave out --reader-only"]):
+        r = run(b, [*args, str(folder)], env)
+        assert r.returncode == 1 and message in r.stderr and not folder.exists(), r.stderr
+    docmill.chmod(0o755)
+    r = run(b, ["--check", "--docmill", str(docmill), "--service", "system", str(folder)], env)
+    assert r.returncode == 0, r.stderr
+    assert "with docmill" in r.stdout and "about 400 MB" in r.stdout and "pytorch" not in r.stdout

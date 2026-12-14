@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -67,6 +68,25 @@ def test_docmill_rejections(tmp_path, fake):
         r = ingest(["add", name, *ARGS, *flags], tmp_path, fake)
         assert r.returncode == 1 and message in r.stderr, r.stderr
         assert not list(tmp_path.rglob("manifest.tsv"))
+
+
+def test_a_docmill_writer_needs_no_docling_or_torch(tmp_path, fake):
+    """install.sh --docmill installs the writer without Docling or torch: docmill conversions still work, and a
+    Docling conversion says plainly what to change."""
+    no_docling = ("import runpy, sys; sys.modules.update(docling=None, torch=None, torchvision=None); "
+                  "runpy.run_module('docrag_ingest', run_name='__main__')")
+    write_cfg(tmp_path, md=tmp_path / "md", extra='converter = "docmill"')
+    (tmp_path / "a.html").write_text("original")
+    run = lambda *args: subprocess.run([sys.executable, "-c", no_docling, "add", *args, *ARGS], cwd=tmp_path, env=fake,
+                                       capture_output=True, text=True, timeout=300)
+    r = run("a.html")
+    assert r.returncode == 0, r.stderr
+    assert "Converted by fake" in next((tmp_path / "md").rglob("manifest.tsv")).read_text()
+
+    (tmp_path / "b.html").write_text("other")
+    r = run("b.html", "--converter", "docling")
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert 'Docling is not installed' in r.stderr and 'converter = "docmill"' in r.stderr
 
 
 @pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")

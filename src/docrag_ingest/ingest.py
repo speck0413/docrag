@@ -38,9 +38,13 @@ def docling_version() -> str:
 
 def _converter(ocr: bool) -> Any:
     """Docling's standard pipeline: layout model + TableFormer (ACCURATE) for PDFs; Office/HTML use Docling's parsers."""
-    from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
-    from docling.document_converter import DocumentConverter, PdfFormatOption
+    try:
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+    except ImportError:
+        raise ValueError('Docling is not installed in this writer, which was set up for docmill. Set converter = '
+                         '"docmill" in docrag.toml, or reinstall without --docmill to convert with Docling.') from None
 
     opts = PdfPipelineOptions(do_ocr=ocr, do_table_structure=True, generate_picture_images=True, images_scale=2.0)
     opts.table_structure_options.mode = TableFormerMode.ACCURATE
