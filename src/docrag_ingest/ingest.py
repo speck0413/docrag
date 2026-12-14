@@ -306,7 +306,7 @@ def _lines(text):
     return re.findall(r"[^\n]*\n|[^\n]+$", text)
 
 
-_PARAGRAPH_END = re.compile(r"\n[ \t]*(?:\n|$)")
+_PARAGRAPH_END = re.compile(r"\n[ \t\r]*(?:\n|$)")  # a blank line, LF or CRLF
 
 
 def _multiline_alts(text):

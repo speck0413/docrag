@@ -3333,7 +3333,8 @@ def test_figure_citations_round_eleven(tmp_path, env):
     assert "a_assets/fig_004.png" in hit("QUOTED")
 
 
-def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
     """Alt text that runs onto later lines is image syntax the writer doesn't import: its lines never cite the
     next figure, which the writer numbers as if the unparsed image were text."""
     import time
@@ -3368,7 +3369,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
         "![unfinished\n- ![real](six.png) LISTITEM\n\n"
         "![one](one.png)\nAMBIGUOUS\n![two](two.png)\n\n"
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
-        + "![r][l] " * 100_000 + "REFS\n")  # reference images too
+        + "![r][l] " * 100_000 + "REFS\n", newline=newline)  # reference images too; CRLF blank lines end paragraphs
     root, work = tmp_path / "store", cfg(tmp_path)
     result = add(root, [src], work, env)
     assert result.returncode == 0
