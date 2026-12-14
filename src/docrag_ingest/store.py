@@ -565,9 +565,9 @@ def source_name(m: Meta) -> str:
 
 
 def _check_nesting(names: Iterable[str]) -> None:
-    """Before anything is staged: no document of a batch may sit where another one needs a folder (`a.md` stored
-    as `a.md.zst` beside `a.md.zst/b.md`), or the batch would create that folder and then fail, leaving it to
-    block a corrected retry."""
+    """Before anything is staged: no document may sit where another one of its version, new or stored, needs a
+    folder (`a.md` stored as `a.md.zst` beside `a.md.zst/b.md`), or the write would fail part way, leaving a
+    folder to block a corrected retry."""
     names = list(names)
     stored = {}
     for name in names:
@@ -644,6 +644,7 @@ def markdown_names(names: Iterable[str], rows: Iterable[Meta], *, version: str =
         if other.casefold() != path.casefold():
             raise ValueError(f"{other} and {path} would share the figure folder {folder}. Rename one of them "
                              "and retry.")
+    _check_nesting([*{p.casefold(): p for p in [*stored_paths.values(), *result.values()]}.values()])
     return result
 
 
@@ -1066,7 +1067,6 @@ class PublicationBatch:
             self.manifests = tool_manifests(tool)
             history = (m for rows in self.manifests.values() for m in rows.values())
             self.names = markdown_names(inputs, history, version=o.version) if inputs else {}
-            _check_nesting(self.names.values())
             self.folders = {folder.name.lower(): folder for folder in self.manifests}
             if len(self.folders) != len(self.manifests):
                 raise ValueError("Duplicate version folders differ only by case. Reconcile them before writing.")
@@ -1501,18 +1501,30 @@ def _check_publication(md, raw, plans, manifests):
         raise ValueError("The manifest contains invalid UTF-8. Check file names and metadata and retry.") from None
 
 
+def _take_back(pending: Path, installed: list[Path]) -> None:
+    """After a failed install or journal write: remove the originals this publication installed, which no journal
+    names, so none is left without a row. If the journal may exist (a rename can succeed and still raise), it
+    names them and its replay finishes the publication: keep them."""
+    try:
+        if _exists(pending):
+            return
+    except OSError:
+        return
+    for path in installed:
+        try:
+            if os.name == "nt" and _exists(path):
+                path.chmod(0o600)
+            path.unlink()
+        except FileNotFoundError as exc:
+            _confirmed_missing(path, exc)
+
+
 def _commit(md: Path, raw: Path, payload, originals, manifests=None, confirmed=None) -> None:
     """Commit prepared originals and stages under the publication lock."""
     try:
         if "DOCRAG_EXPECTED_STORE_ID" in os.environ:
             ownership(md, raw)
         _check_publication(md, raw, payload if isinstance(payload, list) else [payload], manifests)
-        installed = []
-        for prepared, path in originals:
-            if not _exists(Path(path)):
-                installed.append(Path(path))
-            publish_original(Path(prepared), Path(path))
-        originals.clear()
 
         def journal():
             if isinstance(payload, list):
@@ -1525,17 +1537,16 @@ def _commit(md: Path, raw: Path, payload, originals, manifests=None, confirmed=N
             else:
                 yield json.dumps(payload).encode()
 
+        installed = []
         try:
+            for prepared, path in originals:
+                if not _exists(Path(path)):
+                    installed.append(Path(path))
+                publish_original(Path(prepared), Path(path))
+            originals.clear()
             atomic_write(md / ".pending.json", journal())
         except Exception:
-            # No journal names these originals yet, so nothing would ever clean them up: take back the new ones.
-            for path in installed:
-                if os.name == "nt":
-                    path.chmod(0o600)
-                try:
-                    path.unlink()
-                except FileNotFoundError as exc:
-                    _confirmed_missing(path, exc)
+            _take_back(md / ".pending.json", installed)
             raise
         recover(md, raw, archive_verified=True, manifests=manifests, payload=payload, confirmed=confirmed)
     except (SystemExit, KeyboardInterrupt):

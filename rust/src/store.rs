@@ -1251,6 +1251,9 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             prose(&mut mask, start, offset);
             mask[offset..end].fill(true);
             closing = Some((open.as_str().chars().next().unwrap(), open.as_str().len(), depth));
+            if !body.starts_with("  ") && !body.starts_with('\t') {
+                in_list = false; // a fence left of any list item's content ends the list
+            }
             start = end;
             in_code = false;
         } else if !blank {

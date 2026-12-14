@@ -172,8 +172,8 @@ conversions on the next ingest to establish their checksums.
   comment or autolink opens no code span. An inline code span never crosses a block boundary: a blank
   line, a heading, an HTML line, a list item, a change of quote depth, a thematic break (three or more
   `*`, `-` or `_`, spaces allowed between them, such as `***` or `- - -`) or a setext underline (any run of
-  `-` or `=` under a paragraph line, such as `--`). A thematic break is never a list item, and one indented
-  by at most one space ends a list, so an indented line after it is code; so is an indented line right after a
+  `-` or `=` under a paragraph line, such as `--`). A thematic break is never a list item. A thematic break
+  or code fence indented by at most one space ends a list, so an indented line after it is code; so is an indented line right after a
   closing code fence. Writer and reader scan the same way. A link to any other image is never offered as a figure citation.
 
 ## Writing safely

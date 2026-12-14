@@ -477,6 +477,8 @@ def _prose_image_links(text, code=None):
         elif opening := _FENCE.match(body):
             yield from prose(start, offset)
             fence_depth = depth
+            if not body.startswith(("  ", "\t")):
+                in_list = False  # a fence left of any list item's content ends the list
             closing = re.compile(rf" {{0,3}}{opening[1][0]}{{{len(opening[1])},}}[ \t\r\n]*")
             start = end
             in_code = False

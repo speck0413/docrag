@@ -373,7 +373,7 @@ def test_destination_collision_does_not_poison_store(tmp_path, folder):
     else:
         store.ingest_file(md, raw, folder + "/x.md", b"first", opts)
         bad = "a.md"
-    with pytest.raises(ValueError, match="Reserved|collision"):
+    with pytest.raises(ValueError, match="Reserved|collision|as a document and as a folder"):
         store.ingest_file(md, raw, bad, b"second", opts)
     assert not (md / ".pending.json").exists()
     assert store.ingest_file(md, raw, "ok.md", b"ok", opts)["status"] == "ingested"
@@ -2977,6 +2977,26 @@ def test_a_batch_whose_names_nest_creates_nothing(tmp_path):
     assert cli.main(argv) == 0
 
 
+def test_a_later_name_nesting_under_a_stored_document_is_refused_plainly(tmp_path, capsys):
+    """Council 30: after `a.md` is stored, a later `a.md.zst/b.md` in the same version is refused with a plain
+    sentence before anything is staged, not with a raw "[Errno 17] File exists"."""
+    from docrag_ingest import cli
+
+    first, later, md = tmp_path / "first", tmp_path / "later", tmp_path / "md"
+    first.mkdir()
+    (first / "a.md").write_text("a")
+    (later / "a.md.zst").mkdir(parents=True)
+    (later / "a.md.zst/b.md").write_text("b")
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", "--category", "docs", "--vendor", "v", "--tool", "t",
+            "--version", "1", "--no-index"]
+    assert cli.main([*argv, str(first)]) == 0
+    capsys.readouterr()
+    assert cli.main([*argv, str(later)]) != 0
+    err = capsys.readouterr().err
+    assert "would need the same path as a document and as a folder" in err and "Errno" not in err
+
+
 def test_code_spans_end_at_thematic_breaks_and_underlines(tmp_path, env):
     """Council 27: a backtick above a `***`, `---` or `___` line, or a setext underline, never pairs with one below
     it, so an image after the lower backtick is imported and cited by writer and reader alike."""
@@ -3035,15 +3055,16 @@ def test_examples_after_a_nearly_flush_rule_or_a_closing_fence_stay_code(tmp_pat
     for color, name in enumerate(("one", "two", "real")):
         (src / f"{name}.png").write_bytes(png_bytes(color))
     (src / "a.md").write_text("- item\n * * *\n    ![one](one.png) LISTRULE\n")
-    (src / "b.md").write_text("```\ncode\n```\n    ![two](two.png) AFTERFENCE\n")
+    (src / "b.md").write_text("```\ncode\n```\n    ![two](two.png) AFTERFENCE\n"
+                              "- item\n~~~\ncode\n~~~\n    ![two](two.png) LISTFENCE\n")
     (src / "c.md").write_text("- item\n\n  * * *\n\n![real](real.png) INLIST\n")
     work = write_cfg(tmp_path / "work", md=md)
     assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
                      "--tool", "t", "--version", "1", "--no-index"]) == 0
     assert [p.parent.name for p in md.rglob("fig_*.png")] == ["c_assets"]
-    found = docrag(["grep", "LISTRULE|AFTERFENCE|INLIST"], work, env).stdout.splitlines()
+    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST"], work, env).stdout.splitlines()
     assert "[figure:" in next(line for line in found if "INLIST" in line)
-    for word in ("LISTRULE", "AFTERFENCE"):
+    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE"):
         line = next(line for line in found if word in line)
         assert "[figure:" not in line, line
 
@@ -3086,6 +3107,61 @@ def test_a_failed_journal_write_leaves_no_orphaned_original(tmp_path, monkeypatc
     assert originals() == ["keep.md", "x.md"]
     rows = store.read_manifest(md / "docs/v/t/v1/manifest.tsv")
     assert sorted(m.raw_path.rsplit("/", 1)[-1] for m in rows.values()) == ["keep.md", "x.md"]
+
+
+def test_a_journal_written_despite_an_error_keeps_its_originals(tmp_path, monkeypatch):
+    """Council 30: the journal's rename can succeed and still raise. Its originals are then kept, because the
+    journal names them, and the next write replays it instead of finding the store blocked."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1")
+    write = store.atomic_write
+
+    def late(path, *args, **kwargs):
+        write(path, *args, **kwargs)
+        if Path(path).name == ".pending.json":
+            raise OSError(errno.EIO, "I/O error after the rename")
+
+    monkeypatch.setattr(store, "atomic_write", late)
+    with pytest.raises(OSError):
+        store.ingest_file(md, raw, "x.md", b"new", opts)
+    monkeypatch.undo()
+    store.ingest_file(md, raw, "y.md", b"next", opts)
+    rows = store.read_manifest(md / "docs/v/t/v1/manifest.tsv")
+    assert sorted(m.raw_path.rsplit("/", 1)[-1] for m in rows.values()) == ["x.md", "y.md"]
+    for m in rows.values():
+        assert (raw / m.raw_path[4:]).is_file()
+
+
+def test_a_batch_that_fails_while_installing_originals_leaves_none(tmp_path, monkeypatch):
+    """Council 30: an error installing the second original of a batch takes back the first, so a failed batch
+    leaves no original without a row and a retry stores exactly one per document."""
+    from docrag_ingest import cli, store
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    (src / "a.md").write_text("a")
+    (src / "b.md").write_text("b")
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    publish, calls = store.publish_original, []
+
+    def failing(tmp, path):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError(errno.EIO, "I/O error")
+        publish(tmp, path)
+
+    monkeypatch.setattr(store, "publish_original", failing)
+    assert cli.main(argv) != 0
+    monkeypatch.undo()
+    originals = lambda: sorted(p.name for p in (tmp_path / "raw").rglob("*")  # noqa: E731
+                               if p.is_file() and not p.name.startswith("."))
+    assert originals() == []
+    assert cli.main(argv) == 0
+    assert originals() == ["a.md", "b.md"]
 
 
 def test_two_documents_never_share_a_figure_folder(tmp_path, capsys):
