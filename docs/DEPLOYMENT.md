@@ -28,7 +28,7 @@ toolchain, build the reader with the default features and the writer with the se
 libssl-dev`), and the server needs OpenSSL 3 at runtime (`libssl3`):
 
 ```bash
-git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.0
+git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.1
 cargo build --release --locked        # target/release/docrag, search included; downloads ONNX Runtime once
 uv sync --locked --extra search       # docrag-ingest with the embedding model, for docrag-ingest index
 sudo install -m 0755 target/release/docrag /usr/local/bin/docrag
@@ -60,13 +60,54 @@ python -m pip install -c constraints.txt python/*.whl
 On Windows, run only the second command with the exact wheel filename.
 For optional features, quote the exact wheel path with `[search]` or `[captions]` appended.
 
+### A server in your own folder, with the fewest root steps (Linux)
+
+The Linux bundles hold `install.sh`, which installs the server into a folder you own. Everything lives there
+and runs as you: the programs, the Python writer, the store, models, temporary files and the start script.
+Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT.
+
+```bash
+tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
+./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing
+./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
+```
+
+At most, IT runs these:
+
+| needed for | command |
+|---|---|
+| Python 3.11 to 3.13, if none is installed (Rocky 9's `python3` is 3.9) | `sudo dnf install -y python3.12` |
+| the folder, if you can't create it | `sudo install -d -o you -g yourgroup -m 0750 /data/docrag` |
+| starting at boot, with the default `--service user` | `sudo loginctl enable-linger you` |
+| or instead, with `--service system` | `sudo install -m 0644 /data/docrag/docrag.service /etc/systemd/system/` then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
+| other machines reaching it directly (`--host 0.0.0.0`) | `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload` |
+
+After IT has run them, run `./install.sh /data/docrag` again. Then add a first document with
+`/data/docrag/bin/docrag-ingest add handbook.pdf --vendor acme --tool widget --version 4`, which marks the store as
+yours, and start the service with `systemctl --user start docrag` (or `sudo systemctl start docrag`).
+
+- **What you can edit.** `start.sh` (address, port, flags), `env.sh` (environment, such as a proxy) and
+  `docrag.toml`. The service only runs `/usr/bin/bash /data/docrag/start.sh`, so edit freely and restart it;
+  SELinux needs no relabelling. Upgrades keep all three.
+- **The user service** (default) is yours to control with `systemctl --user` and logs to
+  `journalctl --user -u docrag`. Once lingering is on, it starts at boot.
+- **The system service** runs as you, never as root. To restart it without a password, IT can allow
+  `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
+- **Upgrading:** extract the new bundle, run its `./install.sh /data/docrag`, then restart the service.
+- **Options:** `--reader-only` installs only the reader (no Python, no uploads); `--host` and `--port` set
+  where it listens (default `127.0.0.1:8321`). Installing the writer downloads about 3 GB from PyPI and
+  download.pytorch.org, and the first conversion fetches models from huggingface.co. Behind a proxy, set
+  `HTTPS_PROXY` first and in `env.sh`.
+
+The manual steps below do the same with root throughout.
+
 ### Rocky Linux 9 (and RHEL or Alma Linux 9)
 
 Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 from AppStream and use the glibc bundle:
 
 ```bash
 sudo dnf install -y python3.12
-tar -xzf docrag-0.4.0-linux-x86_64-glibc.tar.gz && cd docrag-0.4.0-linux-x86_64-glibc
+tar -xzf docrag-0.4.1-linux-x86_64-glibc.tar.gz && cd docrag-0.4.1-linux-x86_64-glibc
 sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
 sudo python3.12 -m venv /opt/venv
@@ -85,7 +126,7 @@ proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 ### Linux GPU installation
 
 Linux installs from the wheel or source require CPU builds of torch and torchvision, including on aarch64 where matching wheels may be unavailable. To use a GPU,
-start from the 0.4.0 source in a separate virtual environment. In a local copy of
+start from the 0.4.1 source in a separate virtual environment. In a local copy of
 `pyproject.toml`, remove the two Linux `+cpu` dependency lines and the PyTorch
 `[tool.uv.sources]` and `[[tool.uv.index]]` sections. Set `TORCH_INDEX` to the
 PyTorch wheel index for your GPU and driver, then install a matching pair.
@@ -476,7 +517,7 @@ On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` 
 On Windows run the following in PowerShell with the downloaded filename.
 
 ```powershell
-$file = 'docrag-0.4.0-windows-x86_64.zip'
+$file = 'docrag-0.4.1-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```

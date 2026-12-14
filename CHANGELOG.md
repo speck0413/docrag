@@ -1,8 +1,19 @@
 # Changelog
 
-## 0.4.0
+## 0.4.1
 
 Unreleased
+
+
+- **`install.sh` in the Linux bundles** installs a server into a folder you own without root: the programs,
+  the Python writer, the store, models, temporary files and an editable `start.sh` that the service runs.
+  `--check` reports what is missing, and every step that needs root is written to `IT-REQUEST.txt`
+  (at most installing Python, creating the folder, and enabling the service). Re-running it upgrades and keeps
+  `start.sh`, `env.sh` and `docrag.toml`. See docs/DEPLOYMENT.md.
+
+## 0.4.0
+
+2026-12-14
 
 Stop every 0.3.0 writer before upgrading. Never delete a live lock, even if an older
 writer suggests it. Back up the store and upgrade both programs together. See

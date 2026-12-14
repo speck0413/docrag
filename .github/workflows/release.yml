@@ -143,6 +143,7 @@ jobs:
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin templates "$d/"
           cp CHANGELOG.md constraints.txt AGENTS.md LICENSE docrag.toml "$d/"
+          if [ "${{ runner.os }}" != Windows ]; then cp install.sh "$d/"; fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag_date=$(git for-each-ref --format='%(creatordate:short)' "$GITHUB_REF")
             python scripts/release_notes.py "$ver" "$tag_date" "$d/CHANGELOG.md"
@@ -189,6 +190,25 @@ jobs:
               python ../../scripts/smoke_bundle.py
             )
           done
+      - name: Install a server with install.sh from the extracted Linux bundle, without root steps
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "smoke-$BUNDLE.tar.gz/$BUNDLE"
+          f="$RUNNER_TEMP/docrag-server"
+          # The glibc bundle installs the writer too; the static bundle's reader is installed alone.
+          extra=; [ -f libonnxruntime.so.1 ] || extra=--reader-only
+          ./install.sh --check $extra --service system --port 18321 "$f"
+          ./install.sh $extra --service system --port 18321 "$f"
+          grep -q "ExecStart=/usr/bin/bash $f/start.sh" "$f/docrag.service"
+          ingest="$f/bin/docrag-ingest"; [ -x "$ingest" ] || ingest="$PWD/.smoke/bin/docrag-ingest"
+          printf '# Note\nUVLO_THRESHOLD 2.7 V\n' > "$RUNNER_TEMP/note.md"
+          (. "$f/env.sh"; "$ingest" add "$RUNNER_TEMP/note.md" --vendor acme --tool widget --version 1)
+          bash "$f/start.sh" & pid=$!
+          for _ in $(seq 100); do curl -fsS http://127.0.0.1:18321/v1/health && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:18321/v1/health | grep -q '"ok":true'
+          (. "$f/env.sh"; docrag grep UVLO_THRESHOLD) | grep -q 'note.md'
+          kill "$pid"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.platform }}

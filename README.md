@@ -46,7 +46,8 @@ Download the bundle for your platform from the GitHub release. It contains the `
 `docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
 - **Linux with search** (`linux-x86_64-glibc`, `.tar.gz` or `.tar.zst`): for glibc 2.34 or later, such as Rocky,
   RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` beside `docrag`.
-  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#rocky-linux-9-and-rhel-or-alma-linux-9) has a Rocky Linux 9 install.
+  Its `install.sh` installs a server into a folder you own and lists the few root steps for IT; see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#a-server-in-your-own-folder-with-the-fewest-root-steps-linux).
 - **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search
   locally, but it can search through a docrag server.
 - **Windows** (`.zip`).
@@ -56,7 +57,7 @@ Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 On Windows, run these PowerShell commands in the download folder, adjusting the filename for the release.
 
 ```powershell
-$file = 'docrag-0.4.0-windows-x86_64.zip'
+$file = 'docrag-0.4.1-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```

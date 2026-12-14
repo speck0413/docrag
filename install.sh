@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Install the docrag server into a folder you own, without sudo.
+# Whatever needs root is written to IT-REQUEST.txt in that folder for your IT team.
+#
+#   ./install.sh --check /data/docrag    report what is missing; change nothing
+#   ./install.sh /data/docrag            install, then print the IT request
+#
+# Options: --reader-only (no Python writer: read-only server), --host ADDR (default 127.0.0.1),
+#          --port N (default 8321), --service user|system (default user).
+# Run it again from a newer bundle to upgrade. It keeps env.sh, start.sh and docrag.toml as you edited them.
+set -euo pipefail
+
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+
+check=0 reader_only=0 host=127.0.0.1 port=8321 service=user folder=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) check=1 ;;
+    --reader-only) reader_only=1 ;;
+    --host) [ $# -ge 2 ] || fail "Pass an address after --host, for example --host 0.0.0.0."; host=$2; shift ;;
+    --port) [ $# -ge 2 ] || fail "Pass a number after --port, for example --port 8321."; port=$2; shift ;;
+    --service) [ $# -ge 2 ] || fail "Pass user or system after --service."; service=$2; shift ;;
+    -h|--help) usage ;;
+    -*) fail "Unknown option $1. Run ./install.sh --help for the options." ;;
+    *) [ -z "$folder" ] || fail "Pass one install folder, not '$folder' and '$1'."; folder=$1 ;;
+  esac
+  shift
+done
+[ -n "$folder" ] || fail "Pass the install folder, for example ./install.sh /data/docrag."
+case "$port" in ''|*[!0-9]*) fail "--port must be a number from 1024 to 65535, not '$port'." ;; esac
+[ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "--port must be from 1024 to 65535 so no root is needed, not $port."
+case "$service" in user|system) ;; *) fail "--service must be user or system, not '$service'." ;; esac
+
+bundle=$(cd "$(dirname "$0")" && pwd)
+[ -x "$bundle/docrag" ] || fail "Run install.sh from the extracted docrag bundle: $bundle/docrag is missing."
+case "$folder" in /*) ;; *) folder="$PWD/$folder" ;; esac
+folder=${folder%/}
+me=$(id -un) group=$(id -gn)
+glibc_bundle=0; [ -f "$bundle/libonnxruntime.so.1" ] && glibc_bundle=1
+
+missing=()   # problems this script cannot fix without root
+it=()        # commands for IT, in order
+notes=()     # things that work but deserve a look
+need() { missing+=("$1"); [ -z "${2:-}" ] || it+=("$2"); }
+
+# --- What this machine has -------------------------------------------------------------------
+if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
+  fail "This bundle is for 64-bit x86 Linux; this machine is $(uname -s) $(uname -m)."
+fi
+if [ "$glibc_bundle" = 1 ]; then
+  have=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')
+  if [ -z "$have" ] || [ "$(printf '%s\n2.34\n' "$have" | sort -V | head -1)" != 2.34 ]; then
+    fail "This bundle needs glibc 2.34 or later (Rocky/RHEL 9); this machine has ${have:-no glibc}. Use the docrag-*-linux-x86_64 bundle instead."
+  fi
+fi
+
+python=
+if [ "$reader_only" = 0 ]; then
+  for candidate in python3.12 python3.13 python3.11 python3; do
+    command -v "$candidate" >/dev/null 2>&1 || continue
+    if "$candidate" -c 'import sys, venv, ensurepip; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
+      python=$(command -v "$candidate"); break
+    fi
+  done
+  if [ -z "$python" ]; then
+    if command -v dnf >/dev/null 2>&1; then
+      need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest)." "sudo dnf install -y python3.12"
+    elif command -v apt-get >/dev/null 2>&1; then
+      need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest)." "sudo apt-get install -y python3.12 python3.12-venv"
+    else
+      need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Install it with your package manager."
+    fi
+  fi
+fi
+
+probe=$folder
+while [ ! -e "$probe" ]; do probe=$(dirname "$probe"); done
+writable=1
+if [ -d "$folder" ] && [ -w "$folder" ] && [ -x "$folder" ]; then
+  :
+elif [ ! -e "$folder" ] && [ -w "$probe" ] && [ -x "$probe" ]; then
+  :
+else
+  writable=0
+  need "Write access to $folder for $me." "sudo install -d -o $me -g $group -m 0750 $folder"
+fi
+avail_kb=$(df -Pk "$probe" | awk 'NR==2 {print $4}')
+want_gb=$(( reader_only ? 1 : 8 ))
+if [ "${avail_kb:-0}" -lt $(( want_gb * 1024 * 1024 )) ]; then
+  notes+=("Only $(( ${avail_kb:-0} / 1024 / 1024 )) GB is free at $probe. Allow ${want_gb} GB for the programs and models, plus room for your documents.")
+fi
+mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+if [ "$reader_only" = 0 ] && [ "${mem_kb:-0}" -lt $(( 8 * 1024 * 1024 )) ]; then
+  notes+=("This machine has $(( ${mem_kb:-0} / 1024 / 1024 )) GB of RAM. Each conversion needs about 4 GB; lower max_conversions in docrag.toml to match.")
+fi
+
+unit="$folder/docrag.service"
+unit_text() {
+  echo "[Unit]"
+  echo "Description=docrag documentation server ($folder)"
+  echo "RequiresMountsFor=$folder"
+  echo "After=network-online.target"
+  echo "Wants=network-online.target"
+  echo
+  echo "[Service]"
+  [ "$service" = user ] || { echo "User=$me"; echo "Group=$group"; }
+  echo "WorkingDirectory=$folder"
+  echo "# bash runs start.sh, so start.sh can be edited without relabelling it for SELinux"
+  echo "ExecStart=/usr/bin/bash $folder/start.sh"
+  echo "Restart=on-failure"
+  echo "LimitNOFILE=4096"
+  echo
+  echo "[Install]"
+  [ "$service" = user ] && echo "WantedBy=default.target" || echo "WantedBy=multi-user.target"
+}
+if [ "$service" = user ]; then
+  if [ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" != yes ]; then
+    need "The service keeps running after you log out and starts at boot." "sudo loginctl enable-linger $me"
+  fi
+elif [ "$(unit_text)" != "$(cat /etc/systemd/system/docrag.service 2>/dev/null)" ]; then
+  it+=("sudo install -m 0644 $unit /etc/systemd/system/docrag.service"
+       "sudo systemctl daemon-reload"
+       "sudo systemctl enable docrag.service")
+fi
+if [ "$service" = system ]; then
+  notes+=("To let $me restart the service after editing start.sh, IT can add to sudoers (visudo): $me ALL=(root) NOPASSWD: /usr/bin/systemctl restart docrag.service, /usr/bin/systemctl stop docrag.service, /usr/bin/systemctl start docrag.service")
+fi
+if [ "$host" != 127.0.0.1 ] && [ "$host" != localhost ] && command -v firewall-cmd >/dev/null 2>&1; then
+  it+=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
+fi
+if [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
+  notes+=("Installing the writer downloads about 3 GB from pypi.org, files.pythonhosted.org and download.pytorch.org, and the first conversion downloads models from huggingface.co. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
+fi
+
+report() {
+  printf '\ndocrag %s for %s, installed as %s in %s\n' "$("$bundle/docrag" --version | awk '{print $2}')" \
+    "$([ "$reader_only" = 1 ] && echo 'reading only' || echo 'reading and writing')" "$me" "$folder"
+  if [ ${#missing[@]} -eq 0 ]; then
+    printf '\nNothing is missing.\n'
+  else
+    printf '\nMissing (needs root):\n'; printf '  - %s\n' "${missing[@]}"
+  fi
+  if [ ${#it[@]} -gt 0 ]; then
+    printf '\nCommands for IT, in order:\n'; printf '  %s\n' "${it[@]}"
+  fi
+  if [ ${#notes[@]} -gt 0 ]; then
+    printf '\nNotes:\n'; printf '  - %s\n' "${notes[@]}"
+  fi
+}
+
+if [ "$check" = 1 ]; then
+  report
+  printf '\nNothing was changed (--check). Run ./install.sh %s to install.\n' "$folder"
+  exit 0
+fi
+if [ "$writable" = 0 ]; then
+  report
+  printf '\nNothing was installed: %s is not writable yet. Send the commands above to IT, then run this again.\n' "$folder"
+  exit 1
+fi
+
+# --- Install into the folder ------------------------------------------------------------------
+mkdir -p "$folder/bin" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
+mkdir -p -m 0700 "$folder/tmp"
+install -m 0755 "$bundle/docrag" "$folder/bin/docrag"
+[ "$glibc_bundle" = 0 ] || install -m 0644 "$bundle/libonnxruntime.so.1" "$folder/bin/libonnxruntime.so.1"
+for item in docs templates plugin; do
+  [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/$item"; cp -r "$bundle/$item" "$folder/$item"; }
+done
+
+keep() {  # write a file only if it isn't there, so later edits survive upgrades
+  if [ -e "$1" ]; then printf 'Kept your %s\n' "$1"; else cat > "$1"; chmod "$2" "$1"; printf 'Wrote %s\n' "$1"; fi
+}
+
+keep "$folder/env.sh" 0644 <<EOF
+# Environment for the docrag service and for bin/docrag-ingest. Edit freely; install.sh keeps it.
+export DOCRAG_CONFIG="$folder/docrag.toml"
+export PATH="$folder/bin:\$PATH"
+export TMPDIR="$folder/tmp"                       # uploads and archives are unpacked here
+export XDG_CACHE_HOME="$folder/cache"             # Docling's models download here
+export FASTEMBED_CACHE_PATH="$folder/cache/fastembed"  # the search model
+# export HTTPS_PROXY=http://proxy.example:8080
+EOF
+
+keep "$folder/start.sh" 0755 <<EOF
+#!/usr/bin/env bash
+# The service runs this. Edit freely (address, port, extra flags); install.sh keeps it.
+# Restart the service afterwards to apply changes.
+set -eu
+. "$folder/env.sh"
+cd "$folder"
+exec "$folder/bin/docrag" serve --host $host --port $port
+EOF
+
+if [ "$reader_only" = 1 ]; then upload=false; ingest=; else
+  upload=true; ingest="ingest_command = [\"$folder/bin/docrag-ingest\"]"
+fi
+keep "$folder/docrag.toml" 0644 <<EOF
+# docrag server configuration. Every key is described in docs/DEPLOYMENT.md and the bundle's docrag.toml.
+allow_upload = $upload          # true: accept uploads from clients (docrag ingest)
+search = false               # true once you have built an index: bin/docrag-ingest index
+max_conversions = 4          # about 4 GB of RAM each
+$ingest
+
+[paths]                      # relative to this file
+md_dir = "store/md"
+raw_dir = "store/raw"
+archive_dir = "store/archive"
+EOF
+
+if [ "$reader_only" = 0 ] && [ -n "$python" ]; then
+  venv="$folder/venv"
+  if [ -x "$venv/bin/python" ] && ! "$venv/bin/python" -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
+    rm -rf "$venv"
+  fi
+  [ -x "$venv/bin/python" ] || "$python" -m venv "$venv"
+  export PIP_CACHE_DIR="$folder/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1 TMPDIR="$folder/tmp"
+  wheel=("$bundle"/python/docrag_ingest-*.whl)
+  [ -f "${wheel[0]}" ] || fail "The bundle has no Python wheel in $bundle/python."
+  echo "Installing the writer into $venv (this downloads about 3 GB the first time)..."
+  "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" \
+    --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
+  "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel[0]}[search]"
+  cat > "$folder/bin/docrag-ingest" <<EOF
+#!/usr/bin/env bash
+# Runs the writer with the same environment as the service.
+. "$folder/env.sh"
+exec "$folder/venv/bin/docrag-ingest" "\$@"
+EOF
+  chmod 0755 "$folder/bin/docrag-ingest"
+fi
+
+unit_text > "$unit"
+if [ "$service" = user ]; then
+  systemctl --user link "$unit" >/dev/null 2>&1 && systemctl --user enable docrag.service >/dev/null 2>&1 \
+    && systemctl --user daemon-reload >/dev/null 2>&1 \
+    || notes+=("Couldn't reach your systemd user session. Log in over SSH (not su) and run: systemctl --user link $unit && systemctl --user enable docrag.service")
+fi
+
+# --- Tell IT and the owner what is left -------------------------------------------------------
+{
+  echo "docrag: request for IT"
+  echo "$me installed the docrag documentation server in $folder on $(uname -n) without root."
+  echo "It runs as $me, not root, on $host port $port. These steps need root:"
+  echo
+  if [ ${#it[@]} -eq 0 ]; then echo "  (none)"; else printf '  %s\n' "${it[@]}"; fi
+  [ ${#missing[@]} -eq 0 ] || { echo; echo "Why:"; printf '  - %s\n' "${missing[@]}"; }
+  [ ${#notes[@]} -eq 0 ] || { echo; echo "Notes:"; printf '  - %s\n' "${notes[@]}"; }
+} > "$folder/IT-REQUEST.txt"
+
+report
+[ "$service" = user ] && ctl="systemctl --user" || ctl="sudo systemctl"
+echo
+echo "Next:"
+[ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT. Run ./install.sh $folder again once it is done."
+if [ "$reader_only" = 0 ]; then
+  echo "  - Add a first document; this marks the store as yours:"
+  echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
+fi
+echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
+echo "    Check it:  curl http://127.0.0.1:$port/v1/health"
+echo "  To change the address, port or environment, edit $folder/start.sh or env.sh and run: $ctl restart docrag.service"
