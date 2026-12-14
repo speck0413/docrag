@@ -1,7 +1,5 @@
 """install.sh: a server installed into a folder the user owns, with root steps written out for IT."""
-import grp
 import os
-import pwd
 import shutil
 import subprocess
 import time
@@ -21,6 +19,8 @@ def bundle(tmp_path: Path) -> Path:
     b.mkdir()
     shutil.copy(REPO / "install.sh", b / "install.sh")
     shutil.copy(RUST, b / "docrag")
+    if (RUST.parent / "libonnxruntime.so.1").is_file():  # the glibc build loads it from beside the binary
+        shutil.copy(RUST.parent / "libonnxruntime.so.1", b / "libonnxruntime.so.1")
     shutil.copytree(REPO / "templates", b / "templates")
     return b
 
@@ -35,7 +35,7 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
     b = bundle(tmp_path)
     tools = tmp_path / "path"  # no Python on PATH, and a package manager to name
     tools.mkdir()
-    for tool in ("dirname", "id", "uname", "df", "awk", "sort", "head", "sed", "cat"):
+    for tool in ("realpath", "ls", "dirname", "id", "uname", "df", "awk", "sort", "head", "sed", "cat"):
         if found := shutil.which(tool):
             (tools / tool).symlink_to(found)
     (tools / "dnf").write_text("#!/bin/sh\nexit 0\n")
@@ -43,6 +43,9 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
     parent = tmp_path / "locked"
     parent.mkdir(mode=0o555)
     folder = parent / "docrag"
+    import grp
+    import pwd
+
     me, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
     try:
         r = run(b, ["--check", "--service", "system", str(folder)], {**env, "PATH": str(tools)})
@@ -56,6 +59,9 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
         assert r.returncode == 1 and "Nothing was installed" in r.stdout and not folder.exists()
     finally:
         parent.chmod(0o755)
+    # Writable now, but still no Python: a writer install stops rather than leave a config naming a missing writer.
+    r = run(b, ["--service", "system", str(folder)], {**env, "PATH": str(tools)})
+    assert r.returncode == 1 and "Nothing was installed" in r.stdout and not folder.exists()
 
     r = run(b, ["--port", "80", str(folder)], env)
     assert r.returncode == 1 and "from 1024 to 65535" in r.stderr and "Traceback" not in r.stderr
@@ -123,3 +129,43 @@ def test_docmill_install_is_checked_before_anything_changes(tmp_path: Path, env:
     r = run(b, ["--check", "--docmill", str(docmill), "--service", "system", str(folder)], env)
     assert r.returncode == 0, r.stderr
     assert "with docmill" in r.stdout and "about 400 MB" in r.stdout and "pytorch" not in r.stdout
+
+
+def test_install_never_touches_a_folder_it_did_not_make(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    folder = tmp_path / "shared"
+    (folder / "docs").mkdir(parents=True)
+    (folder / "docs" / "theirs.txt").write_text("keep me")
+    r = run(b, ["--reader-only", "--service", "system", str(folder)], env)
+    assert r.returncode == 1 and "didn't put there" in r.stderr
+    assert (folder / "docs" / "theirs.txt").read_text() == "keep me" and sorted(os.listdir(folder)) == ["docs"]
+
+    for bad in ("with space", 'quo"te'):
+        r = run(b, ["--reader-only", str(tmp_path / bad)], env)
+        assert r.returncode == 1 and "no spaces or quotes" in r.stderr and not (tmp_path / bad).exists()
+
+
+def test_uploads_are_off_unless_asked_and_reruns_keep_the_first_choices(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    folder = tmp_path / "srv" / "docrag"
+    port = str(free_port())
+    r = run(b, ["--reader-only", "--service", "system", "--host", "0.0.0.0", "--port", port,
+                str(tmp_path / "srv" / "x" / ".." / "docrag")], env)
+    assert r.returncode == 0, r.stderr
+    assert "allow_upload = false" in (folder / "docrag.toml").read_text()
+    assert f"ExecStart=/usr/bin/bash {folder}/start.sh" in (folder / "docrag.service").read_text()  # no ".."
+    assert "point md_dir" in r.stdout.lower()
+    assert (folder / "share" / "templates").is_dir()
+
+    r = run(b, ["--service", "system", str(folder)], env)  # a bare re-run keeps the address and the mode
+    assert r.returncode == 0, r.stderr
+    assert f"--host 0.0.0.0 --port {port}" in (folder / "start.sh").read_text() and f":{port}/v1/health" in r.stdout
+    assert not (folder / "bin" / "docrag-ingest").exists()
+    for args, message in ((["--port", "9000"], "installed with --port"),
+                          (["--allow-upload"], "installed with --allow-upload"),
+                          (["--docmill", str(RUST)], "installed with mode reader")):
+        r = run(b, [*args, str(folder)], env)
+        assert r.returncode == 1 and message in r.stderr, r.stderr
+
+    r = run(b, ["--reader-only", "--allow-upload", str(tmp_path / "other")], env)
+    assert r.returncode == 1 and "needs the writer" in r.stderr

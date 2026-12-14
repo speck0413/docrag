@@ -209,7 +209,7 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
 
 Docling is the default. docmill is a separate project and docrag does not ship it.
 Operators must build or obtain the **full** binary from the docmill project.
-The docmill converter is experimental and unsupported for production in 0.4.0.
+The docmill converter is experimental and not yet supported for production.
 The full build supports drawings and embedded DoclingDocument JSON output. The geometry-only build can miss drawings.
 Set `DOCRAG_DOCMILL` to its executable or configure `docmill_binary` on the
 writer. To make it the writer default, put `converter = "docmill"` above the tables in

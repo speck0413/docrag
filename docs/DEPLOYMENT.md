@@ -93,11 +93,21 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   `journalctl --user -u docrag`. Once lingering is on, it starts at boot.
 - **The system service** runs as you, never as root. To restart it without a password, IT can allow
   `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
-- **Upgrading:** extract the new bundle, run its `./install.sh /data/docrag`, then restart the service.
-- **docmill instead of Docling:** `--docmill /path/to/docmill` installs the writer without Docling or torch
+- **Upgrading:** stop the service and any `docrag-ingest` runs, extract the new bundle, run its
+  `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
+  address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
+  Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
+- **Safety:** it installs only into a new or empty folder, or one it made before, and replaces only what it
+  owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
+- **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and
+  docrag has no logins, so anyone who can reach it could then add documents. Local `bin/docrag-ingest add`
+  works either way.
+- **docmill instead of Docling (experimental):** `--docmill /path/to/docmill` installs the writer without Docling or torch
   (about 400 MB instead of 3 GB, and no model downloads) and sets `converter = "docmill"` in `docrag.toml`.
-  docrag does not ship docmill; supply the executable yourself.
-- **Options:** `--reader-only` installs only the reader (no Python, no uploads); `--host` and `--port` set
+  docrag does not ship docmill; supply the executable yourself. It is not yet the production default: that
+  waits for whole-corpus benchmark scores within 1% of Docling.
+- **Options:** `--reader-only` installs only the reader (no Python, no uploads) for a store a writer keeps
+  elsewhere: point the paths in `docrag.toml` at it before starting; `--host` and `--port` set
   where it listens (default `127.0.0.1:8321`). Installing the writer downloads about 3 GB from PyPI and
   download.pytorch.org, and the first conversion fetches models from huggingface.co. Behind a proxy, set
   `HTTPS_PROXY` first and in `env.sh`.
@@ -601,7 +611,7 @@ command needs allow_upload. Run it on the writer host for GitHub imports.
 Docling remains the default. docmill is a separate project and docrag does not ship it.
 docmill has no public release yet, so there is no upstream link: get a build from its maintainers.
 Operators must build or obtain the **full** binary from the docmill project.
-The docmill converter is experimental and unsupported for production in 0.4.0.
+The docmill converter is experimental and not yet supported for production.
 Use a trusted full build with drawing support and embedded DoclingDocument JSON output on the writer host.
 The geometry-only build can miss drawings. Keep the normal Python dependencies installed.
 Set these global keys above any tables in `docrag.toml` on that host.

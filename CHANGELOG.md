@@ -14,6 +14,9 @@ Unreleased
   except Docling, torch and torchvision (about 400 MB instead of 3 GB) and sets `converter = "docmill"`.
   Asking such a writer for a Docling conversion says plainly what to change. `docling-core`, which the writer
   imports directly, is now a declared dependency.
+- install.sh installs only into a new or empty folder (or one it made), leaves uploads off unless
+  `--allow-upload` is given, stops before installing when Python is missing, refuses paths with spaces or
+  quotes, and reuses the first install's choices on re-runs.
 
 ## 0.4.0
 

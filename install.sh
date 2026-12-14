@@ -6,19 +6,22 @@
 #   ./install.sh /data/docrag            install, then print the IT request
 #
 # Options: --reader-only (no Python writer: read-only server), --docmill PATH (convert with your docmill
-#          executable; installs the writer without Docling or torch), --host ADDR (default 127.0.0.1),
-#          --port N (default 8321), --service user|system (default user).
-# Run it again from a newer bundle to upgrade. It keeps env.sh, start.sh and docrag.toml as you edited them.
+#          executable; installs the writer without Docling or torch), --allow-upload (accept uploads from
+#          clients; off by default), --host ADDR (default 127.0.0.1), --port N (default 8321),
+#          --service user|system (default user).
+# Run it again from a newer bundle to upgrade, with the service and writers stopped. It reuses the choices
+# above and keeps env.sh, start.sh and docrag.toml as you edited them.
 set -euo pipefail
 
-usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-check=0 reader_only=0 host=127.0.0.1 port=8321 service=user folder= docmill=
+check=0 reader_only= host= port= service= folder= docmill= upload=
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --reader-only) reader_only=1 ;;
+    --allow-upload) upload=true ;;
     --docmill) [ $# -ge 2 ] || fail "Pass the docmill executable after --docmill, for example --docmill /opt/docmill/docmill."; docmill=$2; shift ;;
     --host) [ $# -ge 2 ] || fail "Pass an address after --host, for example --host 0.0.0.0."; host=$2; shift ;;
     --port) [ $# -ge 2 ] || fail "Pass a number after --port, for example --port 8321."; port=$2; shift ;;
@@ -30,19 +33,52 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$folder" ] || fail "Pass the install folder, for example ./install.sh /data/docrag."
+plain_path() {  # paths end up in systemd units, TOML and shell scripts, so keep them plain
+  case "$2" in *[!A-Za-z0-9._/@+-]*) fail "Choose a $1 path made of letters, digits and . _ - + @ / only (no spaces or quotes), not '$2'." ;; esac
+}
+folder=$(realpath -m -- "$folder")
+plain_path folder "$folder"
+[ "$folder" != / ] || fail "Choose a folder for docrag, not /."
+
+# A folder install.sh made remembers its choices; a re-run reuses them and refuses to change them silently.
+state="$folder/.docrag-install"
+if [ -f "$state" ]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      mode|host|port|service|docmill|upload) printf -v "was_$key" '%s' "$value" ;;
+    esac
+  done < "$state"
+  differs() {  # option name, value given, value recorded
+    [ -z "$2" ] || [ "$2" = "$3" ] || fail "$folder was installed with $1 ${3:-unset}. Edit start.sh or docrag.toml to change it, or install into a new folder."
+  }
+  given_mode=; [ "$reader_only" != 1 ] || given_mode=reader; [ -z "$docmill" ] || given_mode=docmill
+  [ -z "$docmill" ] || docmill=$(realpath -m -- "$docmill")
+  differs "mode" "$given_mode" "${was_mode:-}"
+  differs "--host" "$host" "${was_host:-}"; differs "--port" "$port" "${was_port:-}"
+  differs "--service" "$service" "${was_service:-}"; differs "--docmill" "$docmill" "${was_docmill:-}"
+  differs "--allow-upload" "$upload" "${was_upload:-}"
+  reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
+  host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
+  docmill=${was_docmill:-} upload=${was_upload:-false}
+elif [ -d "$folder" ] && [ -n "$(ls -A "$folder" 2>/dev/null)" ]; then
+  fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
+fi
+reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
+case "$host" in ''|*[!A-Za-z0-9.:-]*) fail "--host must be an address such as 127.0.0.1 or 0.0.0.0, not '$host'." ;; esac
 case "$port" in ''|*[!0-9]*) fail "--port must be a number from 1024 to 65535, not '$port'." ;; esac
 [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "--port must be from 1024 to 65535 so no root is needed, not $port."
 case "$service" in user|system) ;; *) fail "--service must be user or system, not '$service'." ;; esac
 if [ -n "$docmill" ]; then
   [ "$reader_only" = 0 ] || fail "--docmill is for the writer; leave out --reader-only."
-  case "$docmill" in /*) ;; *) docmill="$PWD/$docmill" ;; esac
+  docmill=$(realpath -m -- "$docmill")
+  plain_path docmill "$docmill"
   [ -f "$docmill" ] && [ -x "$docmill" ] || fail "$docmill is not an executable file. Pass the path to your docmill program."
 fi
+[ "$reader_only" = 0 ] || [ "$upload" = false ] || fail "--allow-upload needs the writer; leave out --reader-only."
+mode=full; [ "$reader_only" = 0 ] || mode=reader; [ -z "$docmill" ] || mode=docmill
 
 bundle=$(cd "$(dirname "$0")" && pwd)
 [ -x "$bundle/docrag" ] || fail "Run install.sh from the extracted docrag bundle: $bundle/docrag is missing."
-case "$folder" in /*) ;; *) folder="$PWD/$folder" ;; esac
-folder=${folder%/}
 me=$(id -un) group=$(id -gn)
 glibc_bundle=0; [ -f "$bundle/libonnxruntime.so.1" ] && glibc_bundle=1
 
@@ -74,7 +110,7 @@ if [ "$reader_only" = 0 ]; then
     if command -v dnf >/dev/null 2>&1; then
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest)." "sudo dnf install -y python3.12"
     elif command -v apt-get >/dev/null 2>&1; then
-      need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest)." "sudo apt-get install -y python3.12 python3.12-venv"
+      need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Debian 12 and Ubuntu 24.04 need only python3-venv; Ubuntu 22.04's Python 3.10 is too old." "sudo apt-get install -y python3-venv"
     else
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Install it with your package manager."
     fi
@@ -146,7 +182,7 @@ if [ -n "$docmill" ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^converter = 
 fi
 
 report() {
-  printf '\ndocrag %s for %s, installed as %s in %s\n' "$("$bundle/docrag" --version | awk '{print $2}')" \
+  printf '\ndocrag %s for %s, as %s in %s\n' "$("$bundle/docrag" --version | awk '{print $2}')" \
     "$([ "$reader_only" = 1 ] && echo 'reading only' || { [ -n "$docmill" ] && echo 'reading and writing with docmill' || echo 'reading and writing'; })" "$me" "$folder"
   if [ ${#missing[@]} -eq 0 ]; then
     printf '\nNothing is missing.\n'
@@ -166,19 +202,22 @@ if [ "$check" = 1 ]; then
   printf '\nNothing was changed (--check). Run ./install.sh %s to install.\n' "$folder"
   exit 0
 fi
-if [ "$writable" = 0 ]; then
+if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ -z "$python" ]; }; then
   report
-  printf '\nNothing was installed: %s is not writable yet. Send the commands above to IT, then run this again.\n' "$folder"
+  printf '\nNothing was installed yet. Send the commands above to IT, then run this again.\n'
   exit 1
 fi
 
 # --- Install into the folder ------------------------------------------------------------------
-mkdir -p "$folder/bin" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
+mkdir -p "$folder"
+printf 'mode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
+  "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state"
+mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
 mkdir -p -m 0700 "$folder/tmp"
 install -m 0755 "$bundle/docrag" "$folder/bin/docrag"
 [ "$glibc_bundle" = 0 ] || install -m 0644 "$bundle/libonnxruntime.so.1" "$folder/bin/libonnxruntime.so.1"
-for item in docs templates plugin; do
-  [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/$item"; cp -r "$bundle/$item" "$folder/$item"; }
+for item in docs templates plugin; do  # share/ is replaced on every upgrade
+  [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -r "$bundle/$item" "$folder/share/$item"; }
 done
 
 keep() {  # write a file only if it isn't there, so later edits survive upgrades
@@ -205,15 +244,13 @@ cd "$folder"
 exec "$folder/bin/docrag" serve --host $host --port $port
 EOF
 
-if [ "$reader_only" = 1 ]; then upload=false; ingest=; else
-  upload=true; ingest="ingest_command = [\"$folder/bin/docrag-ingest\"]"
-fi
+ingest=; [ "$reader_only" = 1 ] || ingest="ingest_command = [\"$folder/bin/docrag-ingest\"]"
 [ -z "$docmill" ] || ingest="$ingest
 converter = \"docmill\"
 docmill_binary = \"$docmill\""
 keep "$folder/docrag.toml" 0644 <<EOF
-# docrag server configuration. Every key is described in docs/DEPLOYMENT.md and the bundle's docrag.toml.
-allow_upload = $upload          # true: accept uploads from clients (docrag ingest)
+# docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.
+allow_upload = $upload       # true: anyone who can reach the server may add documents (no logins)
 search = false               # true once you have built an index: bin/docrag-ingest index
 max_conversions = 4          # about 4 GB of RAM each
 $ingest
@@ -293,6 +330,8 @@ echo "Next:"
 if [ "$reader_only" = 0 ]; then
   echo "  - Add a first document; this marks the store as yours:"
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
+else
+  echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
 fi
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
 echo "    Check it:  curl http://127.0.0.1:$port/v1/health"

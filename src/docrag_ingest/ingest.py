@@ -42,9 +42,12 @@ def _converter(ocr: bool) -> Any:
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
         from docling.document_converter import DocumentConverter, PdfFormatOption
-    except ImportError:
-        raise ValueError('Docling is not installed in this writer, which was set up for docmill. Set converter = '
-                         '"docmill" in docrag.toml, or reinstall without --docmill to convert with Docling.') from None
+    except ModuleNotFoundError as missing:
+        if (missing.name or "").partition(".")[0] != "docling":
+            raise  # Docling is there but broken: show the real error
+        raise ValueError('Docling is not installed in this writer, which was set up for docmill. Convert with docmill '
+                         '(converter = "docmill" in docrag.toml, and no --converter docling), or install the writer '
+                         'without --docmill to convert with Docling.') from None
 
     opts = PdfPipelineOptions(do_ocr=ocr, do_table_structure=True, generate_picture_images=True, images_scale=2.0)
     opts.table_structure_options.mode = TableFormerMode.ACCURATE
