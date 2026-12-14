@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -2233,7 +2234,7 @@ def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env
     assert refused.returncode and "needs recovery" in refused.stderr
     if fault == "manifestread":  # a replay that can't read the manifest can't show the replacement was undone
         monkeypatch.undo()
-        monkeypatch.setattr(store, "read_manifest", lambda *a: (_ for _ in ()).throw(OSError(errno.EINVAL, "bad")))
+        monkeypatch.setattr(store, "read_manifest", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EINVAL, "bad")))
         store.clean_stages(md, raw)
         assert "journalled" in capsys.readouterr().err and pending.exists()
     if fault == "stagelost":  # the replacement is in place and its stage is gone: nothing proves a rollback
@@ -2308,7 +2309,7 @@ def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch
         if fault == "moved-stagelost":
             shutil.rmtree(stage)
         elif fault == "moved-manifestread":
-            monkeypatch.setattr(store, "read_manifest", lambda *a: (_ for _ in ()).throw(OSError(errno.EINVAL, "x")))
+            monkeypatch.setattr(store, "read_manifest", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EINVAL, "x")))
         elif fault == "spurious":  # the document's rename fails, then a share misreports the old figures once
             replace, exists, lied = os.replace, Path.exists, []
 
@@ -2348,6 +2349,90 @@ def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch
     for path in ("docs/v/t/v1/x.md", f"docs/v/t/v{opts.version}/x.md"):
         refused = docrag(["read", path], work, env)
         assert refused.returncode and "needs recovery" in refused.stderr
+
+
+@pytest.mark.parametrize("lie", ["figures", "manifest", "journal"])
+def test_recovery_survives_a_misreported_missing_file(tmp_path, env, monkeypatch, lie):
+    """A share can answer "not found" for a file that is there. Recovery never acts on such an answer alone: it
+    neither commits a document over figures it failed to install, nor reads a manifest as empty, nor treats the
+    journal as gone and lets cleanup delete journalled stages (council 23)."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", replace=True, compress=False)
+
+    def figure(color):
+        def convert(stage, name):
+            assets = stage / (store.assets_stem(name) + "_assets")
+            assets.mkdir()
+            (assets / "fig_001.png").write_bytes(png_bytes(color))
+            return f"![fig](<x_assets/fig_001.png>) body {color}", "test"
+        return convert
+
+    store.ingest_file(md, raw, "x.pdf", b"one", opts, figure(0))
+    store.ingest_file(md, raw, "other.md", b"other", opts)
+    manifest = md / "docs/v/t/v1/manifest.tsv"
+    before = manifest.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
+        with pytest.raises(OSError, match="interrupted"):
+            store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1))
+    pending = md / ".pending.json"
+    stage = md / json.loads(pending.read_bytes())["stage"]
+    exists, read_bytes, lied = Path.exists, Path.read_bytes, []
+    if lie == "figures":  # every lookup of the staged figures says "missing"
+        monkeypatch.setattr(Path, "exists", lambda p, *a, **k: p != stage / "x_assets" and exists(p, *a, **k))
+    else:
+        target = manifest if lie == "manifest" else pending
+
+        def once(path):
+            if path == target and not lied:
+                lied.append(path)
+                raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+            return read_bytes(path)
+        monkeypatch.setattr(Path, "read_bytes", once)
+    try:
+        store.clean_stages(md, raw)
+    except OSError:
+        pass
+    monkeypatch.undo()
+    figures = md / "docs/v/t/v1/x_assets/fig_001.png"
+    if lie == "figures":  # published whole, with the new figures (the lie never decided anything)
+        assert not pending.exists() and figures.read_bytes() == png_bytes(1)
+    else:  # nothing decided on the lie: the journal and its stage remain for the next replay
+        assert pending.exists() and stage.is_dir() and manifest.read_bytes() == before
+        store.clean_stages(md, raw)
+        assert not pending.exists() and figures.read_bytes() == png_bytes(1)
+    assert "other.md" in manifest.read_text()
+
+
+def test_recovery_keeps_a_new_document_whose_manifest_was_written(tmp_path, monkeypatch):
+    """A new document without figures, interrupted after its manifest row was written, then its stage and its
+    file lost: the absent file doesn't prove nothing was published, so the plan stays journalled (council 23)."""
+    import shutil
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", compress=False)
+    store.ingest_file(md, raw, "x.md", b"one", opts)
+    manifest = store.write_manifest
+
+    def written_then_interrupted(folder, *args, **kwargs):
+        manifest(folder, *args, **kwargs)
+        raise OSError("interrupted")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write_manifest", written_then_interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            store.ingest_file(md, raw, "y.md", b"new", opts)
+    pending = md / ".pending.json"
+    shutil.rmtree(md / json.loads(pending.read_bytes())["stage"])
+    (md / "docs/v/t/v1/y.md").unlink()
+    assert "y.md" in (md / "docs/v/t/v1/manifest.tsv").read_text()
+    try:
+        store.clean_stages(md, raw)
+    except OSError:
+        pass
+    assert pending.exists()
 
 
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):

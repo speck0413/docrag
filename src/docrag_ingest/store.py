@@ -184,10 +184,13 @@ def manifest_text(rows: dict[str, Meta], *, legacy: bool = False) -> str:
     return "\n".join(manifest_lines(rows, legacy)) + "\n"
 
 
-def read_manifest(path: Path) -> dict[str, Meta]:
+def read_manifest(path: Path, *, confirm: bool = False) -> dict[str, Meta]:
+    """With `confirm` (recovery), a missing manifest is accepted only when a listing agrees."""
     try:
         text = path.read_bytes().decode("utf-8")
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if confirm:
+            _confirmed_missing(path, exc)
         return {}
     parsed = parse_manifest(text)
     rows = {m.md_path: m for m in parsed}
@@ -1402,7 +1405,8 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
         if not plans:
             raise ValueError
         entries = [_validate_plan(plan) for plan in plans]
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        _confirmed_missing(pending, exc)  # a transient miss must not let cleanup remove journalled stages
         return
     except (ValueError, TypeError, KeyError) as exc:
         raise ValueError("Invalid md/.pending.json. Stop writers and restore the journal from backup before retrying.") from exc
@@ -1430,7 +1434,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             if not archive_verified:
                 _check_plan_paths(md_root, raw_root, plan, row, old)
             if folder not in manifests:
-                manifests[folder] = read_manifest(contained(md_root, folder.relative_to(md_root).as_posix() + "/manifest.tsv"))
+                manifests[folder] = read_manifest(contained(md_root, folder.relative_to(md_root).as_posix() + "/manifest.tsv"), confirm=True)
             stages.append(_apply_plan(md_root, raw_root, plan, row, old, archive_verified, manifests[folder]))
         except (_PathLimit, OSError) as exc:
             permanent = _permanent_path_error(exc)
@@ -1483,7 +1487,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             if is_hidden(folder.name) or not folder.is_dir():
                 continue
             if folder not in manifests:
-                manifests[folder] = read_manifest(contained(tool, folder.name + "/manifest.tsv"))
+                manifests[folder] = read_manifest(contained(tool, folder.name + "/manifest.tsv"), confirm=True)
             rows = manifests[folder]
             for path, m in rows.items():
                 winner = winners.get(doc_key(m))
@@ -1562,6 +1566,17 @@ def _untouched(md_root, plan, row):
         return True
     except (OSError, ValueError):
         return False
+
+
+def _confirmed_missing(path: Path, exc: FileNotFoundError) -> None:
+    """Accept a "not found" only when a listing of the parent agrees (a share can misreport one lookup); a
+    missing parent folder counts as absence too. Otherwise raise, so recovery keeps everything journalled."""
+    try:
+        listed = path.name in os.listdir(path.parent)
+    except FileNotFoundError:
+        return
+    if listed:
+        raise OSError(errno.EIO, f"{path} was reported missing but is listed. Check the storage and retry") from exc
 
 
 def _stage_gone(md_root, plan):
@@ -1675,8 +1690,13 @@ def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
             if plan["figures"]:
                 if plan["had_assets"] and not backup.exists():
                     os.replace(assets, backup)
-                if new.exists():
+                try:
                     os.replace(new, assets)
+                except FileNotFoundError:
+                    pass  # no new figures, or an earlier attempt installed them: checked next
+                # Commit the document only over exactly the staged figures (a lookup can be misreported).
+                if plan.get("figure_set") and figure_set(assets) != plan["figure_set"]:
+                    raise OSError(errno.EIO, f"The figures installed at {assets} are not the staged ones")
             os.replace(stage / ".doc", dest)
         except OSError as exc:
             if plan["figures"] and (backup.exists() or not plan["had_assets"]):

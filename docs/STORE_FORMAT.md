@@ -166,7 +166,10 @@ conversions on the next ingest to establish their checksums.
   that spans lines, neither lends nor takes a figure this way, and there a line cites its one figure only
   for text after a link that starts the line. An escaped `\![`, or one inside an autolink or an HTML
   comment opened on its line, is text for writer and reader alike. An image inside an HTML comment that
-  opened on an earlier line is not recognised as commented out: it is imported and cited like any other. A link to any other image is never offered as a figure citation.
+  opened on an earlier line is not recognised as commented out: it is imported and cited like any other.
+  Conversely, `<!--` inside an inline code span still counts as opening a comment, so a real image later
+  on that line is treated as text: it is neither imported nor cited (the writer warns). Put such an image
+  on its own line. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 
