@@ -1509,7 +1509,8 @@ def test_image_link_parsing_scales_linearly(tmp_path):
 
     from docrag_ingest import ingest
 
-    for unit in ("![x](<", "![e](a", "![x](a \"", "![x](", "![e](a" + " " * 50, "![example](" + " " * 50):
+    for unit in ("![x](<", "![e](a", "![x](a \"", "![x](", "![e](a" + " " * 50, "![example](" + " " * 50,
+                 "![a](b.png) ", "<http://x![a](b.png)> ", "<!-- ![a](b.png) "):  # many links on one line
         doc = tmp_path / "a.md"
         doc.write_text(unit * 64_000 + "\n", encoding="utf-8")
         started = time.monotonic()

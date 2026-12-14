@@ -163,7 +163,9 @@ conversions on the next ingest to establish their checksums.
   code, a page marker, a line with several links or image syntax that spans lines; it names none rather
   than guess, including when equally near figures lie above and below. A paragraph (lines between blank
   lines) holding image syntax that isn't a complete one-line image, such as a reference image or a link
-  that spans lines, neither lends nor takes a figure this way. A link to any other image is never offered as a figure citation.
+  that spans lines, neither lends nor takes a figure this way, and there a line cites its one figure only
+  for text after a link that starts the line. An escaped `\![`, or one inside an autolink or an HTML
+  comment opened on its line, is text for writer and reader alike. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 

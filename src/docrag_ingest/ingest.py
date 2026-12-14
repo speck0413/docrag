@@ -345,22 +345,27 @@ def _multiline_alts(text):
         pos = i + 1
 
 
-_AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>")
+# Text where `![` starts no image, within one line: an HTML comment (to its end or the line's) or an autolink.
+# The reader uses the same pattern (`literal_rx` in store.rs).
+_LITERAL_SPANS = re.compile(r"<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>", re.M)
 
 
 def _image_links(text):
-    """Inline images in prose, as CommonMark reads them: not code, not an escaped `\\![`, and not inside an
-    autolink (`<https://x![a](b.png)>` is one link)."""
-    for link in _prose_image_links(text):
+    """Inline images in prose, as CommonMark reads them: not code, not an escaped `\\![`, not inside an
+    autolink (`<https://x![a](b.png)>` is one link) and not after an HTML comment opened on the same line. The
+    reader (`literal_at` in store.rs) applies the same rules."""
+    spans = _LITERAL_SPANS.finditer(text)
+    span = next(spans, None)
+    for link in _prose_image_links(text):  # in order, so one pass over the spans
         at = link.start()
         slashes = 0
         while at - slashes > 0 and text[at - slashes - 1] == "\\":
             slashes += 1
         if slashes % 2:
             continue
-        line_start = text.rfind("\n", max(0, at - 2048), at) + 1
-        opener = text.rfind("<", line_start, at)
-        if opener != -1 and (auto := _AUTOLINK.match(text, opener)) and auto.end() > at:
+        while span and span.end() <= at:
+            span = next(spans, None)
+        if span and span.start() < at:
             continue
         yield link
 

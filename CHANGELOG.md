@@ -43,7 +43,8 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   `docrag serve --port 0` prints the port it actually bound.
   Recovery publishes a journalled document only if its staged Markdown and figures are the ones the plan recorded;
   a damaged stage, including a compressed one cut short, stays journalled for the operator, and so do documents whose
-  manifest can't be written, until `docrag-ingest clean-stages` succeeds. A header picture no longer takes a body figure's place.
+  manifest can't be written, until `docrag-ingest clean-stages` succeeds: the whole publication, including other
+  versions' latest flags and a replaced document's checksum, stays journalled until every write has succeeded. A header picture no longer takes a body figure's place.
 
 ### New sources and original files
 
@@ -67,7 +68,8 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   match name none, and so does a paragraph holding image syntax that isn't a complete one-line image. A code span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
 - PDF figures: a picture that spans two pages is placed once, on its first page, and no longer displaces the
   next picture, and a literal `<!-- image -->` in a document no longer takes a picture's place; a header picture (Docling's furniture layer) is listed under Figures on its own page.
-- Markdown import follows CommonMark for escaped images (`\![…](…)`) and images inside autolinks: both are text.
+- Markdown import follows CommonMark for escaped images (`\![…](…)`) and images inside autolinks or HTML comments:
+  all are text, for the writer and for grep's citations.
 - Imported Markdown images keep their title as searchable text in parentheses after the rewritten link.
   Documents already imported keep their old text until imported again.
 - Warnings from an archive (such as a skipped link) no longer replace its documents' own warnings, and an input with

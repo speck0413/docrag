@@ -2175,6 +2175,68 @@ def test_recovery_keeps_previous_original_on_missing_source(tmp_path, env, monke
         assert (tmp_path / row.raw_path).read_bytes() == b"changed"
 
 
+@pytest.mark.parametrize("fault", ["checksum", "sibling"])
+def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env, monkeypatch, capsys, fault):
+    """A permanent error after a document is renamed into place (its plain checksum), or on another version's
+    manifest (clearing its latest flag), keeps the whole publication journalled: readers refuse it, and once the
+    fault is gone a replay publishes document, figures and manifests together (council 18 and 19)."""
+    import errno
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", replace=True, compress=False)
+
+    def figure(color):
+        def convert(stage, name):
+            assets = stage / (store.assets_stem(name) + "_assets")
+            assets.mkdir()
+            (assets / "fig_001.png").write_bytes(png_bytes(color))
+            return "![fig](<x_assets/fig_001.png>) body", "test"
+        return convert
+
+    store.ingest_file(md, raw, "x.pdf", b"one", opts, figure(0))
+    if fault == "sibling":
+        opts.version = "2"
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
+        with pytest.raises(OSError, match="interrupted"):
+            store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1))
+    pending = md / ".pending.json"
+    assert pending.exists()
+
+    if fault == "checksum":
+        write = store.atomic_write
+
+        def failing(path, *args, **kwargs):
+            if Path(path).name.startswith(".plain-"):
+                raise OSError(errno.EINVAL, "invalid argument")
+            return write(path, *args, **kwargs)
+        monkeypatch.setattr(store, "atomic_write", failing)
+    else:
+        manifest = store.write_manifest
+
+        def failing(folder, *args, **kwargs):
+            if Path(folder).name == "v1":
+                raise OSError(errno.ENAMETOOLONG, "name too long")
+            return manifest(folder, *args, **kwargs)
+        monkeypatch.setattr(store, "write_manifest", failing)
+    store.clean_stages(md, raw)
+    assert "journalled" in capsys.readouterr().err and pending.exists()
+    work = write_cfg(tmp_path, md=md)
+    path = f"docs/v/t/v{opts.version}/x.md"
+    refused = docrag(["read", path], work, env)
+    assert refused.returncode and "needs recovery" in refused.stderr
+
+    monkeypatch.undo()
+    store.clean_stages(md, raw)
+    assert not pending.exists()
+    rows = store.load_all_manifests(md)
+    assert rows[path].raw_sha256 == store.sha256_hex(b"two")
+    assert [p for p, row in rows.items() if row.is_latest] == [path]
+    assert (md / f"docs/v/t/v{opts.version}/x_assets/fig_001.png").read_bytes() == png_bytes(1)
+    assert "body" in docrag(["read", path], work, env).stdout
+
+
 def test_pending_figure_scope_and_sibling_versions(tmp_path, env, monkeypatch):
     from docrag_ingest import store
 
@@ -3390,6 +3452,11 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
         "![external <span title=\"]\">\nWRONGHTML</span>](https://example.org/x)\n![r9](nine.png) R9\n\n"
         "![a `x\n```y` FENCEWORD](https://e.org/x)\n![r10](ten.png) RTEN\n\n"
         "\\![ESC](one.png) ESCAPED\n\n<http://x![AUTO](one.png)> AUTOLINKED\n\n"
+        # council 19: the reader reads escapes, autolinks and comments as the writer does, even for a link to a
+        # real figure; a misread paragraph cites a line's own figure only for text after a link that leads it
+        "\\![ESCALIAS](a_assets/fig_001.png)\n\n<http://x![AUTOALIAS](a_assets/fig_001.png)>\n\n"
+        "<!-- ![COMMENT](one.png) -->\n\n"
+        "![external [link](https://example.org \"title ) ]\")\nWRONGSAME](https://example.org/x) ![r11](eleven.png)\n\n"
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n", newline=newline)  # reference images too; CRLF blank lines end paragraphs
     root, work = tmp_path / "store", cfg(tmp_path)
@@ -3408,13 +3475,14 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
     for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED",
                  "MISANGLE", "TITLEWORD", "CODEALT", "TICKTITLE", "AMBIGUOUS",
                  "SPANCODE", "SPANB", "TICKSPAN", "WRONGCODE", "WRONGLINK", "WRONGAUTO", "WRONGTITLE", "WRONGANGLE",
-                 "WRONGHTML", "FENCEWORD", "ESCAPED", "AUTOLINKED"):
+                 "WRONGHTML", "FENCEWORD", "ESCAPED", "AUTOLINKED", "ESCALIAS", "AUTOALIAS", "COMMENT", "WRONGSAME",
+                 "LISTB", "QUOTEB"):  # the last two: text before a figure in a misread paragraph names none
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
     assert " | real]" in hit("REAL")
     assert " | valid]" in hit("AFTERVALID")
     for word, caption in (("FA", "fa"), ("FB", "fb"), ("FIG2", "fig2"), ("AFTEROPEN", "after"), ("AFTERHEAD", "head"),
-                          ("ACTUAL", "actual"), ("TTLINE", "tt"), ("LISTB", "li"), ("QUOTEB", "qb"), ("SETEXT", "se"),
+                          ("ACTUAL", "actual"), ("TTLINE", "tt"), ("SETEXT", "se"),
                           ("LISTITEM", "real"), ("R1", "r1"), ("R2", "r2"), ("R3", "r3"), ("R4", "r4"),
                           ("R5", "r5"), ("R6", "r6"), ("R7", "r7"), ("R8", "r8"), ("R9", "r9"), ("RTEN", "r10")):
         assert f" | {caption}]" in hit(word), word

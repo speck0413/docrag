@@ -1415,7 +1415,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
     retired = []
     stages = []
     waiting = []
-    journalled = {}  # folder -> [(plan, stage)] applied in this replay, kept journalled if its manifest fails
+    hold_all = False  # a manifest could not be written: keep the whole transaction journalled
     failure = None
     for plan, (row, old) in zip(plans, entries):
         if not archive_verified:
@@ -1455,6 +1455,17 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                 continue
             if not permanent and not isinstance(exc, _RenameFailed):
                 raise  # Preserve the journal for transient storage failures.
+            if (not isinstance(exc, _RenameFailed) and not (md_root / plan["stage"] / ".doc").exists()
+                    and row.md_path in manifests.get(folder, {})):
+                # The document replaced a listed one in place, then a later step (its checksum, the prior file)
+                # failed. Dropping the plan would leave it published against the old manifest row, so keep it
+                # journalled. (A new document's file is listed nowhere, so dropping its plan is safe.)
+                waiting.append(plan)
+                print(f"Warning: {row.md_path} remains journalled because publishing it could not finish. {exc} "
+                      "Fix the problem, then run docrag-ingest clean-stages.", file=sys.stderr)
+                if archive_verified:
+                    failure = exc
+                continue
             if isinstance(exc, _RenameFailed):
                 stages.append(md_root / plan["stage"])
             if permanent:
@@ -1464,7 +1475,6 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                 failure = exc  # Never report success to the submitting writer.
             continue
         applied.setdefault(folder, []).append(row.md_path)
-        journalled.setdefault(folder, []).append((plan, stages[-1]))
         dirty.add(folder)
         if row.is_latest:
             latest.setdefault(folder.parent, {})[doc_key(row)] = row.md_path
@@ -1494,14 +1504,13 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             # The on-disk manifest may still reference an old original. Never
             # retire originals against a snapshot that failed to publish.
             retired.clear()
-            # Its documents and figures are in place but the manifest isn't: keep their plans and stages (with
-            # the old figures) journalled, as after a crash, so readers refuse them and a replay finishes the job.
-            kept = journalled.get(folder, [])
-            waiting.extend(plan for plan, _ in kept)
-            stages = [stage for stage in stages if all(stage != held for _, held in kept)]
-            affected = [plan["row"]["md_path"] for plan, _ in kept]
-            print(f"Warning: Cannot publish {folder}/manifest.tsv for {', '.join(affected)}, so they remain "
-                  f"journalled. {exc} Fix the folder, then run docrag-ingest clean-stages.", file=sys.stderr)
+            # Documents, figures and other manifests may be in place while this one isn't (it may only clear an
+            # older version's latest flag). Keep the whole transaction and every stage journalled, as after a
+            # crash, so readers refuse it and a replay finishes the job once the folder is fixed.
+            hold_all = True
+            affected = [row.md_path for row, _ in entries]
+            print(f"Warning: Cannot publish {folder}/manifest.tsv, so {', '.join(affected)} remain journalled. "
+                  f"{exc} Fix the folder, then run docrag-ingest clean-stages.", file=sys.stderr)
             if archive_verified:
                 failure = exc
     if retired:
@@ -1521,6 +1530,8 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                             raise
                         print(f"Warning: Cannot retire {old.raw_path} for {old.md_path}. "
                               f"Check the archive and remove the unused original manually. {exc}", file=sys.stderr)
+    if hold_all:
+        waiting, stages = list(plans), []
     atomic_write(md_root / ".publication", secrets.token_hex(16).encode())
     if waiting:
         if len(waiting) != len(plans):
@@ -1531,7 +1542,8 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
         shutil.rmtree(stage, ignore_errors=True)
     if waiting:
         if protected is None:
-            raise OSError("Publication remains journalled. Restore the missing files and run docrag-ingest clean-stages.")
+            raise OSError("Publication remains journalled. Fix the problems reported above, then run "
+                          "docrag-ingest clean-stages.")
         protected.update(md_root / plan["stage"] for plan in waiting)
     if failure:
         raise failure

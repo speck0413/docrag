@@ -424,7 +424,7 @@ pub fn parse_manifest(text: &str, folder: &str) -> Result<Vec<Meta>, &'static st
     Ok(out)
 }
 
-pub const UPDATING: &str = "The store is being updated or needs recovery. Retry shortly. If this persists, ask a writer to rerun the interrupted add or stop all writers and run docrag-ingest clean-stages with the same roots.";
+pub const UPDATING: &str = "The store is being updated or needs recovery. Retry shortly. If this persists, an add was interrupted or could not finish: stop all writers, run docrag-ingest clean-stages with the same roots and fix any problem it reports.";
 
 pub fn publication(root: &Path) -> Result<Vec<u8>, String> {
     match fs::read(root.join(".publication")) {
@@ -1066,6 +1066,21 @@ fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bo
     Err(state)
 }
 
+/// Text where `![` starts no image, within one line: an HTML comment (to its end or the line's) or an autolink.
+/// Same pattern as `_LITERAL_SPANS` in ingest.py.
+fn literal_rx() -> &'static Regex {
+    static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RX.get_or_init(|| Regex::new(r"<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>").unwrap())
+}
+
+/// Whether the `![` at `at` is text, as the writer reads it (`_image_links`): escaped by an odd run of
+/// backslashes, or inside one of the line's literal `spans`.
+fn literal_at(line: &str, at: usize, spans: &[(usize, usize)]) -> bool {
+    let escapes = line.as_bytes()[..at].iter().rev().take_while(|&&c| c == b'\\').count();
+    let k = spans.partition_point(|s| s.1 <= at);
+    escapes % 2 == 1 || spans.get(k).is_some_and(|s| s.0 < at)
+}
+
 /// The index of the `>` closing an autolink (`<scheme:…>`, no spaces) that opens at `at`.
 fn autolink_end(b: &[u8], at: usize) -> Option<usize> {
     let rest = b.get(at + 1..)?;
@@ -1352,14 +1367,15 @@ impl<'a> FigureIndex<'a> {
         index.open_from = open_from;
         let mut paragraph = 0;
         let mut unparsed = false;
-        for i in 0..=n {
-            if i == n || lines[i].trim().is_empty() {
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
                 index.tainted[paragraph..i].fill(unparsed);
                 (paragraph, unparsed) = (i + 1, false);
             } else if !unparsed {
                 unparsed = index.unparsed(i);
             }
         }
+        index.tainted[paragraph.min(n)..].fill(unparsed);
         let (mut marker, mut image) = (None, None);
         for (i, line) in lines.iter().enumerate() {
             if index.page(i).is_some() {
@@ -1456,12 +1472,21 @@ impl<'a> FigureIndex<'a> {
             from = self.held[i];
             found.push((0, from, None));
         }
+        let spans: Vec<(usize, usize)> = if line.contains('<') {
+            literal_rx().find_iter(line).map(|m| (m.start(), m.end())).collect()
+        } else {
+            Vec::new()
+        };
         found.extend(image_rx().captures_iter(&line[from..]).filter_map(|c| {
             let whole = c.get(0)?;
-            if !outside(from + whole.start()) {
+            let at = from + whole.start();
+            if !outside(at) {
                 return None;
             }
-            Some((from + whole.start(), from + whole.end(), note(c.get(1)?.as_str(), c.get(2)?.as_str())))
+            // Escaped, or inside an autolink or an HTML comment: text, as the writer reads it. It still keeps
+            // its neighbours from lending a figure.
+            let figure = if literal_at(line, at, &spans) { None } else { note(c.get(1)?.as_str(), c.get(2)?.as_str()) };
+            Some((at, from + whole.end(), figure))
         }));
         // A reference-style image (`![alt][label]`) is an image docrag doesn't import: never a figure, but it
         // keeps its neighbours from lending theirs.
@@ -1547,11 +1572,21 @@ impl<'a> FigureIndex<'a> {
         if let Some(i) = images.iter().position(|(s, e, _)| (*s..*e).contains(&at)) {
             return images.swap_remove(i).2;
         }
+        if self.tainted[idx] {
+            // In a paragraph with syntax this index may misread, a line's own figure is cited only for text after
+            // it, and only when the line starts with it (after list or quote markers).
+            let line = self.lines[idx];
+            let leads = |s: usize| {
+                line[..s].trim_start_matches(|c: char| c.is_whitespace() || "->*+.)".contains(c) || c.is_ascii_digit())
+                    .is_empty()
+            };
+            return match images.as_slice() {
+                [(s, _, note)] if at > *s && leads(*s) => note.clone(),
+                _ => None,
+            };
+        }
         if !images.is_empty() {
             return if images.len() == 1 { images.remove(0).2 } else { None };
-        }
-        if self.tainted[idx] {
-            return None;
         }
         // The nearest image link decides, without crossing code or a page marker: a line showing a missing image
         // or several images ends the search with no figure rather than lending a farther one.
