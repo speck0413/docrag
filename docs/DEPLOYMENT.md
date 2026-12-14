@@ -75,7 +75,8 @@ sudo /opt/venv/bin/python -m pip install -c constraints.txt "$(ls python/*.whl)[
 ```
 
 The venv and the wheel are now installed. Follow the service setup in [Server](#server) with `python3.12`,
-skipping its install commands. The unit there binds `127.0.0.1`, so put a
+skipping its `install` and `pip` commands but running its first `docrag-ingest add`, which
+marks the store as the service account's. The unit there binds `127.0.0.1`, so put a
 proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 `sudo setsebool -P httpd_can_network_connect 1`. To reach `docrag serve` from other machines directly instead, bind
 `--host 0.0.0.0` and open the port with `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload`.

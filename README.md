@@ -105,7 +105,8 @@ docrag stat docs/ti/tmp102/vA/datasheet.md.zst      # hash, version, latest or n
 docrag image docs/ti/tmp102/vA/datasheet_assets/fig_005.png
 ```
 
-- Output is never truncated. `grep` starts with a match count.
+- Output is never truncated. `grep` starts with a match count; with several `-e` patterns, each pattern's
+  results follow a `=== pattern ===` line.
 - `image` prints two tab-separated columns. Cite the store path in the first and open the local PNG in the second.
 - A hit near a figure ends with `[figure: <png> | <caption>]`. `<!-- page: N -->` markers give the page in the original.
 - `feedback/` outranks `internal/`, which outranks vendor `docs/`. The `src` category holds source documentation at the same priority as `docs`.
