@@ -42,7 +42,7 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   Streaming uploads, conversion deadlines and partial results help diagnose interrupted batches.
   `docrag serve --port 0` prints the port it actually bound.
   Recovery publishes a journalled document only if its staged Markdown and figures are the ones the plan recorded;
-  a damaged stage stays journalled for the operator. A header picture no longer takes a body figure's place.
+  a damaged stage, including a compressed one cut short, stays journalled for the operator. A header picture no longer takes a body figure's place.
 
 ### New sources and original files
 

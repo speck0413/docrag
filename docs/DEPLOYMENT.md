@@ -14,8 +14,9 @@ Each GitHub release has three bundles:
 Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs, the plugin, `docrag.toml` and the license.
 Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
-there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime, which these
-distributions install by default. Use the glibc bundle for a Linux server with search. The static bundle cannot run
+there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
+on RHEL-family systems (installed by default) and `libssl3` on Debian 12 or Ubuntu 22.04 (`sudo apt install libssl3`;
+slim container images lack it). Use the glibc bundle for a Linux server with search. The static bundle cannot run
 semantic search locally, but it can search through a docrag server.
 
 **Building from source** (other CPUs, or to change the build): on a glibc host with a Rust
@@ -70,7 +71,8 @@ sudo /opt/venv/bin/python -m pip install -c constraints.txt --extra-index-url ht
 sudo /opt/venv/bin/python -m pip install -c constraints.txt "$(ls python/*.whl)[search]"
 ```
 
-Then follow the service setup in [Server](#server) with `python3.12`. The unit there binds `127.0.0.1`, so put a
+The venv and the wheel are now installed. Follow the service setup in [Server](#server) with `python3.12`,
+skipping its install commands. The unit there binds `127.0.0.1`, so put a
 proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 `sudo setsebool -P httpd_can_network_connect 1`. To reach `docrag serve` from other machines directly instead, bind
 `--host 0.0.0.0` and open the port with `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload`.
@@ -199,15 +201,16 @@ docrag serve --host 0.0.0.0 --port 8321
   `/srv/docrag/docrag.toml`. Give the service account access to its store and use the absolute
   path `ingest_command = ["/opt/venv/bin/docrag-ingest"]` above `[paths]`.
   From the extracted Linux bundle, install the service binaries at the paths used below. From the glibc bundle,
-  install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9).
+  install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
+  and skip the first command below: copying `docrag` alone over the link leaves it without ONNX Runtime.
   Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount and choose a first
   document readable by the service account. The final command works with a nologin shell.
 
   ```bash
-  sudo install -m 0755 docrag /usr/local/bin/docrag
+  sudo install -m 0755 docrag /usr/local/bin/docrag   # static bundle; for the glibc bundle see Rocky Linux 9
   sudo python3.13 -m venv /opt/venv
   sudo /opt/venv/bin/python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
-  sudo /opt/venv/bin/python -m pip install -c constraints.txt python/*.whl
+  sudo /opt/venv/bin/python -m pip install -c constraints.txt python/*.whl   # append [search] to serve search
   sudo -u docrag env TMPDIR=/srv/docrag/tmp /opt/venv/bin/docrag-ingest --config /srv/docrag/docrag.toml add /srv/docrag/reference.pdf --vendor acme --tool widget --version 2
   ```
 
@@ -437,6 +440,9 @@ and modification time, plus device and inode on Unix. They still check metadata 
 verify the returned passages against their text on each query. Preserve accurate file
 timestamps and restart readers after restoring a backup with preserved timestamps.
 Use a server near the store if metadata or vector reads across a share are expensive.
+On Linux the reader maps each index's `vectors.f32`; on Windows it reads the file into memory (so that
+`docrag-ingest index` can replace it while a server runs), so a Windows server needs RAM for the vectors of
+every index it searches: about 1.5 KiB per passage (384 float32 values).
 
 Measure fresh CLI launches and repeated server queries separately on the target storage
 with the production model and representative documents. Include the cost of hashing every
@@ -516,8 +522,11 @@ OWNER/REPO.git. GitHub imports use max_upload_mb per file, max_archive_files
 for the selection and max_unpacked_gb for total selected blob sizes. The file
 count is checked before any file is downloaded. Sizes are checked one importable
 file at a time, so a refused import has downloaded at most the files before the
-one that broke a limit, plus that file. Git's transfer of trees and commits is
-not bounded. The Rust ingest
+one that broke a limit, plus that file. This relies on partial clone
+(`--filter=blob:none`), which GitHub and GitHub Enterprise support. A Git server
+without it (`uploadpack.allowFilter` off) sends every file at the commit before
+any limit applies, although the limits still stop the import. Git's transfer of
+trees and commits is not bounded. The Rust ingest
 command needs allow_upload. Run it on the writer host for GitHub imports.
 
 ## Experimental docmill converter

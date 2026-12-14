@@ -172,7 +172,7 @@ impl Service {
 
 pub fn run(mut cfg: ServerCfg, host: &str, port: u16) -> Result<(), String> {
     if cfg.search && !cfg!(feature = "onnx") && search::model_name() != "hash" {
-        eprintln!("docrag warning: This static build cannot run or serve local search. Use the Windows build or build from source with default features.");
+        eprintln!("docrag warning: This static build cannot run or serve local search. Use the linux-x86_64-glibc or Windows bundle, or a build from source with the default features.");
     }
     let legacy_root = match store::identify(&cfg.md) {
         Some(store::StoreIdentity::Managed(id)) => {

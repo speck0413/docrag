@@ -52,7 +52,7 @@ impl Embedder {
             "hash" => Ok(Embedder::Hash),
             #[cfg(not(feature = "onnx"))]
             DEFAULT_MODEL => {
-                Err("This static build cannot run or serve local search. A search server needs the Windows build or a build from source with the default features.".into())
+                Err("This static build cannot run or serve local search. A search server needs the linux-x86_64-glibc or Windows bundle, or a build from source with the default features.".into())
             }
             #[cfg(feature = "onnx")]
             DEFAULT_MODEL => {
