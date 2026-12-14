@@ -141,7 +141,7 @@ jobs:
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" "$d/"; fi
           cp wheel/*.whl "$d/python/"
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
-          cp -r docs plugin .claude-plugin "$d/"
+          cp -r docs plugin .claude-plugin templates "$d/"
           cp CHANGELOG.md constraints.txt AGENTS.md LICENSE docrag.toml "$d/"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag_date=$(git for-each-ref --format='%(creatordate:short)' "$GITHUB_REF")

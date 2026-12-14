@@ -252,7 +252,9 @@ docrag serve --host 0.0.0.0 --port 8321
   WantedBy=multi-user.target
   ```
 - **Clients:** `mode = "remote"`, `server_url = "https://docs.example"`, plus `allow_upload = true` for anyone who adds
-  documents.
+  documents. For Claude Code users, publish a plugin for the server from
+  `templates/server-marketplace` (in the bundle): fill in the server's name, URL, scope and when to use it,
+  and each user installs it with `/plugin marketplace add`.
 
 ## SharePoint and OneDrive (optional, on the machine holding the store)
 - `docrag-ingest onedrive ./synced --vendor acme --tool widget` from cron or a timer ingests files that are

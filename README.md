@@ -134,6 +134,9 @@ Help and MCP list `search` for a ready local index or any configured remote sour
 including supplemental stores. They check remote availability only when you run a search. Figures come back as images.
 - Claude Code: `/plugin marketplace add speck0413/docrag` then `/plugin install docrag@docrag-marketplace`.
 - The plugin bundles the skill in [plugin/skills/docrag](plugin/skills/docrag/SKILL.md). Point `DOCRAG_CONFIG` at your `docrag.toml`.
+- For a team server, fill in [templates/server-marketplace](templates/server-marketplace/README.md) instead: a
+  marketplace whose plugin names the server, says when to use it and which categories, tools and versions it
+  holds, and connects to its host and port with no per-user config.
 
 ## Adding documents
 

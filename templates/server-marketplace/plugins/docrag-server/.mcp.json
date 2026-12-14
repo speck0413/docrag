@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "{{PLUGIN_NAME}}": {
+      "command": "docrag",
+      "args": [
+        "--config",
+        "${CLAUDE_PLUGIN_ROOT}/docrag.toml",
+        "mcp"
+      ]
+    }
+  }
+}

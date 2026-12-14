@@ -1,0 +1,8 @@
+{
+  "name": "{{PLUGIN_NAME}}",
+  "version": "1.0.0",
+  "description": "Search and cite {{SERVER_NAME}} ({{SERVER_URL}}) through docrag: {{WHEN_TO_USE}}",
+  "author": {
+    "name": "{{OWNER}}"
+  }
+}

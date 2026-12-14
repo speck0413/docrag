@@ -17,6 +17,11 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 (or `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
 (BENCHMARK_REPORT.md) ran on a corpus converted with this release.
 
+### Server plugins
+- `templates/server-marketplace` (also in each bundle) is a fill-in-the-blanks Claude Code marketplace for one
+  server: its name, URL, default scope, coverage table, version policy and when to use it. Installing it gives
+  agents a skill and an MCP server for that server with no per-user config.
+
 ### Reading and importing at scale
 
 - Use path arguments on grep, find, search, ls and sources. These replace the category,

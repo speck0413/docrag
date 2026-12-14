@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -1950,3 +1951,53 @@ def test_missing_default_paths_name_the_source(corpus, env):
     r = docrag(["grep", "Vcc"], config, env)
     assert "Warning: ignoring default /absent for primary." in r.stderr
     assert "Warning: no default paths remain for primary, so its default scope no longer applies." in r.stderr and "Vcc" in r.stdout
+
+
+def test_server_marketplace_template_fills_in_to_a_working_plugin(tmp_path: Path, env: dict, serve) -> None:
+    """templates/server-marketplace: once every blank is filled in, the files parse, the plugin's MCP server starts
+    from .mcp.json, and its docrag.toml reads that server within the default scope."""
+    import shutil
+    import subprocess
+
+    from conftest import RUST
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "server/md", tmp_path / "server/raw"
+    store.ingest_file(md, raw, "a.md", b"WIDGETFACT\n", store.IngestOpts("docs", "acme", "widget", "1", compress=False))
+    store.ingest_file(md, raw, "b.md", b"OTHERFACT\n", store.IngestOpts("docs", "other", "thing", "1", compress=False))
+    srv = serve(write_cfg(tmp_path / "server", md=md))
+
+    template = Path(__file__).resolve().parents[1] / "templates/server-marketplace"
+    market = tmp_path / "market"
+    shutil.copytree(template, market)
+    blanks = {"MARKETPLACE_NAME": "acme-docs", "OWNER": "ACME firmware team", "PLUGIN_NAME": "docrag-acme-widgets",
+              "SERVER_NAME": "ACME widget docs", "SERVER_URL": srv.url, "SOURCE_NAME": "acme",
+              "WHEN_TO_USE": "questions about ACME widgets", "WHEN_NOT_TO_USE": "other vendors",
+              "SCOPE_PATHS": '"/docs/acme/widget"', "ALLOW_UPLOAD": "false", "CATEGORY": "docs", "VENDOR": "acme",
+              "TOOL": "widget", "CONTENTS": "manuals", "VERSIONS": "v1", "VERSION_POLICY": "Latest unless named."}
+    files = [p for p in market.rglob("*") if p.is_file() and p.name != "README.md"]
+    for path in files:
+        text = path.read_text()
+        for key, value in blanks.items():
+            text = text.replace("{{" + key + "}}", value)
+        assert "{{" not in text, path
+        path.write_text(text)
+    assert not set(re.findall(r"\{\{([A-Z_]+)\}\}", (template / "README.md").read_text())) - set(blanks)
+
+    plugin = market / "plugins/docrag-server"
+    manifest = json.loads((market / ".claude-plugin/marketplace.json").read_text())
+    assert manifest["plugins"][0]["name"] == "docrag-acme-widgets"
+    assert json.loads((plugin / ".claude-plugin/plugin.json").read_text())["name"] == "docrag-acme-widgets"
+    assert "name: docrag-acme-widgets\n" in (plugin / "skills/docrag-server/SKILL.md").read_text()
+    server = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["docrag-acme-widgets"]
+    args = [a.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)) for a in server["args"]]
+    assert server["command"] == "docrag"
+
+    found = docrag(["--config", str(plugin / "docrag.toml"), "grep", "FACT"], tmp_path, env)
+    assert found.returncode == 0, found.stderr
+    assert "docs/acme/widget/v1/a.md:1:WIDGETFACT" in found.stdout and "OTHERFACT" not in found.stdout
+    assert "Scope: acme (paths /docs/acme/widget)" in found.stderr
+    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+    listed = subprocess.run([str(RUST), *args], cwd=tmp_path, env=env, input=request, capture_output=True,
+                            text=True, timeout=60)
+    assert "grep" in {tool["name"] for tool in json.loads(listed.stdout.splitlines()[0])["result"]["tools"]}
