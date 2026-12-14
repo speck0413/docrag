@@ -75,8 +75,8 @@ sudo /opt/venv/bin/python -m pip install -c constraints.txt "$(ls python/*.whl)[
 ```
 
 The venv and the wheel are now installed. Follow the service setup in [Server](#server) with `python3.12`,
-skipping its `install` and `pip` commands but running its first `docrag-ingest add`, which
-marks the store as the service account's. The unit there binds `127.0.0.1`, so put a
+skipping its `sudo install -m 0755 docrag` line, its `venv` line and its two `pip install` lines. Keep its
+`install -d` directory commands and its first `docrag-ingest add`, which marks the store as the service account's. The unit there binds `127.0.0.1`, so put a
 proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 `sudo setsebool -P httpd_can_network_connect 1`. To reach `docrag serve` from other machines directly instead, bind
 `--host 0.0.0.0` and open the port with `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload`.
@@ -424,7 +424,8 @@ including packed folders, and counts directory entries and unsupported members. 
 are 1,000,000 entries and 64 GiB per archive. A single member must also fit the expanded
 size budget. The writer rejects ZIP members expanding over 1,000 times their compressed size
 and TAR payloads above both 1 MiB and 1,000 times the archive size. `max_upload_mb` separately
-limits bytes sent over HTTP. On filesystems reporting inode capacity, the writer
+limits bytes sent over HTTP. A remote client sends a folder that would compress past 100:1 (a
+repetitive log, say) uncompressed, so such a folder counts at its full size against `max_upload_mb`. On filesystems reporting inode capacity, the writer
 checks staging, Markdown and original storage before extraction. It combines estimates
 on shared devices and leaves 10% extra space for inodes, with a minimum of 64 spare.
 

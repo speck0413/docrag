@@ -1562,8 +1562,9 @@ def _staged_digest(doc: Path, compressed: bool) -> str:
     digest = hashlib.sha256()
     frame = zstd.ZstdDecompressor().decompressobj()
     try:
+        # Small input slices bound the text each call can produce (at most about 32 MiB from 1 KiB of raw blocks).
         with doc.open("rb") as raw:
-            while chunk := raw.read(1 << 20):
+            while chunk := raw.read(1 << 10):
                 if frame.eof:
                     return ""
                 digest.update(frame.decompress(chunk))

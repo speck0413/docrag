@@ -87,7 +87,9 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
 ```
 - **Releases:** push a tag `vX.Y.Z`. CI tests, then publishes one bundle per platform:
   - Contents: binary, Python wheel, docs, plugin, example config, license. Smoke-test extracted bundles and publish `SHA256SUMS`.
-  - Linux (`.tar.zst` and `.tar.gz`) is a static MUSL build without the local ONNX search model.
+  - Linux (`.tar.zst` and `.tar.gz`) comes twice: `linux-x86_64`, a static MUSL build without the local ONNX
+    search model, and `linux-x86_64-glibc`, built on Rocky Linux 9 with search and Microsoft's ONNX Runtime
+    library beside the binary (glibc 2.34 or later).
   - Windows uses `.zip`. CI tests both Rust feature sets. Build before pytest so it exercises that binary.
 - **Before a release, run the review council:** `scripts/council.py --base <last tag>`.
   - **Members:** four independent reviewers, Claude on code, ops and release, plus GPT-6.3-Astra in Codex. Each works on its own snapshot of the working tree.
