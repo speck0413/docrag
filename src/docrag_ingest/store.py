@@ -637,8 +637,25 @@ def check_format(md_root: Path) -> None:
         raise ValueError("Unknown store format. Use a writer matching this store.")
 
 
+def _console_stdin() -> bool:
+    """A person can answer on stdin. Windows reports the NUL device (docrag's stdin for the writer) as a tty, so
+    there it must also be a real console."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    import ctypes
+    import msvcrt
+
+    try:
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(mode)))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def ask_replace(ver: str, rel_name: str) -> bool:
-    if not sys.stdin.isatty():
+    if not _console_stdin():
         return False
     print(f"{ver} of {rel_name} already exists — replace it? [y/N]: ", end="", file=sys.stderr, flush=True)
     ans = sys.stdin.readline()

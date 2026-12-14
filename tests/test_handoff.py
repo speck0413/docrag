@@ -475,9 +475,10 @@ sys.exit(cli.main())
                              ingest_command=[sys.executable, str(writer)], extra="conversion_timeout_secs = 2"))
     client = write_cfg(tmp_path / "client", url=server.url, allow_upload=True)
     result = docrag(args(make_files(tmp_path)), client, env)
-    assert result.returncode == 1 and "timed out after 2 s" in result.stderr
+    assert result.returncode == 1 and "timed out after 2 s" in result.stderr, result.stderr
     assert "cannot run" not in result.stderr and "conversion_timeout_secs" in result.stderr
-    assert json.loads(result.stdout)["results"][0]["path"].endswith("/a.md.zst")
+    assert result.stdout, result.stderr
+    assert json.loads(result.stdout)["results"][0]["path"].endswith("/a.md.zst"), result.stderr
 
 
 def test_conversion_timeout_config_and_writer_progress(tmp_path, env):

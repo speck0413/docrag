@@ -116,9 +116,16 @@ struct Stamp {
     files: Vec<(PathBuf, manifest::Stamp)>,
 }
 
+/// The vectors file, memory-mapped. Windows refuses to replace a file that has a live mapping, which would block the
+/// writer from publishing a new index while a server runs, so there the file is read into memory instead.
+#[cfg(not(windows))]
+type Vectors = memmap2::Mmap;
+#[cfg(windows)]
+type Vectors = Vec<u8>;
+
 struct Mapping {
     stamps: [manifest::Stamp; 3],
-    data: memmap2::Mmap,
+    data: Vectors,
 }
 
 fn index_stamps(dir: &Path) -> Result<[manifest::Stamp; 3], String> {
@@ -135,10 +142,15 @@ fn vectors(dir: &Path) -> Result<Arc<Mapping>, String> {
             return Ok(old.clone());
         }
     }
-    let file = fs::File::open(dir.join("vectors.f32")).map_err(|_| REBUILD)?;
-    // SAFETY: the store contract publishes immutable files by rename. The
-    // writer never truncates or mutates an existing mapping.
-    let data = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| REBUILD)?;
+    #[cfg(windows)]
+    let data = fs::read(dir.join("vectors.f32")).map_err(|_| REBUILD)?;
+    #[cfg(not(windows))]
+    let data = {
+        let file = fs::File::open(dir.join("vectors.f32")).map_err(|_| REBUILD)?;
+        // SAFETY: the store contract publishes immutable files by rename. The
+        // writer never truncates or mutates an existing mapping.
+        unsafe { memmap2::Mmap::map(&file) }.map_err(|_| REBUILD)?
+    };
     if stamps != index_stamps(dir)? {
         return Err(REBUILD.into());
     }
@@ -152,7 +164,7 @@ fn vectors(dir: &Path) -> Result<Arc<Mapping>, String> {
 
 // Both checksum and scoring scans release their completed windows. Pages
 // shared with another reader can safely fault back from the immutable file.
-fn release_pages(_bin: &memmap2::Mmap, _start: usize, _len: usize) {
+fn release_pages(_bin: &Vectors, _start: usize, _len: usize) {
     #[cfg(target_os = "linux")]
     // SAFETY: the store publishes immutable vector files by rename.
     unsafe {
@@ -392,7 +404,7 @@ impl Eq for Candidate<'_> {}
 
 fn score_chunks(
     tsv: &str,
-    bin: &memmap2::Mmap,
+    bin: &Vectors,
     dim: usize,
     rows: &HashMap<String, CheckedRow>,
     query_vec: &[f32],

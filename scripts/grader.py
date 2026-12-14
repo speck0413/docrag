@@ -35,7 +35,7 @@ from typing import Any
 from docrag_ingest.store import read_text_maybe_zst, split_lines
 
 JSON_BLOCK_RX = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
-CITE_RX = re.compile(r"^(?P<path>[^:]+?)(?::(?P<a>\d+)(?:-(?P<b>\d+))?)?$")
+CITE_RX = re.compile(r"^(?P<path>(?:[A-Za-z]:(?=[\\/]))?[^:]+?)(?::(?P<a>\d+)(?:-(?P<b>\d+))?)?$")  # a Windows drive is part of the path
 
 
 def _units(s: str) -> str:
