@@ -1552,19 +1552,24 @@ def _validate_plan(plan):
 
 
 def _staged_digest(doc: Path, compressed: bool) -> str:
-    """sha256 of a staged document's text, as `md_sha256` records it ('' when a compressed stage is damaged)."""
+    """sha256 of a staged document's text, as `md_sha256` records it ('' when a compressed stage is damaged).
+    The stage must be exactly one complete zstd frame, as the reader requires: a cut frame can still yield
+    all of its text."""
     if not compressed:
         return file_hash(doc)
     import zstandard as zstd
 
     digest = hashlib.sha256()
+    frame = zstd.ZstdDecompressor().decompressobj()
     try:
-        with doc.open("rb") as raw, zstd.ZstdDecompressor().stream_reader(raw, read_across_frames=False) as text:
-            while chunk := text.read(1 << 20):
-                digest.update(chunk)
+        with doc.open("rb") as raw:
+            while chunk := raw.read(1 << 20):
+                if frame.eof:
+                    return ""
+                digest.update(frame.decompress(chunk))
     except zstd.ZstdError:
         return ""
-    return digest.hexdigest()
+    return digest.hexdigest() if frame.eof and not frame.unused_data else ""
 
 
 def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):

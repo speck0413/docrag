@@ -3169,7 +3169,7 @@ def test_recovery_publishes_only_the_staged_figures(tmp_path, monkeypatch, damag
     assert (md / ".pending.json").exists()  # kept for the operator rather than published wrong
 
 
-@pytest.mark.parametrize("damage", ["truncate", "alter"])
+@pytest.mark.parametrize("damage", ["truncate", "alter", "cut", "trailing"])
 def test_recovery_publishes_only_the_staged_markdown(tmp_path, monkeypatch, damage):
     from docrag_ingest import cli, store
 
@@ -3195,7 +3195,9 @@ def test_recovery_publishes_only_the_staged_markdown(tmp_path, monkeypatch, dama
     plan, = pending if isinstance(pending, list) else [pending]
     doc = md / plan["stage"] / ".doc"
     data = doc.read_bytes()
-    doc.write_bytes(b"" if damage == "truncate" else data[:-1] + bytes([data[-1] ^ 1]))
+    # cut: one byte short of a complete zstd frame, which still decodes all of its text; trailing: data after the frame
+    doc.write_bytes({"truncate": b"", "alter": data[:-1] + bytes([data[-1] ^ 1]), "cut": data[:-1],
+                     "trailing": data + data}[damage])
     store.clean_stages(md, raw)
     after, = store.load_all_manifests(md).values()
     assert after.md_sha256 == before.md_sha256 and store.read_text_maybe_zst(published) == old_text
