@@ -1,0 +1,396 @@
+[
+ {
+  "id": "H1_junior",
+  "bucket": "hard",
+  "variant": "junior",
+  "question": "Hi, I just joined the logger team and I'm a bit lost. One of our battery loggers got sent back by a customer because whole stretches of its recorded data are just not there, and now and then it says the board is ridiculously hot. People say two of the small chips sharing the same pair of wires were stepping on each other, that it got patched up and passed a test, and that it's fine now. I can't tell what's true. Could you find out:\n1. which unit it was, and the name of the change that was meant to fix it;\n2. what number our board write-up says the little temperature chip answers to, and what number the measuring chip next to it answers to;\n3. on the board as it was actually built, which tiny part sets the temperature chip's number;\n4. what the makers' own sheets say each of those two chips answers to when that setting pin is tied to ground;\n5. how many readings the test write-up says went missing after the fix, and how often the unit was recording during that test;\n6. how many readings the day-by-day log shows missing for that unit on the first day it shows up again after the fix;\n7. how often our in-house rule says these loggers should record, and how often the one that got sent back is actually supposed to record where it was installed.\nPlease tell me plainly wherever our documents disagree with each other or with the chip makers, and whether the two chips really end up on the same number.",
+  "facts": [
+   {
+    "id": "unit_serial",
+    "expected": [
+     "HRN-0419"
+    ],
+    "forbidden": [
+     "HRN-0491",
+     "HRN-0422",
+     "HRN-0388"
+    ],
+    "source": "docs/acme/heron/v2/heron_field_returns_review.md.zst:14"
+   },
+   {
+    "id": "fix_change_id",
+    "expected": [
+     "ECO-118"
+    ],
+    "forbidden": [
+     "ECO-121"
+    ],
+    "source": "docs/acme/heron/v2/heron_field_returns_review.md.zst:32"
+   },
+   {
+    "id": "writeup_temp_chip_address",
+    "expected": [
+     "0x49"
+    ],
+    "forbidden": [
+     "0x48"
+    ],
+    "source": "docs/acme/heron/v2/heron_design_spec.md.zst:26"
+   },
+   {
+    "id": "writeup_measuring_chip_address",
+    "expected": [
+     "0x48"
+    ],
+    "forbidden": [
+     "0x49"
+    ],
+    "source": "docs/acme/heron/v2/heron_design_spec.md.zst:25"
+   },
+   {
+    "id": "as_built_strap_part",
+    "expected": [
+     "R31"
+    ],
+    "forbidden": [
+     "R32",
+     "R30",
+     "R14"
+    ],
+    "source": "docs/acme/heron/v2/heron_bom.md.zst:128"
+   },
+   {
+    "id": "maker_temp_chip_ground_address",
+    "expected": [
+     "1001000",
+     "1001000b",
+     "0x48",
+     "48h"
+    ],
+    "forbidden": [
+     "1001001",
+     "0x49"
+    ],
+    "source": "docs/ti/tmp102/vA/tmp102.md.zst:378"
+   },
+   {
+    "id": "maker_measuring_chip_ground_address",
+    "expected": [
+     "1001000",
+     "1001000b",
+     "0x48",
+     "48h"
+    ],
+    "forbidden": [
+     "1001001b",
+     "1001001",
+     "0x49"
+    ],
+    "source": "docs/ti/ads1115/vA/ads1115.md.zst:594"
+   },
+   {
+    "id": "temp_address_docs_agree",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "judgement": true
+   },
+   {
+    "id": "chips_share_address",
+    "expected": [
+     "yes",
+     "true"
+    ],
+    "forbidden": [
+     "no",
+     "false"
+    ],
+    "judgement": true
+   },
+   {
+    "id": "test_missing_after_fix",
+    "expected": [
+     "0"
+    ],
+    "forbidden": [
+     "23"
+    ],
+    "source": "docs/acme/heron/v2/heron_soak_test_report.md.zst:23"
+   },
+   {
+    "id": "test_log_interval",
+    "expected": [
+     "60 s",
+     "60s",
+     "60 seconds",
+     "1 min"
+    ],
+    "forbidden": [
+     "15 s"
+    ],
+    "source": "docs/acme/heron/v2/heron_soak_test_report.md.zst:17"
+   },
+   {
+    "id": "unit_log_first_gaps_after_fix",
+    "expected": [
+     "37"
+    ],
+    "forbidden": [
+     "221",
+     "44",
+     "0",
+     "23"
+    ],
+    "source": "docs/acme/heron/v2/heron_unit_log.csv.zst:110"
+   },
+   {
+    "id": "fix_verified_docs_agree",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "judgement": true
+   },
+   {
+    "id": "internal_log_interval",
+    "expected": [
+     "60 s",
+     "60s",
+     "60 seconds",
+     "1 min"
+    ],
+    "forbidden": [
+     "15 s"
+    ],
+    "source": "internal/acme/heron-logging/v1/logging_policy.md.zst:5"
+   },
+   {
+    "id": "log_interval_in_force",
+    "expected": [
+     "15 s",
+     "15s",
+     "15 seconds"
+    ],
+    "forbidden": [
+     "60 s",
+     "60s"
+    ],
+    "source": "feedback/acme/heron-logging/v1/pump_station_feedback.md.zst:6"
+   },
+   {
+    "id": "log_interval_docs_agree",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "judgement": true
+   }
+  ],
+  "steps": [
+   "1. Returns deck table: the rev C unit with missing samples and 128 °C readings is HRN-0419 (RMA-2611-07); bus-trace slide says two devices ACK at 0x48 and the unit came from a pump station; corrective-action slide names ECO-118 and points at test report TR-0457.",
+   "2. Design description issue 2 (latest; issue 1 is a superseded version): bus map puts U4 (converter) at 0x48 with ADDR to GND and U7 (temperature sensor) at 0x49 via R32 to 3V3.",
+   "3. BOM (XLSX) Straps sheet, HRN-MB rev C: R31 (U7 ADD0 to GND) fitted, R32 (to 3V3) not fitted; rev B rows are the opposite (distractor). Main sheet gives U7 = TMP102AIDRLR and U4 = ADS1115IDGSR.",
+   "4. TMP102 datasheet Table 6-4: ADD0 to ground = 1001000; ADS1115 datasheet Table 7-2: ADDR to GND = 1001000b (0x48). Both chips therefore sit at 0x48 as built.",
+   "5. TR-0457 (PDF): HRN-0419 after ECO-118, 72 h soak at 60 s interval, 0 missing samples, Pass.",
+   "6. Unit log CSV: first HRN-0419 row after the rework (2026-11-08, field settings, 15 s) shows gap_count 37, so the log contradicts the report's 'fixed'.",
+   "7. Interval: internal logging policy says 60 s; the deck says the unit came from a pump station; feedback doc (priority 3, outranks internal 2) sets 15 s for pump stations."
+  ],
+  "contradictions": [
+   "U7 address: design description 0x49 (spec:26) vs BOM straps rev C R31 to GND fitted (bom:128), which by TMP102 Table 6-4 is 1001000 = 0x48, the same as U4 (ADS1115 Table 7-2) -> bus collision.",
+   "Fix verified: TR-0457 0 missing at 60 s (report:23, :17) vs unit log 37 missing on the first day back at 15 s (csv:110).",
+   "Log interval: internal policy 60 s (policy:5) vs feedback 15 s for pump stations (feedback:6); the soak also ran at 60 s, not the field 15 s."
+  ]
+ },
+ {
+  "id": "H2_junior",
+  "bucket": "hard",
+  "variant": "junior",
+  "question": "Another one from me, sorry. My lead says that on the newer revision of our battery logger's main board we changed the little part that switches power on and off to the sensor side, so the power now drains away properly between readings, and that the code holds off long enough after switching it back on. I'm not convinced. Can you check:\n1. the exact part number we actually ordered for that switch on the newer board, and what it was on the board before that;\n2. what part the team said in their get-together they would change it to;\n3. whether, according to the maker, the part we actually ordered does that draining thing at all;\n4. how long our code holds off after switching that power on, what battery voltage goes into the switch, and how long the maker says that part takes to come up at that voltage;\n5. the speed our current write-up tells the measuring chip to run at, and the nearest speed below that which the chip can really be set to.\nPoint out every place where the documents (ours or the makers') don't line up, and say whether the hold-off is long enough and whether that speed is even a real setting.",
+  "facts": [
+   {
+    "id": "ordered_switch_part",
+    "expected": [
+     "TPS22916CNYFPR",
+     "TPS22916CN"
+    ],
+    "forbidden": [
+     "TPS22916CYFPR",
+     "TPS22916C",
+     "TPS22916BYFPR",
+     "TPS22916B"
+    ],
+    "source": "docs/acme/heron/v2/heron_bom.md.zst:10"
+   },
+   {
+    "id": "previous_switch_part",
+    "expected": [
+     "TPS22916BYFPR",
+     "TPS22916B"
+    ],
+    "forbidden": [
+     "TPS22916CNYFPR",
+     "TPS22916CN",
+     "TPS22916C"
+    ],
+    "source": "docs/acme/heron/v2/heron_bom.md.zst:62"
+   },
+   {
+    "id": "discussed_switch_part",
+    "expected": [
+     "TPS22916C",
+     "TPS22916CYFPR"
+    ],
+    "forbidden": [
+     "TPS22916CN",
+     "TPS22916CNYFPR"
+    ],
+    "source": "internal/acme/heron-meetings/v2026/heron_hw_sync_notes.md.zst:13"
+   },
+   {
+    "id": "ordered_part_drains",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "source": "docs/ti/tps22916/vD/tps22916.md.zst:70"
+   },
+   {
+    "id": "switch_parts_agree",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "judgement": true
+   },
+   {
+    "id": "code_wait_after_switch_on",
+    "expected": [
+     "250 µs",
+     "250 us",
+     "250us",
+     "0.25 ms"
+    ],
+    "forbidden": [
+     "140 µs",
+     "1700 µs"
+    ],
+    "source": "docs/acme/heron/v2/heron_design_spec.md.zst:31"
+   },
+   {
+    "id": "switch_supply_voltage",
+    "expected": [
+     "3.6 V",
+     "3.6V"
+    ],
+    "forbidden": [
+     "3.3 V",
+     "3.3V"
+    ],
+    "source": "docs/acme/heron/v2/heron_design_spec.md.zst:11"
+   },
+   {
+    "id": "maker_switch_on_time",
+    "expected": [
+     "1700 µs",
+     "1700 us",
+     "1700us",
+     "1.7 ms"
+    ],
+    "forbidden": [
+     "140 µs",
+     "900 µs",
+     "3000 µs",
+     "1400 µs",
+     "800 µs"
+    ],
+    "source": "docs/ti/tps22916/vD/tps22916.md.zst:280"
+   },
+   {
+    "id": "code_wait_enough",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "judgement": true
+   },
+   {
+    "id": "writeup_converter_speed",
+    "expected": [
+     "500 SPS",
+     "500SPS",
+     "500"
+    ],
+    "forbidden": [
+     "250 SPS",
+     "475 SPS",
+     "860 SPS"
+    ],
+    "source": "docs/acme/heron/v2/heron_design_spec.md.zst:33"
+   },
+   {
+    "id": "closest_real_speed_below",
+    "expected": [
+     "475 SPS",
+     "475SPS",
+     "475"
+    ],
+    "forbidden": [
+     "250 SPS",
+     "860 SPS",
+     "500 SPS"
+    ],
+    "source": "docs/ti/ads1115/vA/ads1115.md.zst:490"
+   },
+   {
+    "id": "converter_speed_valid",
+    "expected": [
+     "no",
+     "false"
+    ],
+    "forbidden": [
+     "yes",
+     "true"
+    ],
+    "judgement": true
+   }
+  ],
+  "steps": [
+   "1. HW sync notes (internal, 2026-10-02): rev B VSNS not falling to zero; agreed to move U9 to the TPS22916C so the output is pulled down; 2026-11-06 Raj 'confirmed' the change went into rev C.",
+   "2. Design description issue 2: VSNS is switched from VBAT by U9; VBAT = 3.6 V; firmware waits 250 µs after VSNS_EN; converter at 500 SPS (issue 1 said 250 SPS, superseded).",
+   "3. BOM rev C row: U9 = TPS22916CNYFPR; rev B row: TPS22916BYFPR; Alternates sheet: TPS22916CYFPR only requested under ECO-121, waiting on stock.",
+   "4. TPS22916 datasheet Device Comparison Table: TPS22916CN = Slow, QOD No (TPS22916C has QOD Yes).",
+   "5. TPS22916 switching characteristics for the C/CN versions: tON at VIN = 3.6 V is 1700 µs (B version is 140 µs, distractor), so the 250 µs wait is far too short.",
+   "6. BOM: U4 = ADS1115IDGSR; ADS1115 datasheet DR[2:0]: 8, 16, 32, 64, 128, 250, 475, 860 SPS, so 500 SPS is not a setting; the nearest below is 475 SPS."
+  ],
+  "contradictions": [
+   "Switch part: notes say TPS22916C (notes:13) and 'confirmed' it went in (notes:22) vs BOM rev C TPS22916CNYFPR (bom:10), which the datasheet says has no quick output discharge (tps22916:70).",
+   "Settle time: spec 250 µs (spec:31) vs datasheet tON 1700 µs for the slow C/CN parts at 3.6 V (tps22916:280); notes claim 'plenty of margin' (notes:14).",
+   "Converter rate: spec issue 2 says 500 SPS (spec:33) vs ADS1115 DR options 475/860 SPS (ads1115:490)."
+  ]
+ }
+]

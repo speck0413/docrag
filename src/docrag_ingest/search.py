@@ -1,6 +1,6 @@
 """Search index builder (turned on with `search = true` in docrag.toml). One index per manifest folder,
 in `<folder>/.docrag-index/`:
-  meta.json    {"dim", "model", "signature"}
+  meta.json    {"format", "dim", "model", "signature"}
   chunks.tsv   md_path, start, end (1-based line range)
   vectors.f32  little-endian f32, one L2-normalised row per chunk
 The Rust `docrag` client embeds queries with the same model and searches these files
@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,9 @@ from . import store
 INDEX_DIR = ".docrag-index"
 DEFAULT_MODEL = "bge-small-en-v1.5"
 HASH_DIM = 256
+INDEX_FORMAT = 2
 CHUNK_LINES = 40
+_PAGE = re.compile(r"<!--\s*page:\s*[0-9]+\s*-->")
 _TOKEN_RX = re.compile(rb"[a-z0-9]+")
 
 
@@ -55,7 +58,7 @@ class Embedder:
             try:
                 from fastembed import TextEmbedding
             except ImportError:
-                raise ValueError("search needs the search extra: pip install 'docrag-ingest[search]'") from None
+                raise ValueError("search needs the search extra: install the bundled wheel with [search]") from None
 
             self._m = TextEmbedding("BAAI/bge-small-en-v1.5", cache_dir=_cache_dir())
         else:
@@ -106,11 +109,12 @@ def chunk_ranges(text: str) -> list[tuple[int, int]]:
             start = i
     if start < len(lines):
         out.append((start, len(lines) - 1))
-    return [(s + 1, e + 1) for s, e in out if any(l.strip() for l in lines[s:e + 1])]
+    return [(s + 1, e + 1) for s, e in out if any(_PAGE.sub("", line).strip() for line in lines[s:e + 1])]
 
 
-def _signature(rows: dict[str, store.Meta]) -> str:
-    s = "".join(f"{m.md_path}\t{m.raw_sha256}\t{m.title}\n" for _, m in sorted(rows.items()))
+def _signature(rows: dict[str, store.Meta], digests: dict[str, str]) -> str:
+    s = "".join(f"{m.md_path}\t{m.raw_sha256}\t{m.title}\t{digests[key]}\n"
+                for key, m in sorted(rows.items()))
     return store.sha256_hex(s.encode("utf-8"))
 
 
@@ -125,45 +129,88 @@ def index_folder(md_root: Path, folder: Path, emb: Embedder) -> bool:
     """(Re)build one manifest folder's index if missing or out of date. Returns True if rebuilt."""
     import numpy as np
 
+    if (md_root / ".pending.json").exists():
+        raise ValueError("Interrupted ingest. Retry the add before indexing.")
     rows = store.read_manifest(folder / "manifest.tsv")
-    sig = _signature(rows)
+
+    def read(key: str) -> str:
+        return store.read_text_maybe_zst(store.contained(md_root, key), rows[key])
+
+    def snapshot() -> dict[str, str]:
+        return {key: store.sha256_hex(read(key).encode()) for key in rows}
+
+    def legacy_digests(digests: dict[str, str]) -> dict[str, str]:
+        return {key: digests[key] for key, row in rows.items() if not row.md_sha256}
+
     meta = _read_meta(folder)
-    if meta and meta.get("signature") == sig and meta.get("model") == emb.model:
-        return False
-    chunks: list[tuple[str, int, int]] = []
-    texts: list[str] = []
-    for _, m in sorted(rows.items()):
+    if isinstance(meta, dict) and meta.get("format") == INDEX_FORMAT and meta.get("model") == emb.model:
+        current = snapshot()
         try:
-            text = store.read_text_maybe_zst(md_root / m.md_path)
+            idx = folder / INDEX_DIR
+            if (meta.get("signature") == _signature(rows, current)
+                    and meta.get("legacy_digests", {}) == legacy_digests(current)
+                    and not (idx / ".publishing").exists()
+                    and meta.get("chunks_sha256") == store.file_hash(idx / "chunks.tsv")
+                    and meta.get("vectors_sha256") == store.file_hash(idx / "vectors.f32")
+                    and meta.get("dim") == (HASH_DIM if emb.model == "hash" else 384)):
+                return False
         except OSError:
-            continue
-        lines = store.split_lines(text)
-        for s, e in chunk_ranges(text):
-            texts.append(m.title + "\n" + "\n".join(lines[s - 1:e]))
-            chunks.append((m.md_path, s, e))
-    vecs = emb.embed(texts)
-    dim = len(vecs[0]) if vecs else 0
-    tmp = folder / f"{INDEX_DIR}.tmp.{os.getpid()}"  # callers hold the folder's index lock
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
-    tsv = "md_path\tstart\tend\n" + "".join(f"{p}\t{s}\t{e}\n" for p, s, e in chunks)
-    (tmp / "chunks.tsv").write_bytes(tsv.encode("utf-8"))
-    mat = np.stack(vecs).astype("<f4") if vecs else np.zeros((0, 0), dtype="<f4")
-    (tmp / "vectors.f32").write_bytes(mat.tobytes())
-    (tmp / "meta.json").write_text(json.dumps({"dim": dim, "model": emb.model, "signature": sig}, separators=(",", ":")),
-                                   encoding="utf-8")
-    dest = folder / INDEX_DIR
-    old = folder / f"{INDEX_DIR}.old.{os.getpid()}"
-    if dest.exists():
-        os.replace(dest, old)
-    os.replace(tmp, dest)
-    shutil.rmtree(old, ignore_errors=True)
+            pass
+    dim = HASH_DIM if emb.model == "hash" else 384
+    digests = {}
+    texts = []
+    with tempfile.TemporaryDirectory(prefix=".index-", dir=folder) as tmp:
+        tsv = Path(tmp) / "chunks.tsv"
+        binary = Path(tmp) / "vectors.f32"
+        with tsv.open("wb") as chunks, binary.open("wb") as vectors:
+            def flush():
+                if texts:
+                    matrix = np.asarray(emb.embed(texts), dtype="<f4")
+                    if matrix.shape != (len(texts), dim):
+                        raise ValueError("Unexpected embedding dimensions. Check the search model and retry.")
+                    vectors.write(matrix.tobytes())
+                    texts.clear()
+
+            chunks.write(b"md_path\tstart\tend\n")
+            for key, m in sorted(rows.items()):
+                text = read(key)
+                digests[key] = store.sha256_hex(text.encode())
+                lines = store.split_lines(text)
+                path = json.dumps(key) if any(c in key for c in "\r\n\t") else key
+                for start, end in chunk_ranges(text):
+                    chunks.write(f"{path}\t{start}\t{end}\n".encode())
+                    texts.append(m.title + "\n" + "\n".join(lines[start - 1:end]))
+                    if len(texts) == 256:
+                        flush()
+            flush()
+        meta = dict(format=INDEX_FORMAT, dim=dim, model=emb.model, signature=_signature(rows, digests),
+                    chunks_sha256=store.file_hash(tsv), vectors_sha256=store.file_hash(binary))
+        legacy = legacy_digests(digests)
+        if legacy:
+            meta["legacy_digests"] = legacy
+        with store.Lock(md_root / ".ingest.lock"):
+            if ((md_root / ".pending.json").exists() or rows != store.read_manifest(folder / "manifest.tsv")
+                    or digests != snapshot()):
+                raise ValueError("Documents changed during indexing. Retry the index command.")
+            dest = store.contained(folder, INDEX_DIR)
+            store.atomic_write(dest / ".publishing", b"")
+            store.atomic_write(dest / "chunks.tsv", tsv)
+            store.atomic_write(dest / "vectors.f32", binary)
+            store.atomic_write(dest / "meta.json", json.dumps(meta).encode())
+            (dest / ".publishing").unlink()
     return True
 
 
 def index_store(md_root: Path) -> tuple[list[str], int]:
     root = md_root.resolve(strict=True)
-    folders = [d for d, _dirs, files in store.walk(root) if "manifest.tsv" in files]
+    with store.Lock(root / ".ingest.lock"):
+        store.check_format(root)
+
+    def warn(error: OSError) -> None:
+        print(f"docrag-ingest warning: Store scan incomplete. Check permissions and retry. {error}", file=sys.stderr)
+
+    folders = [d for d, _dirs, files in store.walk(root, onerror=warn)
+               if len(d.relative_to(root).parts) == 4 and "manifest.tsv" in files]
     emb = Embedder()
     rebuilt: list[str] = []
     fresh = 0
@@ -178,9 +225,9 @@ def index_store(md_root: Path) -> tuple[list[str], int]:
     return rebuilt, fresh
 
 
-def refresh_folder(md_root: Path, md_path: str) -> None:
+def refresh_folder(md_root: Path, md_path: str, emb: Embedder) -> None:
     """Rebuild the index of the version folder holding `md_path` (after an ingest)."""
     root = md_root.resolve()
     folder = root.joinpath(*md_path.split("/")[:4])
     with store.Lock(folder / ".docrag-index.lock"):
-        index_folder(root, folder, Embedder())
+        index_folder(root, folder, emb)

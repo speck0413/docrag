@@ -1,25 +1,63 @@
 name: Release
 
 on:
+  pull_request:
   push:
     tags:
       - "v*"
   workflow_dispatch:
 
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        static: [false, true]
+        python: ["3.11", "3.12", "3.13"]
+    env:
+      CI_STATIC: ${{ matrix.static }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra dev
-      - run: cargo build --release
-      # Hermetic: temp stores, 127.0.0.1 servers, offline hash embedder; slow PDF tests need DOCRAG_TEST_PDF.
-      - run: uv run pytest tests -q
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The tag matches the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Tag $GITHUB_REF_NAME doesn't match Cargo.toml version $version. Fix the tag or the version."; exit 1; }
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.93.1"
+          components: clippy
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v5.4.1
+      - run: uv sync --locked --extra dev --extra search --python ${{ matrix.python }}
+      - run: cargo build --locked --release ${{ matrix.static && '--no-default-features' || '' }}
+      - run: cargo clippy --all-targets --locked --offline ${{ matrix.static && '--no-default-features' || '' }} -- -D warnings
+      - run: cargo test --release --locked --offline ${{ matrix.static && '--no-default-features' || '' }}
+      - run: cargo fetch --locked  # Both release targets for offline notice tests
+      - run: uv run --frozen --offline pytest tests -q
+
+  production-pdf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v5.4.1
+      - run: uv sync --locked --extra dev --python 3.12
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.93.1"
+      - run: cargo build --locked --release --no-default-features
+      - name: Download the production layout and TableFormer models
+        run: |
+          uv run --frozen python -c 'from docling.datamodel.base_models import InputFormat; from docrag_ingest.ingest import _converter; _converter(False).initialize_pipeline(InputFormat.PDF)'
+      - run: uv run --frozen --offline pytest tests/production_pdf.py -q
+        env:
+          HF_HUB_OFFLINE: "1"
 
   bundle:
-    needs: tests
+    needs: [tests, production-pdf]
     strategy:
       matrix:
         include:
@@ -37,15 +75,32 @@ jobs:
             platform: windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.93.1"
           targets: ${{ matrix.target }}
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v5.4.1
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: cargo build --release --target ${{ matrix.target }} ${{ matrix.features }}
+      - run: cargo build --locked --release --target ${{ matrix.target }} ${{ matrix.features }}
+      - name: Run integration tests against the target binary
+        shell: bash
+        env:
+          CI_STATIC: ${{ matrix.target == 'x86_64-unknown-linux-musl' }}
+        run: |
+          mkdir -p target/release
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" target/release/
+          uv sync --locked --extra dev --extra search --python 3.12
+          cargo fetch --locked
+          uv run --frozen --offline pytest tests -q
       - run: uv build --wheel --out-dir wheel
+      - name: Fetch the matching native ONNX Runtime notices
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip download --only-binary=:all: --no-deps --python-version 3.12 onnxruntime==1.31.0 -d ort-notices
       - name: Assemble one folder with everything
         shell: bash
         run: |
@@ -55,8 +110,18 @@ jobs:
           mkdir -p "$d/python"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$d/"
           cp wheel/*.whl "$d/python/"
+          python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin "$d/"
-          cp README.md AGENTS.md LICENSE BENCHMARK_REPORT.md docrag.toml "$d/"
+          cp CHANGELOG.md constraints.txt AGENTS.md LICENSE docrag.toml "$d/"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag_date=$(git for-each-ref --format='%(creatordate:short)' "$GITHUB_REF")
+            python scripts/release_notes.py "$ver" "$tag_date" "$d/CHANGELOG.md"
+          fi
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
+          for doc in README.md BENCHMARK_REPORT.md; do
+            printf '> Benchmark files are in the source tree. See [scripts/](%s/scripts) and [eval/](%s/eval).\n\n' "$source_url" "$source_url" > "$d/$doc"
+            cat "$doc" >> "$d/$doc"
+          done
       - name: Compress (Linux tar.zst and tar.gz; Windows zip so Explorer can open it)
         shell: bash
         run: |
@@ -67,22 +132,71 @@ jobs:
             tar -cf - "$BUNDLE" | zstd -19 -T0 -o "dist/$BUNDLE.tar.zst"
             tar -czf "dist/$BUNDLE.tar.gz" "$BUNDLE"
           fi
-      - uses: actions/upload-artifact@v4
+      - name: Test the documented pip install from each extracted bundle
+        shell: bash
+        run: |
+          for archive in dist/*; do
+            mkdir -p "smoke-$(basename "$archive")"
+            dest="smoke-$(basename "$archive")"
+            case "$archive" in
+              *.zip) 7z x "$archive" "-o$dest" > /dev/null ;;
+              *) tar -xf "$archive" -C "$dest" ;;
+            esac
+            (
+              cd "$dest/$BUNDLE"
+              uv venv --seed --python 3.12 .smoke
+              if [ "${{ runner.os }}" = Windows ]; then
+                source .smoke/Scripts/activate
+              else
+                source .smoke/bin/activate
+                python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
+                python -c 'import torch; assert torch.version.cuda is None'
+              fi
+              python -m pip install -c constraints.txt python/*.whl
+              wheel=(python/*.whl)
+              python -m pip install -c constraints.txt "${wheel[0]}[search]"
+              python -m pip check
+              python ../../scripts/smoke_bundle.py
+            )
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.platform }}
           path: dist/*
 
+  # Every run assembles and verifies SHA256SUMS and the release notes; only a tag publishes them.
   release:
-    if: github.ref_type == 'tag'
     needs: bundle
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
-      - env:
+      - name: Assemble and verify SHA256SUMS and the release notes
+        run: |
+          (cd dist && sha256sum *.tar.zst *.tar.gz *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v} date=$(git for-each-ref --format='%(creatordate:short)' "$GITHUB_REF")
+          else
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1) date=$(date -u +%F)
+          fi
+          python3 scripts/release_notes.py "$version" "$date" > notes.md
+          test -s notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: checksums-and-notes
+          path: |
+            dist/SHA256SUMS
+            notes.md
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "docrag $GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "docrag $GITHUB_REF_NAME" --notes-file notes.md

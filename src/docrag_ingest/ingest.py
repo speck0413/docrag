@@ -2,16 +2,22 @@
 
 Output Markdown carries:
   <!-- page: N -->                         one marker per source page (paginated formats)
-  ![fig_NNN (p.N): caption](<stem>_assets/fig_NNN.png)   each figure where it appears
+  ![fig_NNN (p.N): caption](<stem_assets/fig_NNN.png>)   each figure where it appears
   > [figure caption — <model>, unverified, p.N]          optional ingest-time caption
 """
 
 from __future__ import annotations
 
 import importlib.metadata
+import os
+import subprocess
 import re
+import shutil
+import tempfile
+from contextlib import ExitStack, suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import quote
 
 from . import store
 
@@ -57,67 +63,116 @@ def fill_placeholders(md: str, blocks: list[str]) -> str:
     return text
 
 
-_NUMERIC = re.compile(r"^[-–+±<>≤≥~]?\s*\d")
-
-
-def _cells(line: str) -> list[str] | None:
-    t = line.strip()
-    if not (t.startswith("|") and t.endswith("|")) or set(t) <= set("|-: "):
-        return None
-    return [c.strip() for c in t[1:-1].split("|")]
-
-
-def mend_split_rows(md: str) -> str:
-    """Repeat labels across a table row that the PDF splits over two lines.
-
-    A merged cell becomes two Markdown rows: the symbol on one line and the description on the other (TMP102 tRD:
-    `| | Data rise time | … | 300 | ns |` then `| tRD | | SCLK ≤ 100 kHz … | 1000 | ns |`). Markdown has no row spans,
-    so both rows get both labels. Only for two adjacent data rows (both have numbers, same unit in the last column)
-    whose first two cells are complements (one on each line) and whose condition cells are both filled or both empty."""
-    lines = md.split("\n")
-    for i in range(len(lines) - 1):
-        a, b = _cells(lines[i]), _cells(lines[i + 1])
-        if not a or not b or len(a) != len(b) or len(a) < 3 or a[-1] != b[-1]:
-            continue
-        if not (any(_NUMERIC.match(c) for c in a[1:]) and any(_NUMERIC.match(c) for c in b[1:])):
-            continue
-        # Only the first two columns (symbol, description), one filled on each line, and nothing else differing in
-        # emptiness among them; e.g. a "Range" row followed by an "Accuracy" row must not be merged.
-        a_only = [c for c in (0, 1) if a[c] and not b[c] and not _NUMERIC.match(a[c])]
-        b_only = [c for c in (0, 1) if b[c] and not a[c] and not _NUMERIC.match(b[c])]
-        if len(a_only) == 1 and len(b_only) == 1 and not (a[2] == "") ^ (b[2] == ""):
-            a[b_only[0]] = b[b_only[0]]
-            b[a_only[0]] = a[a_only[0]]
-            lines[i], lines[i + 1] = "| " + " | ".join(a) + " |", "| " + " | ".join(b) + " |"
-    return "\n".join(lines)
-
-
-def _figure_text(pdf: Any, pic: Any) -> str:
-    """Words the PDF itself prints inside a figure (pin numbers, part values, axis labels): exact, from the text layer,
+def _figure_text(pdf: Any, pic: Any, cache: dict, stack: ExitStack) -> str:
+    """Words the PDF itself prints inside a figure (pin numbers, part values, axis labels) from the text layer,
     so they can be grepped. Docling leaves them out of the Markdown. Empty for raster figures and non-PDFs."""
     if pdf is None or not getattr(pic, "prov", None):
         return ""
     prov = pic.prov[0]
     try:
-        page = pdf[prov.page_no - 1]
+        if prov.page_no < 1:
+            return ""
+        if prov.page_no not in cache:
+            page = pdf[prov.page_no - 1]
+            stack.callback(_close, page)
+            text_page = page.get_textpage()
+            stack.callback(_close, text_page)
+            cache[prov.page_no] = page, text_page
+        page, text_page = cache[prov.page_no]
         b = prov.bbox.to_bottom_left_origin(page.get_height())
-        text = page.get_textpage().get_text_bounded(left=b.l, bottom=b.b, right=b.r, top=b.t)
+        text = text_page.get_text_bounded(left=b.l, bottom=b.b, right=b.r, top=b.t)
+        return " · ".join(" ".join(ln.split()) for ln in text.splitlines() if ln.strip())
     except Exception:  # text-layer extraction is a bonus; the figure itself is kept regardless
         return ""
-    return " · ".join(" ".join(ln.split()) for ln in text.splitlines() if ln.strip())
 
 
-def convert_document(src: Path, stage: Path, md_name: str, *, ocr: bool = False,
+def _docmill(src: Path, binary: str) -> Any:
+    from docling_core.types.doc import DoclingDocument
+
+    binary = os.environ.get("DOCRAG_DOCMILL") or binary
+    with tempfile.TemporaryDirectory(prefix="docrag-docmill-") as output:
+        try:
+            run = subprocess.run(
+                [binary, "convert", str(src.resolve()), "--to", "json", "--image-export-mode", "embedded", "-o", output],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False,
+            )
+        except FileNotFoundError:
+            raise ValueError("Install docmill on PATH or set DOCRAG_DOCMILL to its executable.") from None
+        if run.returncode:
+            detail = run.stderr.decode(errors="replace").strip()[-2000:]
+            raise ValueError(f"docmill exited with status {run.returncode}. {detail}")
+        graph = Path(output) / (src.stem + ".json")
+        if not graph.is_file():
+            raise ValueError("docmill produced no JSON. Check the installed version.")
+        return DoclingDocument.model_validate_json(graph.read_bytes())
+
+
+def _docling(src: Path, ocr: bool) -> Any:
+    result = _converter(ocr).convert(str(src))
+    if result.status != "success":
+        pages = sorted({err.page_no for err in result.errors if getattr(err, "page_no", None)})
+        detail = ", ".join(map(str, pages)) or "unknown"
+        raise ValueError(f"Conversion incomplete for {src.name}. Failed pages: {detail}. Check the source and retry.")
+    return result.document
+
+
+def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "docling", docmill_binary: str = "docmill",
+                     ocr: bool = False,
                      caption_url: str = "", caption_model: str = "") -> tuple[str, str]:
-    """Convert `src` with Docling; figures go to stage/<stem>_assets/. Returns (markdown, docling_version)."""
+    """Use the selected graph producer and a common Markdown and image exporter."""
+    if converter == "docmill":
+        if ocr:
+            raise ValueError("docmill has no OCR. Use --converter docling with --ocr.")
+        doc = _docmill(src, docmill_binary)
+        if src.suffix.lower() == ".pdf" and not doc.pages:
+            raise ValueError("docmill returned no PDF pages. Check for encryption or damage and retry.")
+        version = f"docmill/schema-{doc.version}"
+    elif converter == "docling":
+        doc = _docling(src, ocr)
+        version = docling_version()
+    else:
+        raise ValueError("Choose docling or docmill as the converter.")
+    with ExitStack() as stack:
+        pdf = None
+        if src.suffix.lower() == ".pdf":
+            with suppress(Exception):
+                import pypdfium2
+
+                pdf = pypdfium2.PdfDocument(str(src))
+                stack.callback(_close, pdf)
+        return _export(doc, stage, md_name, pdf, stack, caption_url, caption_model,
+                       index_pages=converter == "docmill" and src.suffix.lower() == ".pdf"), version
+
+
+def _close(resource: Any) -> None:
+    with suppress(Exception):
+        resource.close()
+
+
+def _page_bodies(doc: Any) -> dict[int, Any]:
+    """Limit repeated core walks to relevant roots. Core rebuilds page-local references when filtering each view."""
+    from docling_core.types.doc import ContentLayer
+
+    children: dict[int, list] = {p: [] for p in doc.pages}
+    for ref in doc.body.children:
+        pages = set()
+        for item, _ in doc.iterate_items(root=ref.resolve(doc), with_groups=True, traverse_pictures=True,
+                                         included_content_layers=set(ContentLayer)):
+            pages.update(prov.page_no for prov in getattr(item, "prov", []))
+            for cap in getattr(item, "captions", []):
+                pages.add(_page_of(cap.resolve(doc)))
+        # Preserve unlocated roots and the order of mixed-page groups.
+        for page in pages or doc.pages:
+            if page in children:
+                children[page].append(ref)
+    return {p: doc.body.model_copy(update={"children": refs}) for p, refs in children.items()}
+
+
+def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
+            caption_url: str, caption_model: str, *, index_pages: bool = False) -> str:
     from docling_core.types.doc import ImageRefMode
 
-    doc = _converter(ocr).convert(str(src)).document
-    pdf = None
-    if src.suffix.lower() == ".pdf":
-        import pypdfium2
-
-        pdf = pypdfium2.PdfDocument(str(src))
+    cache: dict = {}
     stem = store.assets_stem(md_name)
     assets = stage / f"{stem}_assets"
 
@@ -131,11 +186,14 @@ def convert_document(src: Path, stage: Path, md_name: str, *, ocr: bool = False,
             continue
         assets.mkdir(parents=True, exist_ok=True)
         name = f"fig_{i:03d}.png"
+        store.check_names(assets, name)
         img.save(assets / name, format="PNG")
         cap = " ".join((pic.caption_text(doc) or "").split())
         tag = f"fig_{i:03d} (p.{page})" if page else f"fig_{i:03d}"
-        block = f"![{tag}: {cap}]({stem}_assets/{name})" if cap else f"![{tag}]({stem}_assets/{name})"
-        if words := _figure_text(pdf, pic):
+        if cap:
+            tag += ": " + cap.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
+        block = f"![{tag}](<{quote(stem)}_assets/{name}>)"
+        if words := _figure_text(pdf, pic, cache, stack):
             block += f"\n> [text in figure, from the PDF: {words}]"
         if caption_url and caption_model:
             from .vision import caption_figure
@@ -149,33 +207,285 @@ def convert_document(src: Path, stage: Path, md_name: str, *, ocr: bool = False,
 
     pages = sorted(doc.pages) if doc.pages else []
     if not pages:
-        md = mend_split_rows(doc.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER))
-        return fill_placeholders(md, [b for _, b in blocks]), docling_version()
+        md = doc.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER)
+        return fill_placeholders(md, [b for _, b in blocks])
 
     parts = []
+    bodies = _page_bodies(doc) if index_pages and len(pages) > 100 and pages[0] == 1 else {}
     for p in pages:
-        md = doc.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER, page_no=p)
-        md = mend_split_rows(md)
+        view = doc.model_copy(update={"body": bodies[p]}).filter(page_nrs={p}) if bodies else doc
+        md = view.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER, page_no=p)
         parts.append(f"<!-- page: {p} -->\n\n" + fill_placeholders(md, [b for pg, b in blocks if pg == p]).strip("\n"))
     unplaced = [b for pg, b in blocks if pg not in pages and b]
     text = "\n\n".join(parts) + "\n"
     if unplaced:
         text = fill_placeholders(text, unplaced)
-    return text, docling_version()
+    return text
+
+
+# Only inline raster links within the submitted tree are importable.
+# A plain destination may hold parentheses nested two deep or escaped; a title may use "", '' or ().
+_IMAGE = re.compile(
+    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*(?:<([^>\n]+)>|((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s+(?:"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*\)"""
+)
+
+_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+_QUOTE = re.compile(r"(?: {0,3}>[ \t]?)*")
+_TICKS = re.compile(r"`+")
+_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+_LIST_ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
+_BLOCK = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|<!--|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$))")
+
+
+class _Run(NamedTuple):
+    s: int
+    e: int
+
+    def start(self):
+        return self.s
+
+    def end(self):
+        return self.e
+
+
+def _lines(text):
+    """Lines ending at \n only, as the reader splits them (str.splitlines also splits at \r, \f, U+2028 ...)."""
+    return re.findall(r"[^\n]*\n|[^\n]+$", text)
+
+
+def _image_links(text):
+    """Search prose only. Fences take precedence over inline backtick runs."""
+    def prose(start, end):
+        # Pair only runs of equal length. Unmatched runs are literal text.
+        runs = []
+        for run in _TICKS.finditer(text, start, end):
+            # A backslash-escaped backtick is text, so an odd run of backslashes takes the run's first backtick.
+            at, slashes = run.start(), 0
+            while at - slashes - 1 >= 0 and text[at - slashes - 1] == "\\":
+                slashes += 1
+            if slashes % 2 and run.end() - at == 1:
+                continue
+            runs.append(_Run(at + slashes % 2, run.end()))
+        closes = {}
+        next_run = {}
+        for run in reversed(runs):
+            width = run.end() - run.start()
+            if width in next_run:
+                closes[run.start()] = next_run[width]
+            next_run[width] = run.end()
+        # Only the opening ! must be prose. Inline code can occur inside the alt text.
+        links = _IMAGE.finditer(text, start, end)
+        link = next(links, None)
+        for run in runs:
+            if run.start() < start or run.start() not in closes:
+                continue
+            while link and link.start() < run.start():
+                yield link
+                link = next(links, None)
+            start = closes[run.start()]
+            while link and link.start() < start:
+                link = next(links, None)
+        if link:
+            yield link
+            yield from links
+
+    start = offset = 0
+    closing = None
+    # An indented line is code only after a blank line (or another code line) outside a list: indented text after
+    # a paragraph is a continuation, and indented text in a list belongs to the item (CommonMark).
+    blank_before, in_list, in_code = True, False, False
+    depth_before = 0
+    for line in _lines(text):
+        prefix = _QUOTE.match(line)
+        depth = prefix[0].count(">")
+        body = line[prefix.end():]
+        end = offset + len(line)
+        blank = not body.strip()
+        if closing and depth < fence_depth:
+            closing = None  # Leaving a quote also ends its unclosed fence.
+        if closing:
+            if depth == fence_depth and closing.fullmatch(body):
+                closing = None
+            start = end
+            blank = False
+        elif not blank and body.startswith(("    ", "\t")) and (in_code or (blank_before and not in_list)):
+            yield from prose(start, offset)
+            start = end
+            in_code = True
+        elif opening := _FENCE.match(body):
+            yield from prose(start, offset)
+            fence_depth = depth
+            closing = re.compile(rf" {{0,3}}{opening[1][0]}{{{len(opening[1])},}}[ \t\r\n]*")
+            start = end
+            in_code = False
+        elif not blank:
+            in_code = False
+            if _LIST_ITEM.match(body):
+                in_list = True
+            elif blank_before and not body.startswith((" ", "\t")):
+                in_list = False  # an unindented paragraph after a blank line ends the list
+        block = _BLOCK.match(body)
+        if start <= offset and (blank or block or depth != depth_before):
+            # Code spans never cross a paragraph: pair backticks within each block (a heading, an HTML line such
+            # as a page marker, a list item, or entering or leaving a quote starts a new one; a heading or HTML
+            # line also ends it).
+            yield from prose(start, offset)
+            start = offset
+            if blank or (block and not _LIST_ITEM.match(body)):
+                yield from prose(offset, end)
+                start = end
+        depth_before = depth
+        # a heading is a whole block, so an indented line right after it starts code, as after a blank line
+        blank_before = blank or bool(not closing and _HEADING.match(body))
+        offset = end
+    yield from prose(start, len(text))
+
+
+def _linked_images(snapshot, src, root, warnings):
+    import hashlib
+    import posixpath
+    from urllib.parse import unquote, urlsplit
+
+    # Keep the ordinary Markdown path streaming for large generated manuals.
+    with snapshot.open("rb") as source:
+        previous = b""
+        while chunk := source.read(65536):
+            if b"![" in previous + chunk:
+                break
+            previous = chunk[-1:]
+        else:
+            return "", None, False
+    text = snapshot.read_bytes().decode("utf-8", errors="replace")
+    images = {}
+    seen = set()
+    slot = 0  # figures are numbered by link position, present or not, so completing an import keeps every number
+    missing = False
+    digest = hashlib.sha256()
+    links = list(_image_links(text))
+    aliasing = []
+    if warnings is not None:
+        prose_at = {m.start() for m in links}
+        for m in _IMAGE.finditer(text):
+            target = m[2] or m[3]
+            if m.start() not in prose_at and not urlsplit(target).scheme and store.ext_lower(target) in store.IMAGE_EXTS:
+                warnings.append(f"Left image link {target} in {src.name} unchanged because it is inside code.")
+        for m in re.finditer(r"!\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*\]\[[^\]\n]*\]", text):
+            warnings.append(f"Left reference-style image {m[0]} in {src.name} unchanged. docrag imports inline "
+                            "image links only: write it as ![alt](file.png) to import the image.")
+    for match in links:
+        link = match[2] or match[3]
+        if link in seen:
+            continue
+        seen.add(link)
+        url = urlsplit(link)
+        if url.scheme or url.netloc or link.startswith("/"):
+            continue
+        target = unquote(url.path if match[2] else re.sub(r"\\([!-/:-@[-`{-~])", r"\1", url.path))
+        raster = store.ext_lower(target) in store.IMAGE_EXTS
+        if raster:
+            slot += 1
+        if root and raster:
+            rel = posixpath.normpath(posixpath.join(src.parent.relative_to(root).as_posix(), target))
+            if not any(p.startswith(".") for p in rel.split("/")) and "\\" not in rel and ":" not in rel:
+                try:
+                    path = store.contained(root, store.clean_rel_name(rel))
+                except ValueError:
+                    raise ValueError(f"Cannot import image {link} in {src.name} because it is a link or points "
+                                     "outside the folder. Copy the image file into the folder instead.") from None
+                if path.is_file():
+                    copy = snapshot.parent / f".image-{slot}"
+                    shutil.copyfile(path, copy)
+                    digest.update(f"{slot}:".encode())
+                    digest.update(hashlib.sha256(link.encode()).digest())
+                    digest.update(store.file_hash(copy).encode())
+                    images[link] = (copy, f"fig_{slot:03d}.png")
+                    continue
+        missing = missing or raster
+        # A link left as it is stays in the stored Markdown, so it must not look like a figure docrag generates.
+        if raster and re.fullmatch(r"(?:.*/)?[^/]*_assets/fig_\d{3,}\.png", posixpath.normpath(target)):
+            aliasing.append(link)
+        if warnings is not None:
+            warnings.append(f"Missing image {link} in {src.name}. Upload the folder or archive with its raster images.")
+    if aliasing:
+        shape = "looks like a generated figure (name_assets/fig_NNN.png), so readers could cite an unrelated image"
+        if root is None:  # a file added on its own brings no images, even ones beside it
+            raise ValueError(f"Cannot import {src.name} on its own because its image link {aliasing[0]} {shape}. "
+                             f"Add the folder that holds {src.name} and its images instead, or remove the link.")
+        raise ValueError(f"Cannot import {src.name} because image link {aliasing[0]} is missing and {shape}. "
+                         "Supply the image or remove the link.")
+
+    def convert(stage, md_name):
+        from PIL import Image
+        folder = store.assets_stem(md_name) + "_assets"
+        (stage / folder).mkdir()
+        for path, name in images.values():
+            try:
+                with Image.open(path, formats=["PNG", "JPEG", "GIF", "BMP", "WEBP"]) as image:
+                    image.convert("RGBA").save(stage / folder / name)
+            except (OSError, Image.DecompressionBombError) as exc:
+                raise ValueError(f"Cannot import an image for {src.name}. Check the image format and dimensions.") from exc
+
+        def rewrite(match):
+            value = images.get(match[2] or match[3])
+            return f"![{match[1]}](<{quote(folder)}/{value[1]}>)" if value else match[0]
+
+        parts = []
+        start = 0
+        for match in links:
+            parts.extend((text[start:match.start()], rewrite(match)))
+            start = match.end()
+        parts.append(text[start:])
+        return "".join(parts), marker
+
+    marker = "markdown-images-" + digest.hexdigest() if images else ""
+    return marker, convert, missing
 
 
 def ingest_path(md_root: Path, raw_root: Path, rel_name: str, src: Path, o: store.IngestOpts, *,
+                converter: str = "docling", docmill_binary: str = "docmill",
                 ocr: bool = False, caption_url: str = "", caption_model: str = "",
+                image_root: Path | None = None, warnings: list | None = None,
                 index: bool = False, source_url: str = "", source_version: str = "") -> dict[str, Any]:
     """Ingest one file from disk; with `index`, refresh its folder's search index afterwards."""
-    def convert(stage: Path, md_name: str) -> tuple[str, str]:
-        return convert_document(src, stage, md_name, ocr=ocr, caption_url=caption_url,
-                                caption_model=caption_model)
+    store.check_utf8(rel_name)
+    with tempfile.TemporaryDirectory(prefix="docrag-source-") as td:
+        snapshot = Path(td) / src.name
+        shutil.copyfile(src, snapshot)
+        snapshot.chmod(snapshot.stat().st_mode & src.stat().st_mode & 0o666)
 
-    res = store.ingest_file(md_root, raw_root, rel_name, src.read_bytes(), o, convert=convert,
-                            source_url=source_url, source_version=source_version)
-    if index and res["status"] == "ingested":
-        from . import search
+        def convert(stage: Path, md_name: str) -> tuple[str, str]:
+            try:
+                return convert_document(snapshot, stage, md_name, converter=converter, docmill_binary=docmill_binary,
+                                        ocr=ocr, caption_url=caption_url,
+                                        caption_model=caption_model)
+            except OSError:
+                # Preserve the filesystem path and errno for batch diagnostics.
+                raise
+            except Exception as exc:
+                reason = " ".join(str(exc).split()) or type(exc).__name__
+                raise ValueError(f"Cannot convert {rel_name}. Check the document and retry. {reason}") from None
 
-        search.refresh_folder(md_root, res["path"])
+        if store.ext_lower(rel_name) == "md" and warnings is not None:
+            from dataclasses import replace
+            marker, convert, missing = _linked_images(snapshot, src, image_root, warnings)
+            o = replace(o, image_digest=marker, missing_images=missing)
+        res = store.ingest_file(md_root, raw_root, rel_name, snapshot, o, convert=convert,
+                                source_url=source_url, source_version=source_version)
+    if index:
+        refresh_indexes(md_root, [res])
     return res
+
+
+def refresh_indexes(md_root: Path, results: list[dict[str, Any]]) -> None:
+    """Refresh each affected version once. A stored document survives an index failure."""
+    from . import search
+
+    folders = {"/".join(r["path"].split("/")[:4]): r for r in results}
+    emb = None
+    for row in folders.values():
+        try:
+            emb = emb or search.Embedder()
+            search.refresh_folder(md_root, row["path"], emb)
+        except Exception as exc:
+            warning = f"Document stored. Run docrag-ingest index to refresh search. {exc}"
+            row["warning"] = " ".join(filter(None, [row.get("warning"), warning]))

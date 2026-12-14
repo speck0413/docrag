@@ -3,6 +3,7 @@ ports; search uses the offline `hash` embedder; no user config, no network, no m
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import socket
@@ -15,14 +16,17 @@ from pathlib import Path
 
 import pytest
 
+def png_bytes(red=0):
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (1, 1), (red, 0, 0)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 REPO = Path(__file__).resolve().parents[1]
 RUST = REPO / "target" / "release" / ("docrag.exe" if os.name == "nt" else "docrag")
 INGEST = [sys.executable, "-m", "docrag_ingest"]
-
-
-@pytest.fixture(scope="session", autouse=True)
-def rust_build() -> None:
-    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=REPO, check=True)
 
 
 @pytest.fixture
@@ -50,7 +54,8 @@ def write_cfg(folder: Path, *, md: Path | None = None, url: str | None = None, a
         lines += ['mode = "remote"', f"server_url = {toml_str(url)}"]
     lines.append(extra)
     if md:
-        lines += ["[paths]", f"md_dir = {toml_str(md)}", f"raw_dir = {toml_str(md.parent / 'raw')}"]
+        lines += ["[paths]", f"md_dir = {toml_str(md)}", f"raw_dir = {toml_str(md.parent / 'raw')}",
+                  f"archive_dir = {toml_str(md.parent / 'archive')}"]
     (folder / "docrag.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return folder
 
@@ -69,6 +74,7 @@ def add(store: Path, files: list[Path], cwd: Path, env: dict[str, str], *, vendo
         version: str = "1.0", extra: list[str] | None = None) -> subprocess.CompletedProcess:
     """`docrag-ingest add` text files into `store` (md/ and raw/ inside it)."""
     return ingest(["add", *map(str, files), "--md", str(store / "md"), "--raw", str(store / "raw"),
+                   "--archive", str(store / "archive"),
                    "--vendor", vendor, "--tool", tool, "--version", version, *(extra or [])], cwd, env)
 
 
@@ -150,18 +156,25 @@ def corpus(tmp_path: Path, env: dict[str, str]) -> Path:
     src = work / "src"
     (src / "v1" / "sub").mkdir(parents=True)
     (src / "v1" / "ds.md").write_text(DS_V1, encoding="utf-8")
-    (src / "v1" / "my notes.txt").write_text("note one\r\nline two\n", encoding="utf-8")
+    (src / "v1" / "my notes.txt").write_bytes(b"note one\r\nline two\n")
     (src / "v1" / "sub" / "deep.md").write_text("# Deep\nVcc 1.8 V in deep\n", encoding="utf-8")
     (src / "v2").mkdir()
     (src / "v2" / "ds.md").write_text(DS_V1.replace("3.3 V", "5 V"), encoding="utf-8")
+    for v in ("v1", "v2"):  # the figure arrives with its Markdown, as an import or a conversion supplies it
+        (src / v / "ds_assets").mkdir()
+        (src / v / "ds_assets" / "fig_001.png").write_bytes(png_bytes(int(v[1])))
     (src / "policy.md").write_text("# Policy\nShutdown at 85 C\n", encoding="utf-8")
     store = work / "store"
     assert add(store, [src / "v1"], work, env).returncode == 0
-    assert add(store, [src / "v2" / "ds.md"], work, env, version="2.0").returncode == 0
+    assert add(store, [src / "v2"], work, env, version="2.0").returncode == 0
     r = add(store, [src / "policy.md"], work, env, tool="policy", extra=["--category", "internal"])
     assert r.returncode == 0, r.stderr
-    for v in ("v1.0", "v2.0"):
-        fig = store / "md" / "docs" / "acme" / "widget" / v / "ds_assets" / "fig_001.png"
-        fig.parent.mkdir(parents=True, exist_ok=True)
-        fig.write_bytes(b"\x89PNG fake " + v.encode())
+    for v in ("v1.0", "v2.0"):  # the exact fixture bytes, which tests compare against
+        (store / "md" / "docs" / "acme" / "widget" / v / "ds_assets" / "fig_001.png").write_bytes(png_bytes(int(v[1])))
     return work
+
+
+def empty_store(md: Path) -> None:
+    from docrag_ingest import store
+    with store.Lock(md / ".ingest.lock"):
+        store.ownership(md, md.parent / "raw", claim=True)
