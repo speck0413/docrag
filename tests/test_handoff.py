@@ -1032,3 +1032,23 @@ def test_port_zero_reports_the_bound_port(tmp_path: Path, env: dict) -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def test_onnx_runtime_telemetry_is_off(tmp_path, env):
+    """ONNX Runtime reports usage to Microsoft unless ORT_DISABLE_TELEMETRY is set: both programs set it (the writer
+    also inherits it from docrag) and keep an operator's own value."""
+    import subprocess
+
+    writer = tmp_path / "writer.py"
+    writer.write_text("import json, os, sys\n"
+                      "open(sys.argv[0] + '.seen', 'w').write(os.environ.get('ORT_DISABLE_TELEMETRY', 'unset'))\n"
+                      "print(json.dumps({'results': []}))\n")
+    empty_store(tmp_path / "md")
+    cfg = write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, ingest_command=[sys.executable, "-S", str(writer)])
+    clean = {k: v for k, v in env.items() if k != "ORT_DISABLE_TELEMETRY"}
+    for given, expected in ((None, "1"), ("0", "0")):
+        run_env = clean if given is None else dict(clean, ORT_DISABLE_TELEMETRY=given)
+        docrag(args(make_files(tmp_path / str(given))), cfg, run_env)
+        assert (tmp_path / "writer.py.seen").read_text() == expected
+    script = "import os, docrag_ingest; print(os.environ['ORT_DISABLE_TELEMETRY'])"
+    assert subprocess.check_output([sys.executable, "-c", script], env=clean, text=True).strip() == "1"

@@ -466,6 +466,11 @@ fn config_arg(args: &[String]) -> Option<PathBuf> {
 }
 
 fn main() {
+    // ONNX Runtime sends usage telemetry to Microsoft unless this is set (the glibc bundle's library and the
+    // writer's Python package both do). Set before any thread starts; the writer inherits it.
+    if std::env::var_os("ORT_DISABLE_TELEMETRY").is_none() {
+        std::env::set_var("ORT_DISABLE_TELEMETRY", "1");
+    }
     let args: Vec<String> = std::env::args().collect();
     let config = engine::load_config(config_arg(&args).as_deref());
     let pre_cfg = config.clone().unwrap_or_default();

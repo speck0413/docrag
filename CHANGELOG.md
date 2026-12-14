@@ -115,6 +115,8 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 - New `linux-x86_64-glibc` bundle with local semantic search, built on Rocky Linux 9 for glibc 2.34 or later.
   It ships Microsoft's ONNX Runtime 1.31.0 as `libonnxruntime.so.1`, to keep beside `docrag`.
   docs/DEPLOYMENT.md has a Rocky Linux 9 install.
+- ONNX Runtime's usage telemetry to Microsoft is turned off: both programs set `ORT_DISABLE_TELEMETRY=1` unless it is
+  already set.
 - Verify downloads against SHA256SUMS. BENCHMARK_REPORT.md has the v0.4.0 benchmark (n=3, Haiku and Sonnet).
 
 ## 0.3.0

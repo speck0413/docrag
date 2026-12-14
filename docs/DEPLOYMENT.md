@@ -16,7 +16,10 @@ Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
 on RHEL-family systems (installed by default) and `libssl3` on Debian 12 or Ubuntu 22.04 (`sudo apt install libssl3`;
-slim container images lack it). Use the glibc bundle for a Linux server with search. The static bundle cannot run
+slim container images lack it).
+ONNX Runtime, which runs search embeddings in both programs (and OCR in the writer), sends usage telemetry to
+Microsoft unless `ORT_DISABLE_TELEMETRY` is set. docrag and docrag-ingest set it to `1` at startup unless it is
+already set, so no telemetry leaves the host. Use the glibc bundle for a Linux server with search. The static bundle cannot run
 semantic search locally, but it can search through a docrag server.
 
 **Building from source** (other CPUs, or to change the build): on a glibc host with a Rust
