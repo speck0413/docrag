@@ -431,8 +431,13 @@ def version_folders(tool: Path) -> list[Path]:
         try:
             mode = os.stat(tool / name).st_mode
         except FileNotFoundError as exc:
-            raise OSError(errno.EIO, f"{tool / name} was listed but then reported missing. Check the storage "
-                                     "and retry") from exc
+            try:
+                if stat.S_ISLNK(os.lstat(tool / name).st_mode):
+                    continue  # a dangling symlink is no version folder (as before)
+            except FileNotFoundError:
+                pass
+            raise OSError(errno.EIO, f"{tool / name} was listed but then reported missing. Check that the store's "
+                                     "storage is reachable, then retry the command") from exc
         if stat.S_ISDIR(mode):
             folders.append(tool / name)
     return folders

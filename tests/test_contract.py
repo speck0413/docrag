@@ -2447,7 +2447,7 @@ def test_writes_survive_a_misreported_missing_file(tmp_path, monkeypatch, lie):
     store.ingest_file(md, raw, "x.md", b"one", opts)
     v1 = md / "docs/v/t/v1"
     pending = md / ".pending.json"
-    exists, is_dir, read_bytes, lied = Path.exists, Path.is_dir, Path.read_bytes, []
+    exists, read_bytes, lied = Path.exists, Path.read_bytes, []
 
     def once(real, target, error=None, always=False):
         def lying(path, *args, **kwargs):
@@ -2491,7 +2491,13 @@ def test_writes_survive_a_misreported_missing_file(tmp_path, monkeypatch, lie):
             patch.setattr(store, "write_manifest", second_fails)
             with pytest.raises(OSError, match="interrupted"):
                 store.ingest_file(md, raw, "x.md", b"two", opts)
-        monkeypatch.setattr(Path, "is_dir", once(is_dir, v1, always=True))
+        real_stat = os.stat
+
+        def stat_lie(path, *args, **kwargs):  # v1 looks missing to every lookup (Path.is_dir uses os.stat too)
+            if Path(path) == v1:
+                raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+            return real_stat(path, *args, **kwargs)
+        monkeypatch.setattr(os, "stat", stat_lie)
         try:
             store.clean_stages(md, raw)
         except OSError:
@@ -2508,6 +2514,17 @@ def test_writes_survive_a_misreported_missing_file(tmp_path, monkeypatch, lie):
     latest = [m.version for f in (v1, md / f"docs/v/t/v{opts.version}")
               for m in store.read_manifest(f / "manifest.tsv").values() if m.is_latest and Path(m.md_path).name == "x.md"]
     assert latest == [f"v{opts.version}"]
+
+
+def test_a_dangling_symlink_in_a_tool_folder_is_ignored(tmp_path):
+    """Council 25: confirming version folders must not turn a dangling link into an error for every add."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", compress=False)
+    store.ingest_file(md, raw, "a.md", b"a", opts)
+    (md / "docs/v/t/v9").symlink_to(tmp_path / "gone")
+    assert store.ingest_file(md, raw, "b.md", b"b", opts)["status"] == "ingested"
 
 
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):
