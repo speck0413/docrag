@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 corpus*/
 eval/results*.json
+eval/benchmark_*.json
 .pytest_cache/
 dist/
 *.egg-info/

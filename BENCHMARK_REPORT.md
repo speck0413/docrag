@@ -223,6 +223,9 @@ project. See `docs/DEPLOYMENT.md`.
 - **Citation checks are a proxy.** A cited line can contain the value without the answer having read it.
 
 ## Files
+The question suites are in the repository. The result files below are not: they hold generated answers and
+quoted corpus text, so they stay with the maintainer (written to `eval/`, which ignores them) and are
+available on request.
 - **Main suite:**
   - `eval/benchmark_v0.4.json` (docrag);
   - `eval/benchmark_v0.4_native_plain.json` (no tools, and plain tools on the Markdown and the originals).
