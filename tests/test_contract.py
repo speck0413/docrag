@@ -3267,6 +3267,37 @@ def test_figure_citations_round_eleven(tmp_path, env):
     assert "a_assets/fig_004.png" in hit("QUOTED")
 
 
+def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
+    """Alt text that runs onto later lines is image syntax the writer doesn't import: its lines never cite the
+    next figure, which the writer numbers as if the unparsed image were text."""
+    import time
+
+    src = tmp_path / "input"
+    src.mkdir()
+    for color, name in enumerate(("one", "two", "three")):
+        (src / f"{name}.png").write_bytes(png_bytes(color))
+    (src / "a.md").write_text(
+        "![multi\nline MULTI](one.png)\n\n"
+        "![second](two.png) SECOND\n\n"  # 001
+        "![three\nlines MIDDLE\nof alt LAST](three.png)\n\n"
+        + "![x] " * 200_000 + "MANY\n")  # unparsed openers on one line: checked in one pass
+    root, work = tmp_path / "store", cfg(tmp_path)
+    assert add(root, [src], work, env).returncode == 0
+    assets = root / "md/docs/acme/widget/v1.0/a_assets"
+    assert [p.name for p in assets.iterdir()] == ["fig_001.png"]
+
+    def hit(word):
+        line, = [l for l in docrag(["grep", word], work, env).stdout.splitlines() if word in l]
+        return line
+
+    for word in ("MULTI", "MIDDLE", "LAST"):
+        assert "[figure: " not in hit(word), word
+    assert "a_assets/fig_001.png | second]" in hit("SECOND")
+    started = time.monotonic()
+    assert "[figure: " not in hit("MANY")
+    assert time.monotonic() - started < 5
+
+
 def test_writer_splits_lines_only_at_newlines(tmp_path, env):
     src = tmp_path / "input"
     src.mkdir()

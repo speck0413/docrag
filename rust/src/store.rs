@@ -979,7 +979,8 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
 /// An image link whose destination continues on the next line: `![alt](start-of-path` at the end of a line.
 fn open_link_rx() -> &'static Regex {
     static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    RX.get_or_init(|| Regex::new(r"!\[(?:\\.|[^\]\\])*\]\([^)]*$").unwrap())
+    // alt text or a destination left open at the end of the line
+    RX.get_or_init(|| Regex::new(r"!\[(?:\\.|[^\]\\])*(?:\]\([^)]*)?$").unwrap())
 }
 
 fn image_rx() -> &'static Regex {
@@ -1278,11 +1279,17 @@ impl<'a> FigureIndex<'a> {
         }
         // Any other `![` outside code is image syntax docrag doesn't parse (deeper nesting, a shortcut reference,
         // alt text running onto the next line): never a figure, and it must not borrow a neighbour's citation.
+        // `found` is sorted and its spans are disjoint, so one pass finds the span each opener may fall in.
+        let (mut blockers, mut k) = (Vec::new(), 0);
         for (a, _) in line.match_indices("![") {
-            if outside(a) && !found.iter().any(|f| f.0 <= a && a < f.1) {
-                found.push((a, a + 2, None));
+            while found.get(k).is_some_and(|f| f.1 <= a) {
+                k += 1;
+            }
+            if outside(a) && !found.get(k).is_some_and(|f| f.0 <= a) {
+                blockers.push((a, a + 2, None));
             }
         }
+        found.extend(blockers);
         found.sort_by_key(|f| f.0);
         found
     }
