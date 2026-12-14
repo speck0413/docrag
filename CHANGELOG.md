@@ -42,7 +42,8 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   Streaming uploads, conversion deadlines and partial results help diagnose interrupted batches.
   `docrag serve --port 0` prints the port it actually bound.
   Recovery publishes a journalled document only if its staged Markdown and figures are the ones the plan recorded;
-  a damaged stage, including a compressed one cut short, stays journalled for the operator. A header picture no longer takes a body figure's place.
+  a damaged stage, including a compressed one cut short, stays journalled for the operator, and so do documents whose
+  manifest can't be written, until `docrag-ingest clean-stages` succeeds. A header picture no longer takes a body figure's place.
 
 ### New sources and original files
 
@@ -63,9 +64,10 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   line) never borrows a neighbouring figure's citation; inline code inside alt text or a title is text (even when the
   span wraps), as is a `]` in a link or autolink nested in alt text, and a heading,
   list item, blockquote or thematic break ends any image syntax left open. Figures equally near above and below a
-  match name none. A code span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
+  match name none, and so does a paragraph holding image syntax that isn't a complete one-line image. A code span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
 - PDF figures: a picture that spans two pages is placed once, on its first page, and no longer displaces the
-  next picture; a header picture (Docling's furniture layer) is listed under Figures on its own page.
+  next picture, and a literal `<!-- image -->` in a document no longer takes a picture's place; a header picture (Docling's furniture layer) is listed under Figures on its own page.
+- Markdown import follows CommonMark for escaped images (`\![…](…)`) and images inside autolinks: both are text.
 - Imported Markdown images keep their title as searchable text in parentheses after the rewritten link.
   Documents already imported keep their old text until imported again.
 - Warnings from an archive (such as a skipped link) no longer replace its documents' own warnings, and an input with

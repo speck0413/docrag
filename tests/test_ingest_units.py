@@ -1449,6 +1449,29 @@ def test_export_fills_placeholders_with_body_pictures(tmp_path):
     assert Image.open(tmp_path / "x_assets/fig_002.png").getpixel((1, 1)) == (0, 0, 255)
 
 
+def test_export_ignores_placeholder_text_in_the_document(tmp_path):
+    """A literal `<!-- image -->` (Docling's default placeholder) in a code block stays text and takes no picture's
+    place (council 18)."""
+    from contextlib import ExitStack
+
+    from docling_core.types.doc import BoundingBox, DoclingDocument, ImageRef, ProvenanceItem, Size
+    from PIL import Image
+
+    from docrag_ingest import ingest as pipeline
+
+    prov = ProvenanceItem(page_no=1, charspan=(0, 0), bbox=BoundingBox(l=0, t=50, r=50, b=0))
+    doc = DoclingDocument(name="literal")
+    doc.add_page(page_no=1, size=Size(width=100, height=100))
+    doc.add_code(text="<!-- image -->", prov=prov)
+    doc.add_text(label="text", text="BEFORE", prov=prov)
+    doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 200), "red"), dpi=72), prov=prov)
+    doc.add_text(label="text", text="AFTER", prov=prov)
+    with ExitStack() as stack:
+        text = pipeline._export(doc, tmp_path, "x.md", None, stack, "", "")
+    assert "<!-- image -->" in text.partition("BEFORE")[0]
+    assert "x_assets/fig_001.png" in text.partition("BEFORE")[2].partition("AFTER")[0]
+
+
 def test_export_places_a_picture_spanning_pages_once(tmp_path):
     """A picture with provenance on pages 1 and 2 fills its slot on page 1 only; the picture that belongs on page 2
     keeps its own place there (council 17)."""

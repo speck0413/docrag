@@ -23,7 +23,9 @@ from urllib.parse import quote
 
 from . import store
 
-PLACEHOLDER = "<!-- image -->"
+# Marks where the exporter put each picture. Random per process, so no text in a document (such as a literal
+# "<!-- image -->", Docling's default, in a code block) can take a picture's place.
+PLACEHOLDER = f"<!-- docrag-picture-{os.urandom(16).hex()} -->"
 MIN_FIGURE_PX = 96
 
 
@@ -343,7 +345,27 @@ def _multiline_alts(text):
         pos = i + 1
 
 
+_AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>")
+
+
 def _image_links(text):
+    """Inline images in prose, as CommonMark reads them: not code, not an escaped `\\![`, and not inside an
+    autolink (`<https://x![a](b.png)>` is one link)."""
+    for link in _prose_image_links(text):
+        at = link.start()
+        slashes = 0
+        while at - slashes > 0 and text[at - slashes - 1] == "\\":
+            slashes += 1
+        if slashes % 2:
+            continue
+        line_start = text.rfind("\n", max(0, at - 2048), at) + 1
+        opener = text.rfind("<", line_start, at)
+        if opener != -1 and (auto := _AUTOLINK.match(text, opener)) and auto.end() > at:
+            continue
+        yield link
+
+
+def _prose_image_links(text):
     """Search prose only. Fences take precedence over inline backtick runs."""
     def prose(start, end):
         # Left to right, as CommonMark: an opening run honours a backslash escape (an odd run of backslashes takes

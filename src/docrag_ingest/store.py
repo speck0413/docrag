@@ -1415,6 +1415,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
     retired = []
     stages = []
     waiting = []
+    journalled = {}  # folder -> [(plan, stage)] applied in this replay, kept journalled if its manifest fails
     failure = None
     for plan, (row, old) in zip(plans, entries):
         if not archive_verified:
@@ -1463,6 +1464,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                 failure = exc  # Never report success to the submitting writer.
             continue
         applied.setdefault(folder, []).append(row.md_path)
+        journalled.setdefault(folder, []).append((plan, stages[-1]))
         dirty.add(folder)
         if row.is_latest:
             latest.setdefault(folder.parent, {})[doc_key(row)] = row.md_path
@@ -1492,10 +1494,14 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             # The on-disk manifest may still reference an old original. Never
             # retire originals against a snapshot that failed to publish.
             retired.clear()
-            affected = [row.md_path for row, _ in entries
-                        if folder.parent == md_root / row.category / row.vendor / row.tool]
-            print(f"Warning: Cannot publish {folder}/manifest.tsv for {', '.join(affected)}. {exc} "
-                  "Check the folder and re-ingest the affected documents.", file=sys.stderr)
+            # Its documents and figures are in place but the manifest isn't: keep their plans and stages (with
+            # the old figures) journalled, as after a crash, so readers refuse them and a replay finishes the job.
+            kept = journalled.get(folder, [])
+            waiting.extend(plan for plan, _ in kept)
+            stages = [stage for stage in stages if all(stage != held for _, held in kept)]
+            affected = [plan["row"]["md_path"] for plan, _ in kept]
+            print(f"Warning: Cannot publish {folder}/manifest.tsv for {', '.join(affected)}, so they remain "
+                  f"journalled. {exc} Fix the folder, then run docrag-ingest clean-stages.", file=sys.stderr)
             if archive_verified:
                 failure = exc
     if retired:

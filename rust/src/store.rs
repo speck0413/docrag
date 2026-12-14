@@ -1253,6 +1253,9 @@ pub struct FigureIndex<'a> {
     last_image: Vec<Option<usize>>,
     /// The nearest code line at or above each line: a figure is never looked up across code.
     last_code: Vec<Option<usize>>,
+    /// Per line: whether its paragraph holds image syntax this index doesn't fully parse on one line. Such a
+    /// paragraph neither lends nor borrows a figure by proximity, so a misreading can only withhold a citation.
+    tainted: Vec<bool>,
 }
 
 impl<'a> FigureIndex<'a> {
@@ -1282,6 +1285,7 @@ impl<'a> FigureIndex<'a> {
             lone: vec![None; n],
             last_image: Vec::with_capacity(n),
             last_code: Vec::with_capacity(n),
+            tainted: vec![false; n],
         };
         let mut code = None;
         for i in 0..n {
@@ -1303,7 +1307,8 @@ impl<'a> FigureIndex<'a> {
             let text = line.trim_start_matches(' ');
             block_code = index.line_is_code(i)
                 && ((block_code && wrapped)
-                    || ["```", "~~~"].iter().any(|f| text.starts_with(f))
+                    || text.starts_with("~~~")
+                    || (text.starts_with("```") && !text.trim_start_matches('`').contains('`'))
                     || (line.len() - text.len() >= 4 && !wrapped));
             if line.trim().is_empty() || block_code {
                 running = None;
@@ -1345,6 +1350,16 @@ impl<'a> FigureIndex<'a> {
         }
         index.held = held;
         index.open_from = open_from;
+        let mut paragraph = 0;
+        let mut unparsed = false;
+        for i in 0..=n {
+            if i == n || lines[i].trim().is_empty() {
+                index.tainted[paragraph..i].fill(unparsed);
+                (paragraph, unparsed) = (i + 1, false);
+            } else if !unparsed {
+                unparsed = index.unparsed(i);
+            }
+        }
         let (mut marker, mut image) = (None, None);
         for (i, line) in lines.iter().enumerate() {
             if index.page(i).is_some() {
@@ -1368,6 +1383,22 @@ impl<'a> FigureIndex<'a> {
     fn crosses_page(&self, from: usize, to: usize) -> bool {
         let (a, b) = (from.min(to), from.max(to));
         self.last_marker[b].is_some_and(|m| m > a)
+    }
+
+    /// Whether line `i` is part of an image construct that spans lines, or has an `![` outside code that no
+    /// complete one-line image accounts for (a reference, an unfinished or an unusual link).
+    fn unparsed(&self, i: usize) -> bool {
+        let line = self.lines[i];
+        if self.held[i] > 0 || self.open_from[i].is_some() {
+            return true;
+        }
+        if !line.contains("![") {
+            return false;
+        }
+        let code = self.code.get(self.starts[i]..).unwrap_or_default();
+        let outside = |at: usize| !code.get(at).copied().unwrap_or(true);
+        let opens = line.match_indices("![").filter(|&(at, _)| outside(at)).count();
+        opens > image_rx().find_iter(line).filter(|m| outside(m.start())).count()
     }
 
     fn line_is_code(&self, i: usize) -> bool {
@@ -1519,11 +1550,14 @@ impl<'a> FigureIndex<'a> {
         if !images.is_empty() {
             return if images.len() == 1 { images.remove(0).2 } else { None };
         }
+        if self.tainted[idx] {
+            return None;
+        }
         // The nearest image link decides, without crossing code or a page marker: a line showing a missing image
         // or several images ends the search with no figure rather than lending a farther one.
         // decide(k): None = keep looking past line k; Some(found) = stop here with `found`.
         let decide = |k: usize| -> Option<Option<String>> {
-            if self.line_is_code(k) || self.crosses_page(k, idx) {
+            if self.line_is_code(k) || self.crosses_page(k, idx) || self.tainted[k] {
                 return Some(None);
             }
             if self.shows[k] { Some(self.single(k)) } else { None }

@@ -2155,10 +2155,10 @@ def test_recovery_keeps_previous_original_on_missing_source(tmp_path, env, monke
         def failed_manifest(*args):
             raise OSError(errno.ENAMETOOLONG, "manifest path too long")
         monkeypatch.setattr(store, "write_manifest", failed_manifest)
-    store.clean_stages(md, raw)
+    store.clean_stages(md, raw)  # a manifest that can't be written leaves its documents journalled
     warning = capsys.readouterr().err
     assert "doc.md" in warning
-    if lost in ("raw", "document"):
+    if lost in ("raw", "document", "manifest"):
         assert "journalled" in warning and pending.exists() and stage.is_dir()
     else:
         assert "Warning" in warning and not pending.exists()
@@ -2166,6 +2166,13 @@ def test_recovery_keeps_previous_original_on_missing_source(tmp_path, env, monke
             assert "Rolled back" in warning
     assert (tmp_path / first["raw_path"]).read_bytes() == b"original"
     assert store.load_all_manifests(md)[first["path"]].raw_sha256 == first["raw_sha256"]
+    if lost == "manifest":  # once the manifest can be written, the replay publishes document and manifest together
+        monkeypatch.undo()
+        store.clean_stages(md, raw)
+        assert not pending.exists()
+        row = store.load_all_manifests(md)[first["path"]]
+        assert row.raw_sha256 == store.sha256_hex(b"changed")
+        assert (tmp_path / row.raw_path).read_bytes() == b"changed"
 
 
 def test_pending_figure_scope_and_sibling_versions(tmp_path, env, monkeypatch):
@@ -3375,6 +3382,14 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
         "![external `sample\nmore` WRONGCODE](https://example.org/x)\n![r4](four.png) R4\n\n"
         "![external [link](https://example.org/])\nWRONGLINK](https://example.org/x)\n![r5](five.png) R5\n\n"
         "![external <https://example.org/]>\nWRONGAUTO](https://example.org/x)\n![r6](six.png) R6\n\n"
+        # council 18: a title, an <…> destination or an HTML attribute in alt text; a wrapped span like a fence;
+        # an escaped image and one inside an autolink are text
+        "![external [link](https://example.org \"title ) ]\")\nWRONGTITLE](https://example.org/x)\n"
+        "![r7](seven.png) R7\n\n"
+        "![external [link](<https://example.org/)]>)\nWRONGANGLE](https://example.org/x)\n![r8](eight.png) R8\n\n"
+        "![external <span title=\"]\">\nWRONGHTML</span>](https://example.org/x)\n![r9](nine.png) R9\n\n"
+        "![a `x\n```y` FENCEWORD](https://e.org/x)\n![r10](ten.png) RTEN\n\n"
+        "\\![ESC](one.png) ESCAPED\n\n<http://x![AUTO](one.png)> AUTOLINKED\n\n"
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n", newline=newline)  # reference images too; CRLF blank lines end paragraphs
     root, work = tmp_path / "store", cfg(tmp_path)
@@ -3383,7 +3398,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
     assets = root / "md/docs/acme/widget/v1.0/a_assets"
     assert len(list(assets.iterdir())) == 11  # one per distinct picture
     warnings = json.loads(result.stdout)["results"][0]["warnings"]
-    assert sum("alt text runs across lines" in w for w in warnings) == 6  # multi, three, paren, MISNEST, CLOSED, WRONGCODE
+    assert sum("alt text runs across lines" in w for w in warnings) == 7  # + WRONGCODE, FENCEWORD
     assert any("![multi line MULTI](…)" in w for w in warnings)
 
     def hit(word):
@@ -3392,7 +3407,8 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
 
     for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED",
                  "MISANGLE", "TITLEWORD", "CODEALT", "TICKTITLE", "AMBIGUOUS",
-                 "SPANCODE", "SPANB", "TICKSPAN", "WRONGCODE", "WRONGLINK", "WRONGAUTO"):
+                 "SPANCODE", "SPANB", "TICKSPAN", "WRONGCODE", "WRONGLINK", "WRONGAUTO", "WRONGTITLE", "WRONGANGLE",
+                 "WRONGHTML", "FENCEWORD", "ESCAPED", "AUTOLINKED"):
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
     assert " | real]" in hit("REAL")
@@ -3400,7 +3416,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
     for word, caption in (("FA", "fa"), ("FB", "fb"), ("FIG2", "fig2"), ("AFTEROPEN", "after"), ("AFTERHEAD", "head"),
                           ("ACTUAL", "actual"), ("TTLINE", "tt"), ("LISTB", "li"), ("QUOTEB", "qb"), ("SETEXT", "se"),
                           ("LISTITEM", "real"), ("R1", "r1"), ("R2", "r2"), ("R3", "r3"), ("R4", "r4"),
-                          ("R5", "r5"), ("R6", "r6")):
+                          ("R5", "r5"), ("R6", "r6"), ("R7", "r7"), ("R8", "r8"), ("R9", "r9"), ("RTEN", "r10")):
         assert f" | {caption}]" in hit(word), word
     for word in ("MANY", "REFS"):
         started = time.monotonic()
