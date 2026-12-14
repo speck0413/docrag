@@ -453,23 +453,29 @@ fn pending_affects(root: &Path, paths: &[impl AsRef<str>]) -> bool {
         return true;
     };
     let plans = value.as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(&value));
-    let slot = |path: &str| {
+    // The logical slot of a path (version dropped), folded; with `assets`, its figure folder, whose stem is
+    // taken before folding with the writer's case-sensitive rule (`assets_stem`: `x.MD` keeps `x.MD_assets/`).
+    let slot_of = |path: &str, assets: bool| {
         let normalized = path.trim_end_matches('/').replace('\\', "/");
         let parts: Vec<_> = normalized.splitn(5, '/').collect();
         (parts.len() == 5).then(|| {
             let name = parts[4].strip_suffix(".zst").unwrap_or(parts[4]);
+            let name = if assets { format!("{}_assets/", name.strip_suffix(".md").unwrap_or(name)) } else { name.to_string() };
             unicase::UniCase::new(format!("{}/{}/{}/{}", parts[0], parts[1], parts[2], name)).to_folded_case()
         })
     };
+    let slot = |path: &str| slot_of(path, false);
     let requested: HashSet<_> = paths.iter().filter_map(|path| slot(path.as_ref())).collect();
     // Loose legacy text files above version depth cannot be publication targets.
     (requested.is_empty() && !paths.iter().all(|path| is_searchable_name(path.as_ref())))
         || plans.is_empty()
         || plans.iter().any(|plan| {
-            let Some(doc) = plan["row"]["md_path"].as_str().and_then(slot) else {
+            let Some(md_path) = plan["row"]["md_path"].as_str() else {
                 return true;
             };
-            let assets = format!("{}_assets/", doc.strip_suffix(".md").unwrap_or(&doc));
+            let (Some(doc), Some(assets)) = (slot(md_path), slot_of(md_path, true)) else {
+                return true;
+            };
             requested.contains(&doc) || requested.iter().any(|key| key.starts_with(&assets))
         })
 }

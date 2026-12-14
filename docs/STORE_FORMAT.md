@@ -218,10 +218,9 @@ Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
   remove abandoned stages after stopping writers.
   Before journalling, check component and full path lengths on the destination filesystem,
   including temporary files, checksums, figures, originals, archives and manifests.
-  Replay drops a plan only when nothing of it can be in place: its own rollback succeeded, its stage still
-  holds the unrenamed document and unmoved figures, a new document fails the path-length check, or (with
-  the stage confirmed missing) the plan moved no figures and its destination still holds the old, different
-  text or, for a new document, nothing. Every other failure keeps the plan, and with a manifest that can't
+  Replay drops a plan only when nothing of it can be in place: its stage still holds the unrenamed
+  document and unmoved figures (after its own rollback, too), or, with the stage confirmed missing, it is
+  a replacement in place that moved no figures and whose path still holds the old, different text. Every other failure keeps the plan, and with a manifest that can't
   be written the whole transaction, journalled: readers refuse until a replay finishes or the operator
   restores the whole store from its latest backup.
   If a source is missing but its stage may still exist, replay publishes the other plans and

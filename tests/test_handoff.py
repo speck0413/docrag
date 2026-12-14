@@ -256,8 +256,9 @@ def test_malformed_and_chunked(tmp_path, serve):
         conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
         try:
             conn.request("POST", "/v1/" + route, body=body, headers=headers, encode_chunked=True)
-        except (BrokenPipeError, ConnectionResetError):
-            # The server can reject the request before the final chunk is sent.
+        except ConnectionError:
+            # The server can reject the request before the final chunk is sent (Windows reports this as
+            # ConnectionAbortedError, others as a broken pipe or a reset).
             pass
         assert conn.getresponse().status == expected
         conn.close()

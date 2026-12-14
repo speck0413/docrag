@@ -2045,9 +2045,12 @@ def test_full_source_path_and_legacy_checksum_recovery(tmp_path, env, monkeypatc
         assert "needs recovery" in docrag([cmd, "docs/v/t/v1/next.md.zst"], config, env).stderr
     store.clean_stages(md, raw)
     warning = capsys.readouterr().err
-    assert "x.md" in warning and "shorten" in warning and not pending.exists()
+    # The other plan publishes. The overlong one stays journalled: a path limit can differ between hosts, so it
+    # doesn't prove the plan never published (fail closed; the operator restores from backup).
+    assert "x.md" in warning and "remains journalled" in warning and pending.exists()
     assert "next.md" in docrag(["read", good["row"]["md_path"]], config, env).stdout
-    store.ingest_file(md, raw, "another.md", b"ok", opts)
+    with pytest.raises(OSError, match="journalled"):
+        store.ingest_file(md, raw, "another.md", b"ok", opts)
 
 
 @pytest.mark.parametrize("code", ["ENAMETOOLONG", "EILSEQ", "EINVAL", "ENOENT"])
@@ -2253,8 +2256,8 @@ def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env
     assert "body" in docrag(["read", path], work, env).stdout
 
 
-@pytest.mark.parametrize("fault", ["doublefault", "moved-stagelost", "moved-manifestread", "v2-after-v1",
-                                   "v0-after-v1"])
+@pytest.mark.parametrize("fault", ["doublefault", "spurious", "moved-stagelost", "moved-manifestread",
+                                   "v2-after-v1", "v0-after-v1", "v2-after-v1-doclost"])
 def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch, capsys, fault):
     """Recovery drops a plan only when nothing of it can be in place. Figures moved in before the document, a
     rollback that itself fails, or a publication interrupted between two manifest writes all stay journalled,
@@ -2290,6 +2293,8 @@ def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch
             with pytest.raises(OSError, match="interrupted"):
                 store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1))
         shutil.rmtree(md / json.loads(pending.read_bytes())["stage"])
+        if fault.endswith("doclost"):  # the new document is gone too: its absence proves nothing about v1
+            (md / f"docs/v/t/v{opts.version}/x.md").unlink()
     else:
         with monkeypatch.context() as patch:
             patch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
@@ -2304,6 +2309,21 @@ def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch
             shutil.rmtree(stage)
         elif fault == "moved-manifestread":
             monkeypatch.setattr(store, "read_manifest", lambda *a: (_ for _ in ()).throw(OSError(errno.EINVAL, "x")))
+        elif fault == "spurious":  # the document's rename fails, then a share misreports the old figures once
+            replace, exists, lied = os.replace, Path.exists, []
+
+            def doc_fails(src, dest):
+                if Path(dest).name == "x.md":
+                    raise OSError(errno.EIO, "io error")
+                return replace(src, dest)
+
+            def lie_once(path, *args, **kwargs):  # only once the old figures really are there (the rollback)
+                if path.name == ".old-assets" and not lied and exists(path, *args, **kwargs):
+                    lied.append(path)
+                    return False
+                return exists(path, *args, **kwargs)
+            monkeypatch.setattr(os, "replace", doc_fails)
+            monkeypatch.setattr(Path, "exists", lie_once)
         else:  # the document's rename fails, then so does restoring the old figures
             replace, rename = os.replace, os.rename
 
@@ -2328,6 +2348,29 @@ def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch
     for path in ("docs/v/t/v1/x.md", f"docs/v/t/v{opts.version}/x.md"):
         refused = docrag(["read", path], work, env)
         assert refused.returncode and "needs recovery" in refused.stderr
+
+
+def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):
+    """`x.MD` keeps its figures in `x.MD_assets/` (the writer strips `.md` case-sensitively), so the reader must
+    guard that folder while a replacement is journalled, not `x_assets/` (council 22)."""
+    from docrag_ingest import cli, store
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    (src / "x.MD").write_text("![One](one.png)\n")
+    (src / "one.png").write_bytes(png_bytes(0))
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    assert cli.main(argv) == 0
+    figures = [p for p in md.rglob("fig_001.png")]
+    assert [p.parent.name for p in figures] == ["x.MD_assets"]
+    (src / "one.png").write_bytes(png_bytes(1))
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
+        assert cli.main([*argv, "--replace"]) != 0
+    image = docrag(["image", figures[0].relative_to(md).as_posix()], work, env)
+    assert image.returncode and "needs recovery" in image.stderr
 
 
 def test_pending_figure_scope_and_sibling_versions(tmp_path, env, monkeypatch):

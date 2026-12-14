@@ -1434,8 +1434,10 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             stages.append(_apply_plan(md_root, raw_root, plan, row, old, archive_verified, manifests[folder]))
         except (_PathLimit, OSError) as exc:
             permanent = _permanent_path_error(exc)
-            if isinstance(exc, _RenameFailed) and not isinstance(exc.__cause__, FileNotFoundError):
-                # Its own rollback succeeded: nothing of this plan is in place.
+            if (isinstance(exc, _RenameFailed) and not isinstance(exc.__cause__, FileNotFoundError)
+                    and _untouched(md_root, plan, row)):
+                # Its own rollback succeeded, and the stage confirms it (a share can misreport a lookup, so the
+                # rollback's own checks are not enough): nothing of this plan is in place.
                 stages.append(md_root / plan["stage"])
                 if permanent:
                     print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
@@ -1446,11 +1448,9 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             cause = exc.__cause__ if isinstance(exc, _RenameFailed) else exc
             if not permanent and not isinstance(cause, FileNotFoundError):
                 raise  # Preserve the journal for transient storage failures.
-            if permanent and (_untouched(md_root, plan, row) or (isinstance(exc, _PathLimit) and old is None)):
+            if permanent and _untouched(md_root, plan, row):
                 # The stage still holds the document and figures it would move in, so nothing was published:
-                # dropping the plan is a complete rollback. (A path-length limit is our own check and fails the
-                # same way on every attempt, so a new document that hits it never won a manifest row; any file a
-                # writer left at its path is listed nowhere.)
+                # dropping the plan is a complete rollback.
                 print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
                       "Restore missing files or shorten the path and ingest the document again.", file=sys.stderr)
                 if archive_verified:
@@ -1574,15 +1574,15 @@ def _stage_gone(md_root, plan):
 
 
 def _unpublished(md_root, plan, row, old):
-    """With the stage gone, whether the destination proves the plan never published: no figures were due to move,
-    and the document's path holds nothing new (absent for a new document; the old, different text for a
-    replacement in place). A plan that published also won its manifest rows, so this covers those too."""
+    """With the stage gone, whether the destination proves the plan never published: a replacement in place that
+    moved no figures, whose path still holds the old, different text. (Its document is renamed in before any
+    manifest is written, so the old text there also means no manifest changed.)"""
     if plan["figures"]:
         return False
     try:
         dest = contained(md_root, clean_rel_name(row.md_path))
         if old is None or old.md_path != row.md_path:
-            return not dest.exists() and old is None
+            return False  # an absent document doesn't show that other versions' manifests are untouched
         if not old.md_sha256 or old.md_sha256 == row.md_sha256:
             return False
         return _staged_digest(dest, dest.suffix == ".zst") == old.md_sha256
