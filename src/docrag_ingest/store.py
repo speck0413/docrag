@@ -120,10 +120,27 @@ def ext_lower(name: str) -> str:
 
 
 def walk(root: Path, *, onerror=None) -> Iterator[tuple[Path, list[str], list[str]]]:
-    """Depth-first in name order, skipping dot entries and unreadable folders."""
+    """Depth-first in name order, skipping dot entries and reporting unreadable folders to onerror."""
     for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
         dirnames[:] = sorted(d for d in dirnames if not is_hidden(d))
-        yield Path(dirpath), dirnames, sorted(f for f in filenames if not is_hidden(f))
+        files = []
+        for name in sorted(f for f in filenames if not is_hidden(f)):
+            # os.walk lists a folder as a file when it can't read the entry's type: never skip one silently.
+            try:
+                folder = stat.S_ISDIR(os.lstat(os.path.join(dirpath, name)).st_mode)
+            except FileNotFoundError:
+                folder = False  # removed since the listing; callers look at each file again
+            except OSError as exc:
+                folder, error = True, exc
+            else:
+                error = OSError(errno.EIO, "Could not read the type of this folder", os.path.join(dirpath, name))
+            if not folder:
+                files.append(name)
+            elif onerror is None:
+                raise error
+            else:
+                onerror(error)
+        yield Path(dirpath), dirnames, files
 
 
 # ---------- manifests ----------
@@ -1490,7 +1507,10 @@ def _commit(md: Path, raw: Path, payload, originals, manifests=None, confirmed=N
         if "DOCRAG_EXPECTED_STORE_ID" in os.environ:
             ownership(md, raw)
         _check_publication(md, raw, payload if isinstance(payload, list) else [payload], manifests)
+        installed = []
         for prepared, path in originals:
+            if not _exists(Path(path)):
+                installed.append(Path(path))
             publish_original(Path(prepared), Path(path))
         originals.clear()
 
@@ -1505,7 +1525,18 @@ def _commit(md: Path, raw: Path, payload, originals, manifests=None, confirmed=N
             else:
                 yield json.dumps(payload).encode()
 
-        atomic_write(md / ".pending.json", journal())
+        try:
+            atomic_write(md / ".pending.json", journal())
+        except Exception:
+            # No journal names these originals yet, so nothing would ever clean them up: take back the new ones.
+            for path in installed:
+                if os.name == "nt":
+                    path.chmod(0o600)
+                try:
+                    path.unlink()
+                except FileNotFoundError as exc:
+                    _confirmed_missing(path, exc)
+            raise
         recover(md, raw, archive_verified=True, manifests=manifests, payload=payload, confirmed=confirmed)
     except (SystemExit, KeyboardInterrupt):
         # A signal may arrive just after the journal rename or during replay.

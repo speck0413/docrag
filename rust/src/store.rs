@@ -1220,6 +1220,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         let depth = line[..prefix].matches('>').count();
         let body = &line[prefix..];
         let mut blank = body.trim().is_empty();
+        let mut fence_end = false;
         if closing.is_some_and(|(_, _, d)| depth < d) {
             closing = None; // leaving a quote also ends its unclosed fence
         }
@@ -1232,6 +1233,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             let run = rest.chars().take_while(|&c| c == ch).count();
             if depth == d && body.len() - rest.len() <= 3 && run >= n && rest[run..].trim().is_empty() {
                 closing = None;
+                fence_end = true;
             }
             mask[offset..end].fill(true);
             start = end;
@@ -1255,8 +1257,8 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             in_code = false;
             if item {
                 in_list = true;
-            } else if thematic && !body.starts_with([' ', '\t']) {
-                in_list = false; // a thematic break at the margin ends the list
+            } else if thematic && !body.starts_with("  ") && !body.starts_with('\t') {
+                in_list = false; // a thematic break left of any list item's content ends the list
             } else if blank_before && !body.starts_with([' ', '\t']) {
                 in_list = false; // an unindented paragraph after a blank line ends the list
             }
@@ -1276,7 +1278,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         }
         depth_before = depth;
         // a heading is a whole block, so an indented line right after it starts code
-        blank_before = blank || rule || (closing.is_none() && heading.is_match(body));
+        blank_before = blank || rule || fence_end || (closing.is_none() && heading.is_match(body));
         offset = end;
     }
     prose(&mut mask, start, text.len());

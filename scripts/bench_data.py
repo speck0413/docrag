@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SOURCES = REPO / "eval" / "corpus_sources.json"
 INDEX = "index.json"
+INGEST = [sys.executable, "-m", "docrag_ingest"]  # works on Windows too, where the script is docrag-ingest.exe
+IMAGE = re.compile(r"!\[[^\]]*\]\(<?([^)<>\s]+?)>?(?:\s+\"[^\"]*\")?\)")
 
 
 def sha256(path: Path) -> str:
@@ -73,6 +76,25 @@ def store_entries(store: Path) -> list[dict]:
                                           e["name"]))
 
 
+def linked_files(store: Path, e: dict) -> list[tuple[str, Path]]:
+    """The local files a Markdown original links to, as stored beside its converted copy (`wlcsp_assets/...`)."""
+    if not e["name"].lower().endswith((".md", ".markdown")):
+        return []
+    original = store / "raw" / e["raw_path"].split("/", 1)[1]
+    folder = store / "md" / e["md_path"].rsplit("/", 1)[0]
+    base = e["name"].rsplit("/", 1)[0] + "/" if "/" in e["name"] else ""
+    out = []
+    for link in sorted(set(IMAGE.findall(original.read_text(encoding="utf-8", errors="replace")))):
+        if ":" in link or link.startswith(("/", "#")) or ".." in link.split("/"):
+            continue
+        path = folder / link
+        if not path.is_file():
+            sys.exit(f"{original} links {link}, which the store doesn't keep under that name, so a snapshot "
+                     "couldn't rebuild it. Snapshot a store whose Markdown fixtures link their figure files.")
+        out.append((base + link, path))
+    return out
+
+
 def write_tar_zst(src: Path, dest: Path) -> None:
     import zstandard
 
@@ -97,6 +119,8 @@ def read_tar_zst(archive: Path, dest: Path) -> None:
 
 
 def check_sums(archive: Path) -> None:
+    if not archive.is_file():
+        sys.exit(f"Snapshot {archive} not found. Check the path and retry.")
     sums = archive.with_name("SHA256SUMS")
     if not sums.is_file():
         print(f"Note: no SHA256SUMS beside {archive}; checking each original's hash only.")
@@ -109,16 +133,20 @@ def check_sums(archive: Path) -> None:
 def verify(data: Path, entries: list[dict]) -> list[str]:
     bad = []
     for e in entries:
-        path = group_dir(data, e) / e["name"]
-        if not path.is_file():
-            bad.append(f"missing {path}")
-        elif sha256(path) != e["sha256"]:
-            bad.append(f"changed {path}")
+        for name, digest in [(e["name"], e["sha256"]), *((a["name"], a["sha256"]) for a in e.get("assets", []))]:
+            path = group_dir(data, e) / name
+            if not path.is_file():
+                bad.append(f"missing {path}")
+            elif sha256(path) != digest:
+                bad.append(f"changed {path}")
     return bad
 
 
 def snapshot(args) -> None:
     main, hard = args.main.resolve(), args.hard.resolve() if args.hard else None
+    for s in filter(None, (main, hard)):
+        if not (s / "md").is_dir() or not (s / "raw").is_dir():
+            sys.exit(f"{s} is not a store (no md/ and raw/). Pass --main and --hard store roots and retry.")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     entries = [{"store": "main", **e} for e in store_entries(main)]
@@ -134,6 +162,12 @@ def snapshot(args) -> None:
             shutil.copyfile(src, dest)
             if sha256(dest) != e["sha256"]:
                 sys.exit(f"{src} does not match its manifest. Repair the store (docrag-ingest clean-stages) first.")
+            e["assets"] = []
+            for name, path in linked_files(main if e["store"] == "main" else hard, e):
+                copy = group_dir(stage, e) / name
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, copy)
+                e["assets"].append({"name": name, "sha256": sha256(copy)})
         results = sorted(args.results.glob("benchmark_*.json"))
         (stage / "results").mkdir()
         for r in results:
@@ -212,9 +246,6 @@ def fetch(args) -> None:
 
 
 def ingest_groups(store: Path, data: Path, entries: list[dict], env: dict) -> None:
-    ingest = Path(sys.executable).parent / "docrag-ingest"
-    if not ingest.exists():
-        sys.exit("docrag-ingest not found next to this Python: run the script with `uv run python`.")
     groups: dict[tuple, list[dict]] = {}
     for e in entries:  # the index order: older versions first
         groups.setdefault((e["latest"], e["category"], e["vendor"], e["tool"], e["version"]), []).append(e)
@@ -222,11 +253,11 @@ def ingest_groups(store: Path, data: Path, entries: list[dict], env: dict) -> No
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "in"
             for e in members:
-                (folder / e["name"]).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(group_dir(data, e) / e["name"], folder / e["name"])
-            targets = [str(folder / e["name"]) for e in members] if all("/" not in e["name"] for e in members) \
-                and len(members) < 64 else [str(folder)]
-            cmd = [str(ingest), "add", *targets, "--md", str(store / "md"), "--raw", str(store / "raw"),
+                for name in [e["name"], *(a["name"] for a in e.get("assets", []))]:
+                    (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(group_dir(data, e) / name, folder / name)
+            # the folder, never single files: a Markdown fixture's linked figures are only imported with it
+            cmd = [*INGEST, "add", str(folder), "--md", str(store / "md"), "--raw", str(store / "raw"),
                    "--archive", str(store / "archive"), "--category", category, "--vendor", vendor, "--tool", tool,
                    "--version", version, "--no-index"]
             print(f"+ {category}/{vendor}/{tool} {version}: {len(members)} file(s)", flush=True)
@@ -241,8 +272,7 @@ def generate_fixtures(main: Path, hard: Path | None, env: dict) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([py, str(REPO / "scripts/build_large_office.py")], cwd=tmp, env=env, check=True)
         suite = Path(tmp) / "corpus_large/raw/docs/acme/enterprise-suite"
-        ingest = Path(py).parent / "docrag-ingest"
-        subprocess.run([str(ingest), "add", str(suite), "--md", str(main / "md"), "--raw", str(main / "raw"),
+        subprocess.run([*INGEST, "add", str(suite), "--md", str(main / "md"), "--raw", str(main / "raw"),
                         "--archive", str(main / "archive"), "--category", "docs", "--vendor", "acme",
                         "--tool", "enterprise-suite", "--version", "v1", "--no-index"], env=env, check=True)
     figure = next((main / "md/docs/ti/tmp102").glob("*/tmp102_assets/fig_005.png"))
@@ -267,6 +297,8 @@ def build(args) -> None:
         sys.exit(f"{stores} is not empty. Choose a new folder.")
     if REPO in stores.parents or stores == REPO:
         sys.exit("Build the stores outside the repository, so no benchmark arm can read the answer key in eval/.")
+    if not (data / INDEX).is_file():
+        sys.exit(f"{data / INDEX} not found. Run `fetch` into {data} first.")
     index = json.loads((data / INDEX).read_text())
     entries = index["entries"]
     bad = verify(data, entries)

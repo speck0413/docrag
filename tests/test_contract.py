@@ -3025,6 +3025,29 @@ def test_short_underlines_end_code_spans_and_spaced_rules_end_lists(tmp_path, en
         assert "[figure:" not in line, line
 
 
+def test_examples_after_a_nearly_flush_rule_or_a_closing_fence_stay_code(tmp_path, env):
+    """Council 29: ` * * *` (one space in) ends the list above it, and an indented line right after a closing
+    fence is code, so neither example image is imported or cited, by writer and reader alike."""
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    for color, name in enumerate(("one", "two", "real")):
+        (src / f"{name}.png").write_bytes(png_bytes(color))
+    (src / "a.md").write_text("- item\n * * *\n    ![one](one.png) LISTRULE\n")
+    (src / "b.md").write_text("```\ncode\n```\n    ![two](two.png) AFTERFENCE\n")
+    (src / "c.md").write_text("- item\n\n  * * *\n\n![real](real.png) INLIST\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+                     "--tool", "t", "--version", "1", "--no-index"]) == 0
+    assert [p.parent.name for p in md.rglob("fig_*.png")] == ["c_assets"]
+    found = docrag(["grep", "LISTRULE|AFTERFENCE|INLIST"], work, env).stdout.splitlines()
+    assert "[figure:" in next(line for line in found if "INLIST" in line)
+    for word in ("LISTRULE", "AFTERFENCE"):
+        line = next(line for line in found if word in line)
+        assert "[figure:" not in line, line
+
+
 def test_grep_scans_long_comment_lines_in_linear_time(tmp_path, env):
     """Council 27: tens of thousands of comments and code spans on one line don't make grep quadratic."""
     import time
@@ -3036,6 +3059,33 @@ def test_grep_scans_long_comment_lines_in_linear_time(tmp_path, env):
     started = time.monotonic()
     assert docrag(["grep", "x"], work, env).returncode == 0
     assert time.monotonic() - started < 5
+
+
+def test_a_failed_journal_write_leaves_no_orphaned_original(tmp_path, monkeypatch):
+    """Council 29: originals are installed just before the journal is written. If that write fails (a full disk),
+    the originals it would have named are taken back, so none is left without a row, and a retry stores one."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1")
+    store.ingest_file(md, raw, "keep.md", b"kept", opts)
+    write = store.atomic_write
+
+    def full(path, *args, **kwargs):
+        if Path(path).name == ".pending.json":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(store, "atomic_write", full)
+    with pytest.raises(OSError):
+        store.ingest_file(md, raw, "x.md", b"new", opts)
+    monkeypatch.undo()
+    originals = lambda: sorted(p.name for p in raw.rglob("*") if p.is_file() and not p.name.startswith("."))  # noqa: E731
+    assert originals() == ["keep.md"]
+    store.ingest_file(md, raw, "x.md", b"new", opts)
+    assert originals() == ["keep.md", "x.md"]
+    rows = store.read_manifest(md / "docs/v/t/v1/manifest.tsv")
+    assert sorted(m.raw_path.rsplit("/", 1)[-1] for m in rows.values()) == ["keep.md", "x.md"]
 
 
 def test_two_documents_never_share_a_figure_folder(tmp_path, capsys):

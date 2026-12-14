@@ -52,6 +52,27 @@ def test_onedrive_sync(tmp_path: Path) -> None:
     assert again["ingested"] == [] and again["unchanged"] == 1
 
 
+def test_onedrive_sync_reports_a_subfolder_listed_as_a_file(tmp_path: Path, monkeypatch) -> None:
+    """Council 29: when a listing can't read an entry's type, os.walk lists a folder as a file. The sync reports
+    it as an error instead of leaving that folder out with an empty error list."""
+    sync = tmp_path / "OneDrive"
+    (sync / "specs").mkdir(parents=True)
+    (sync / "specs" / "pmic.md").write_text("# PMIC\n", encoding="utf-8")
+    (sync / "top.md").write_text("# Top\n", encoding="utf-8")
+    walk = os.walk
+
+    def misread(top, *args, **kwargs):
+        for d, dirs, files in walk(top, *args, **kwargs):
+            if Path(d) == sync:  # as os.walk does when DirEntry.is_dir() fails
+                files, dirs[:] = files + dirs, []
+            yield d, dirs, files
+
+    monkeypatch.setattr(os, "walk", misread)
+    res = sharepoint.sync_onedrive_folder(sync, md_root=tmp_path / "md", raw_root=tmp_path / "raw",
+                                          category="docs", vendor="acme", tool="pmic", now=2e9, compress=False)
+    assert any("specs" in e for e in res["errors"]), res
+
+
 def test_version_label() -> None:
     assert sharepoint.version_label("pmic_v2.1.pdf", 0) == "v2.1"
     assert sharepoint.version_label("board rev-B.docx", 0) == "rev-B"

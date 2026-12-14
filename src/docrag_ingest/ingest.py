@@ -457,6 +457,7 @@ def _prose_image_links(text, code=None):
         body = line[prefix.end():]
         end = offset + len(line)
         blank = not body.strip()
+        fence_end = False
         if closing and depth < fence_depth:
             closing = None  # Leaving a quote also ends its unclosed fence.
         bare = body.rstrip("\r\n")
@@ -466,6 +467,7 @@ def _prose_image_links(text, code=None):
         if closing:
             if depth == fence_depth and closing.fullmatch(body):
                 closing = None
+                fence_end = True
             start = end
             blank = False
         elif not blank and body.startswith(("    ", "\t")) and (in_code or (blank_before and not in_list)):
@@ -482,8 +484,8 @@ def _prose_image_links(text, code=None):
             in_code = False
             if item:
                 in_list = True
-            elif thematic and not body.startswith((" ", "\t")):
-                in_list = False  # a thematic break at the margin ends the list
+            elif thematic and not body.startswith(("  ", "\t")):
+                in_list = False  # a thematic break left of any list item's content ends the list
             elif blank_before and not body.startswith((" ", "\t")):
                 in_list = False  # an unindented paragraph after a blank line ends the list
         block = not rule and _BLOCK.match(body)
@@ -498,7 +500,7 @@ def _prose_image_links(text, code=None):
                 start = end
         depth_before = depth
         # a heading is a whole block, so an indented line right after it starts code, as after a blank line
-        blank_before = blank or rule or bool(not closing and _HEADING.match(body))
+        blank_before = blank or rule or fence_end or bool(not closing and _HEADING.match(body))
         offset = end
     yield from prose(start, len(text))
 

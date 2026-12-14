@@ -60,10 +60,12 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   `ls` hides a superseded `x.MD_assets/` folder.
 - Inline code spans end at thematic breaks (including spaced ones such as `- - -`) and setext underlines
   (including `--`), so a backtick above one can't hide an image below it. A thematic break is never a list
-  item and ends a list, so an indented example image after it stays code. grep stays linear on lines with many
+  item and ends a list (when indented at most one space), so an indented example image after it stays code, as
+  does one right after a closing code fence. grep stays linear on lines with many
   comments.
-- A folder import stops with an error when a listed file can't be read, or a listed entry turns out to be a
-  folder whose type couldn't be read, instead of skipping it. Two documents that would share a figure folder
+- A folder import or OneDrive sync stops with an error when a listed file can't be read, or a listed entry
+  turns out to be a folder whose type couldn't be read, instead of skipping it. If the journal can't be written
+  (a full disk), the originals just installed for it are taken back, so none is left without a row. Two documents that would share a figure folder
   (`x.MD` and `x.MD.md`) are refused before anything is installed; a batch whose
   document names would nest (`a.md` beside `a.md.zst/b.md`) is refused before anything is created; a
   replaced original is removed from `raw/` only once confirmed gone, otherwise the journal keeps it.
