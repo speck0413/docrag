@@ -6,7 +6,6 @@ Unreleased
 
 Markdown output, the store format and search are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
 
-
 - **`install.sh` in the Linux bundles** installs a server into a folder you own without root: the programs,
   the Python writer, the store, models, temporary files and an editable `start.sh` that the service runs.
   `--check` reports what is missing, and every step that needs root is written to `IT-REQUEST.txt`
@@ -20,7 +19,10 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   `--allow-upload` is given, stops before installing when Python is missing, refuses paths with spaces or
   quotes, and reuses the first install's choices on re-runs. It refuses folders it cannot list, damaged
   install records and bundles whose reader does not run, replaces the reader only after the writer installs,
-  keeps files private (umask 027), and never takes over another folder's `docrag.service`.
+  keeps files private (umask 027), and never takes over another folder's `docrag.service`. It refuses root and
+  copied installs, gives IT the system unit's text instead of a file to copy, treats a failed user-service
+  registration as a failure, and restores the previous writer if an upgrade fails. The writer wrapper refuses to
+  run without `env.sh`.
 
 ## 0.4.0
 

@@ -71,6 +71,7 @@ Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
 ./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing
 ./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
+# run it as the account that will run docrag, never with sudo
 ```
 
 At most, IT runs these:
@@ -80,7 +81,7 @@ At most, IT runs these:
 | Python 3.11 to 3.13, if none is installed (Rocky 9's `python3` is 3.9) | `sudo dnf install -y python3.12` |
 | the folder, if you can't create it | `sudo install -d -o you -g yourgroup -m 0750 /data/docrag` |
 | starting at boot, with the default `--service user` | `sudo loginctl enable-linger you` |
-| or instead, with `--service system` | `sudo install -m 0644 /data/docrag/docrag.service /etc/systemd/system/` then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
+| or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
 | other machines reaching it directly (`--host 0.0.0.0`) | `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload` |
 
 After IT has run them, run `./install.sh /data/docrag` again. Then add a first document with
@@ -99,7 +100,9 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
   Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
   `pip check` in that venv lists Docling, torch and torchvision as missing; that is expected.
-- **Safety:** it installs only into a new or empty folder, or one it made before, and replaces only what it
+- **Safety:** it refuses root, and the writer refuses to run without `env.sh`, so it can never publish into
+  another store. A failed upgrade puts the previous writer back. It installs only into a new or empty
+  folder, or one it made before (not a copy of one), and replaces only what it
   owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
 - **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and
   docrag has no logins, so anyone who can reach it could then add documents. Local `bin/docrag-ingest add`

@@ -35,6 +35,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$folder" ] || fail "Pass the install folder, for example ./install.sh /data/docrag."
+[ "$(id -u)" != 0 ] || fail "Run install.sh as the account that will run docrag, not as root. It lists the few steps that need root for IT."
 plain_path() {  # paths end up in systemd units, TOML and shell scripts, so keep them plain
   case "$2" in *[!A-Za-z0-9._/@+-]*) fail "Choose a $1 path made of letters, digits and . _ - + @ / only (no spaces or quotes), not '$2'." ;; esac
 }
@@ -48,14 +49,21 @@ if [ -e "$folder" ] && { [ ! -r "$folder" ] || [ ! -x "$folder" ]; }; then
   fail "$folder can't be listed, so install.sh can't tell what is in it. Choose a folder you can read, or ask IT to fix its permissions."
 fi
 if [ -f "$state" ]; then
-  for key in mode host port service upload; do
+  for key in folder mode host port service upload; do
     grep -q "^$key=." "$state" || fail "$state is damaged (no $key). Restore it or install into a new folder."
   done
   while IFS='=' read -r key value; do
     case "$key" in
-      mode|host|port|service|docmill|upload) printf -v "was_$key" '%s' "$value" ;;
+      folder|mode|host|port|service|docmill|upload) printf -v "was_$key" '%s' "$value" ;;
     esac
   done < "$state"
+  [ "$was_folder" = "$folder" ] || fail "$folder is a copy of the install in $was_folder, and its files still point there. Install into $folder fresh instead."
+  case "$was_mode:$was_upload:$was_service" in
+    full:true:user|full:true:system|full:false:user|full:false:system|reader:false:user|reader:false:system) ;;
+    docmill:true:user|docmill:true:system|docmill:false:user|docmill:false:system) ;;
+    *) fail "$state is damaged (mode=$was_mode, upload=$was_upload, service=$was_service). Restore it or install into a new folder." ;;
+  esac
+  [ "$was_mode" != docmill ] || [ -n "${was_docmill:-}" ] || fail "$state is damaged (docmill mode without a docmill path). Restore it or install into a new folder."
   differs() {  # option name, value given, value recorded
     [ -z "$2" ] || [ "$2" = "$3" ] || fail "$folder was installed with $1 ${3:-unset}. Edit start.sh or docrag.toml to change it, or install into a new folder."
   }
@@ -126,7 +134,11 @@ if [ "$reader_only" = 0 ]; then
     if command -v dnf >/dev/null 2>&1; then
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest)." "sudo dnf install -y python3.12"
     elif command -v apt-get >/dev/null 2>&1; then
-      need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Debian 12 and Ubuntu 24.04 need only python3-venv; Ubuntu 22.04's Python 3.10 is too old." "sudo apt-get install -y python3-venv"
+      if python3 -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
+        need "Python's venv module for the writer (docrag-ingest)." "sudo apt-get install -y python3-venv"
+      else
+        need "Python 3.11 to 3.13 with venv for the writer (docrag-ingest). This system's python3 is too old (Ubuntu 22.04 has 3.10); IT needs to add a newer Python, for example python3.11 and python3.11-venv."
+      fi
     else
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Install it with your package manager."
     fi
@@ -155,6 +167,7 @@ if [ "$reader_only" = 0 ] && [ "${mem_kb:-0}" -lt $(( 8 * 1024 * 1024 )) ]; then
 fi
 
 unit="$folder/docrag.service"
+bash_path=$BASH  # the bash running this script
 unit_text() {
   echo "[Unit]"
   echo "Description=docrag documentation server ($folder)"
@@ -166,7 +179,7 @@ unit_text() {
   [ "$service" = user ] || { echo "User=$me"; echo "Group=$group"; }
   echo "WorkingDirectory=$folder"
   echo "# bash runs start.sh, so start.sh can be edited without relabelling it for SELinux"
-  echo "ExecStart=/usr/bin/bash $folder/start.sh"
+  echo "ExecStart=$bash_path $folder/start.sh"
   echo "Restart=on-failure"
   echo "RestartSec=10"
   echo "UMask=0027"
@@ -177,24 +190,38 @@ unit_text() {
 }
 other=
 if [ "$service" = user ]; then
-  other=$(systemctl --user cat docrag.service 2>/dev/null | grep '^Description=' || true)
-else
-  other=$(grep '^Description=' /etc/systemd/system/docrag.service 2>/dev/null || true)
+  link="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/docrag.service"
+  if [ -L "$link" ] || [ -e "$link" ]; then
+    [ "$(readlink -m -- "$link")" = "$unit" ] || other="$link"
+  elif systemctl --user cat docrag.service >/dev/null 2>&1; then
+    other=$(systemctl --user cat docrag.service 2>/dev/null | grep '^Description=' || echo "docrag.service")
+    case "$other" in *"($folder)") other= ;; esac
+  fi
+elif [ -e /etc/systemd/system/docrag.service ]; then
+  grep -qxF "Description=docrag documentation server ($folder)" /etc/systemd/system/docrag.service \
+    || other=/etc/systemd/system/docrag.service
 fi
-case "$other" in ''|*"($folder)") ;; *)
-  fail "This machine already has a $service docrag.service for another folder (${other#Description=}). Run one docrag service per account, or use --service $([ "$service" = user ] && echo system || echo user)." ;;
-esac
+[ -z "$other" ] || fail "This machine already has a $service docrag.service that isn't this folder's ($other). Run one docrag service per account, or use --service $([ "$service" = user ] && echo system || echo user)."
 if [ "$service" = user ]; then
   if [ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" != yes ]; then
-    need "The service keeps running after you log out and starts at boot." "sudo loginctl enable-linger $me"
+    it+=("sudo loginctl enable-linger $me")
+    notes+=("Until IT enables lingering for $me, the service stops when $me logs out and doesn't start at boot.")
   fi
-elif [ "$(unit_text)" != "$(cat /etc/systemd/system/docrag.service 2>/dev/null)" ]; then
-  it+=("sudo install -m 0644 $unit /etc/systemd/system/docrag.service   # $unit is written by the install"
+elif [ ${#missing[@]} -eq 0 ] && [ "$(unit_text)" != "$(cat /etc/systemd/system/docrag.service 2>/dev/null)" ]; then
+  # IT writes the unit from this text, not from a file $me can change: it runs as $me, never root.
+  it+=("sudo tee /etc/systemd/system/docrag.service > /dev/null <<'UNIT'
+$(unit_text)
+UNIT"
        "sudo systemctl daemon-reload"
        "sudo systemctl enable docrag.service")
 fi
 if [ "$service" = system ]; then
   notes+=("To let $me restart the service after editing start.sh, IT can add to sudoers (visudo): $me ALL=(root) NOPASSWD: /usr/bin/systemctl restart docrag.service, /usr/bin/systemctl stop docrag.service, /usr/bin/systemctl start docrag.service")
+fi
+if [ -f "$folder/start.sh" ]; then  # a re-run keeps start.sh, so report what it actually uses
+  host=$(grep -o -- '--host [A-Za-z0-9.:-]*' "$folder/start.sh" | tail -1 | cut -d' ' -f2) || true
+  port=$(grep -o -- '--port [0-9]*' "$folder/start.sh" | tail -1 | cut -d' ' -f2) || true
+  host=${host:-127.0.0.1} port=${port:-8321}
 fi
 if [ "$host" != 127.0.0.1 ] && [ "$host" != localhost ] && command -v firewall-cmd >/dev/null 2>&1; then
   it+=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
@@ -238,8 +265,8 @@ fi
 
 # --- Install into the folder ------------------------------------------------------------------
 mkdir -p "$folder"
-printf 'mode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
-  "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state"
+printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
+  "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state"
 mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
 mkdir -p -m 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
@@ -290,8 +317,10 @@ EOF
 
 if [ "$reader_only" = 0 ] && [ -n "$python" ]; then
   venv="$folder/venv"
-  if [ -x "$venv/bin/python" ] && ! "$venv/bin/python" -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
-    rm -rf "$venv"
+  rm -rf "$folder/venv.old"
+  if [ -e "$venv" ] && ! "$venv/bin/python" -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
+    mv "$venv" "$folder/venv.old"  # kept until the new writer installs, then removed
+    trap 'rm -rf "$venv"; mv "$folder/venv.old" "$venv"; echo "install.sh: the writer install failed; the previous writer is back in place." >&2' ERR
   fi
   [ -x "$venv/bin/python" ] || "$python" -m venv "$venv"
   export PIP_CACHE_DIR="$folder/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1 TMPDIR="$folder/tmp"
@@ -323,11 +352,19 @@ PY
   fi
   cat > "$folder/bin/docrag-ingest" <<EOF
 #!/usr/bin/env bash
-# Runs the writer with the same environment as the service.
+# Runs the writer with the same environment as the service. Without env.sh it would not know its store.
+set -eu
+if [ ! -r "$folder/env.sh" ]; then
+  echo "docrag-ingest: $folder/env.sh is missing, so the writer can't tell which store is its own. Run install.sh again to restore it." >&2
+  exit 1
+fi
 . "$folder/env.sh"
+[ -n "\${DOCRAG_CONFIG:-}" ] || { echo "docrag-ingest: set DOCRAG_CONFIG in $folder/env.sh." >&2; exit 1; }
 exec "$folder/venv/bin/docrag-ingest" "\$@"
 EOF
   chmod 0755 "$folder/bin/docrag-ingest"
+  trap - ERR
+  rm -rf "$folder/venv.old"
 fi
 
 # The reader goes in last, so a failed writer install leaves the previous version whole.
@@ -336,7 +373,7 @@ install -m 0755 "$bundle/docrag" "$folder/bin/docrag"
 unit_text > "$unit"
 if [ "$service" = user ]; then
   if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
-    notes+=("Couldn't register the user service: ${out##*$'\n'} Log in as $me over SSH (not su) and run: systemctl --user link $unit && systemctl --user enable docrag.service")
+    missing+=("Couldn't register the user service: ${out##*$'\n'} Log in as $me over SSH (not su) and run install.sh again.")
   fi
 fi
 
@@ -362,6 +399,11 @@ if [ "$reader_only" = 0 ]; then
 else
   echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
 fi
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "  - Fix what is listed under Missing, then run install.sh again before starting the service."
+  exit 1
+fi
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
-echo "    Check it:  curl http://127.0.0.1:$port/v1/health"
+case "$host" in 0.0.0.0|::) local_host=127.0.0.1 ;; *) local_host=$host ;; esac
+echo "    Check it:  curl http://$local_host:$port/v1/health"
 echo "  To change the address, port or environment, edit $folder/start.sh or env.sh and run: $ctl restart docrag.service"

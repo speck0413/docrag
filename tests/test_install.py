@@ -10,7 +10,8 @@ import pytest
 
 from conftest import REPO, RUST, add, free_port
 
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="install.sh is for Linux bundles")
+pytestmark = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0,
+                                reason="install.sh is for Linux bundles and refuses root; CI's Rocky smoke step runs it as a user")
 BASH = shutil.which("bash") or "/bin/bash"
 
 
@@ -28,6 +29,16 @@ def bundle(tmp_path: Path) -> Path:
 
 
 def run(b: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess:
+    """Run install.sh. Unless a test supplies its own, systemctl and loginctl are stand-ins that do nothing, so no
+    test (not even one run against a broken installer) can register a service in the real user session."""
+    if "systemd-bin" not in env.get("PATH", ""):
+        tools = b.parent / "default-systemd-bin"
+        if not tools.is_dir():
+            tools.mkdir()
+            for name in ("systemctl", "loginctl"):
+                (tools / name).write_text("#!/bin/sh\nexit 0\n")
+                (tools / name).chmod(0o755)
+        env = {**env, "PATH": f"{tools}{os.pathsep}{env.get('PATH', '')}"}
     return subprocess.run([BASH, str(b / "install.sh"), *args], env=env, capture_output=True, text=True,
                           timeout=120, stdin=subprocess.DEVNULL)
 
@@ -37,7 +48,7 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
     b = bundle(tmp_path)
     tools = tmp_path / "path"  # no Python on PATH, and a package manager to name
     tools.mkdir()
-    for tool in ("realpath", "ls", "dirname", "id", "uname", "df", "awk", "sort", "head", "sed", "cat"):
+    for tool in ("realpath", "readlink", "grep", "cut", "tail", "ls", "dirname", "id", "uname", "df", "awk", "sort", "head", "sed", "cat"):
         if found := shutil.which(tool):
             (tools / tool).symlink_to(found)
     (tools / "dnf").write_text("#!/bin/sh\nexit 0\n")
@@ -54,7 +65,7 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
         assert r.returncode == 0, r.stderr
         assert "sudo dnf install -y python3.12" in r.stdout
         assert f"sudo install -d -o {me} -g {group} -m 0750 {folder}" in r.stdout
-        assert f"sudo install -m 0644 {folder}/docrag.service /etc/systemd/system/docrag.service" in r.stdout
+        assert "/etc/systemd/system" not in r.stdout  # the unit comes after the prerequisites, in the second round
         assert "Nothing was changed" in r.stdout and not folder.exists()
 
         r = run(b, ["--service", "system", str(folder)], {**env, "PATH": str(tools)})
@@ -79,7 +90,9 @@ def test_reader_install_serves_from_its_folder_and_keeps_edits(tmp_path: Path, e
     assert "allow_upload = false" in (folder / "docrag.toml").read_text()
     unit = (folder / "docrag.service").read_text()
     assert f"ExecStart=/usr/bin/bash {folder}/start.sh" in unit and "User=" in unit
-    assert f"sudo install -m 0644 {folder}/docrag.service" in (folder / "IT-REQUEST.txt").read_text()
+    request = (folder / "IT-REQUEST.txt").read_text()
+    assert "sudo tee /etc/systemd/system/docrag.service" in request and f"ExecStart=" in request
+    assert f"User={os.environ.get('USER') or __import__('pwd').getpwuid(os.getuid()).pw_name}" in request
     assert (folder / "tmp").stat().st_mode & 0o777 == 0o700
 
     note = tmp_path / "note.md"
@@ -201,7 +214,7 @@ def test_the_default_user_service_is_linked_and_never_takes_another_folders(tmp_
     tools2, _ = fake_systemd(tmp_path / "x", other_unit="docrag documentation server (/srv/elsewhere)")
     r = run(b, ["--reader-only", str(tmp_path / "second")],
             {**env, "PATH": f"{tools2}{os.pathsep}{env['PATH']}"})
-    assert r.returncode == 1 and "for another folder" in r.stderr and not (tmp_path / "second").exists()
+    assert r.returncode == 1 and "isn't this folder's" in r.stderr and not (tmp_path / "second").exists()
 
 
 def test_preflight_refuses_unreadable_folders_broken_bundles_and_damaged_records(tmp_path: Path, env: dict[str, str]):
@@ -274,3 +287,57 @@ def test_installed_files_are_not_world_readable(tmp_path: Path, env: dict[str, s
     assert (folder / "docrag.toml").stat().st_mode & 0o007 == 0
     assert (folder / "store" / "md").stat().st_mode & 0o007 == 0
     assert "umask 027" in (folder / "env.sh").read_text()
+
+
+def test_a_failed_user_service_registration_is_a_failure(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    tools = tmp_path / "systemd-bin"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *link*) echo "Failed to connect to bus" >&2; exit 1 ;; esac\nexit 1\n')
+    (tools / "loginctl").write_text("#!/bin/sh\necho yes\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    r = run(b, ["--reader-only", str(tmp_path / "docrag")], {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"})
+    assert r.returncode == 1 and "Failed to connect to bus" in r.stdout and "Start it" not in r.stdout
+
+
+def test_root_damaged_records_and_copied_installs_are_refused(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    fake_root = tmp_path / "root-bin"
+    fake_root.mkdir()
+    (fake_root / "id").write_text('#!/bin/sh\n[ "$1" = -u ] && echo 0 || exec /usr/bin/id "$@"\n')
+    (fake_root / "id").chmod(0o755)
+    r = run(b, ["--reader-only", str(tmp_path / "x")], {**env, "PATH": f"{fake_root}{os.pathsep}{env['PATH']}"})
+    assert r.returncode == 1 and "not as root" in r.stderr and not (tmp_path / "x").exists()
+
+    folder = tmp_path / "docrag"
+    assert run(b, ["--reader-only", "--service", "system", str(folder)], env).returncode == 0
+    copy = tmp_path / "copy"
+    shutil.copytree(folder, copy, symlinks=True)
+    r = run(b, [str(copy)], env)
+    assert r.returncode == 1 and "is a copy of the install in" in r.stderr
+
+    record = folder / ".docrag-install"
+    record.write_text(record.read_text().replace("mode=reader", "mode=typo"))
+    r = run(b, ["--check", str(folder)], env)
+    assert r.returncode == 1 and "is damaged (mode=typo" in r.stderr
+
+
+def test_a_failed_writer_upgrade_puts_the_previous_writer_back(tmp_path: Path, env: dict[str, str]):
+    import sys
+
+    b = bundle(tmp_path)  # its wheel is a placeholder, so installing from it fails before any download
+    folder = tmp_path / "docrag"
+    docmill = tmp_path / "docmill"
+    docmill.write_text("#!/bin/sh\n")
+    docmill.chmod(0o755)
+    (folder / "venv" / "bin").mkdir(parents=True)
+    (folder / "venv" / "bin" / "python").write_text("#!/bin/sh\nexit 1\n")  # a writer on an unusable Python
+    (folder / "venv" / "bin" / "python").chmod(0o755)
+    (folder / "venv" / "previous").write_text("the old writer")
+    (folder / ".docrag-install").write_text(f"folder={folder}\nmode=docmill\nhost=127.0.0.1\nport=8321\n"
+                                            f"service=system\ndocmill={docmill}\nupload=false\n")
+    path = f"{Path(sys.executable).parent}{os.pathsep}{env['PATH']}"
+    r = run(b, [str(folder)], {**env, "PATH": path})
+    assert r.returncode != 0 and "previous writer is back" in r.stderr, r.stdout + r.stderr
+    assert (folder / "venv" / "previous").read_text() == "the old writer" and not (folder / "venv.old").exists()
