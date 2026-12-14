@@ -1434,44 +1434,42 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             stages.append(_apply_plan(md_root, raw_root, plan, row, old, archive_verified, manifests[folder]))
         except (_PathLimit, OSError) as exc:
             permanent = _permanent_path_error(exc)
+            if isinstance(exc, _RenameFailed) and not isinstance(exc.__cause__, FileNotFoundError):
+                # Its own rollback succeeded: nothing of this plan is in place.
+                stages.append(md_root / plan["stage"])
+                if permanent:
+                    print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
+                          "Restore missing files or shorten the path and ingest the document again.", file=sys.stderr)
+                if archive_verified or not permanent:
+                    failure = exc  # Never report success to the submitting writer.
+                continue
             cause = exc.__cause__ if isinstance(exc, _RenameFailed) else exc
-            if isinstance(cause, FileNotFoundError):
-                stage = md_root / plan["stage"]
-                # A failed lookup alone is inconclusive on a share. Confirm
-                # absence independently with a successful parent listing.
-                try:
-                    gone = not stage.exists() and stage.name not in os.listdir(stage.parent)
-                except OSError:
-                    gone = False
-                if not gone or _maybe_installed(md_root, plan, row, old):
-                    waiting.append(plan)
-                    print(f"Warning: {row.md_path} remains journalled. {exc} "
-                          "Restore access to the missing files and retry clean-stages.", file=sys.stderr)
-                    continue
+            if not permanent and not isinstance(cause, FileNotFoundError):
+                raise  # Preserve the journal for transient storage failures.
+            if permanent and (_untouched(md_root, plan, row) or (isinstance(exc, _PathLimit) and old is None)):
+                # The stage still holds the document and figures it would move in, so nothing was published:
+                # dropping the plan is a complete rollback. (A path-length limit is our own check and fails the
+                # same way on every attempt, so a new document that hits it never won a manifest row; any file a
+                # writer left at its path is listed nowhere.)
+                print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
+                      "Restore missing files or shorten the path and ingest the document again.", file=sys.stderr)
+                if archive_verified:
+                    failure = exc
+                continue
+            if isinstance(cause, FileNotFoundError) and _stage_gone(md_root, plan) and _unpublished(md_root, plan, row, old):
                 print(f"Warning: Rolled back the pending plan for {row.md_path} because its stage is gone. "
                       "Restore the source and ingest the document again.", file=sys.stderr)
                 if archive_verified:
                     failure = exc
                 continue
-            if not permanent and not isinstance(exc, _RenameFailed):
-                raise  # Preserve the journal for transient storage failures.
-            if not isinstance(exc, _RenameFailed) and _maybe_installed(md_root, plan, row, old):
-                # A replacement may already be in place (then its checksum, the prior file or the manifest
-                # failed). Dropping the plan would leave it published against the old manifest row, so keep it
-                # journalled. (A new document's file is listed nowhere, so dropping its plan is safe.)
-                waiting.append(plan)
-                print(f"Warning: {row.md_path} remains journalled because publishing it could not finish. {exc} "
-                      "Fix the problem, then run docrag-ingest clean-stages.", file=sys.stderr)
-                if archive_verified:
-                    failure = exc
-                continue
-            if isinstance(exc, _RenameFailed):
-                stages.append(md_root / plan["stage"])
-            if permanent:
-                print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
-                      "Restore missing files or shorten the path and ingest the document again.", file=sys.stderr)
-            if archive_verified or not permanent:
-                failure = exc  # Never report success to the submitting writer.
+            # Anything else may be partly published (a document, figures or another version's manifest) and
+            # nothing here can prove otherwise, so the whole plan stays journalled for the operator.
+            waiting.append(plan)
+            print(f"Warning: {row.md_path} remains journalled. {exc} Fix the problem (restore missing files, or "
+                  "restore the whole store from its latest backup if a stage is gone), then run "
+                  "docrag-ingest clean-stages.", file=sys.stderr)
+            if archive_verified:
+                failure = exc
             continue
         applied.setdefault(folder, []).append(row.md_path)
         dirty.add(folder)
@@ -1548,26 +1546,48 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
         raise failure
 
 
-def _maybe_installed(md_root, plan, row, old):
-    """Whether a replacement's new document may already be in place: unless its destination provably still holds
-    something else, a plan must not be dropped as rolled back."""
-    if old is None:
+def _untouched(md_root, plan, row):
+    """Whether a plan provably changed nothing in place: its stage still holds the document (the rename that
+    commits it hasn't happened) and the figures it would swap in, and no old figures were moved aside."""
+    stage = md_root / plan["stage"]
+    try:
+        if not (stage / ".doc").is_file():
+            return False
+        if plan["figures"]:
+            if (stage / ".old-assets").exists():
+                return False
+            staged = stage / (assets_stem(row.md_path) + "_assets")
+            if not staged.is_dir() and plan.get("figure_set") != figure_set(staged):
+                return False  # new figures were due but aren't in the stage: they may have moved in
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _stage_gone(md_root, plan):
+    """A failed lookup alone is inconclusive on a share: confirm absence with a successful parent listing."""
+    stage = md_root / plan["stage"]
+    try:
+        return not stage.exists() and stage.name not in os.listdir(stage.parent)
+    except OSError:
+        return False
+
+
+def _unpublished(md_root, plan, row, old):
+    """With the stage gone, whether the destination proves the plan never published: no figures were due to move,
+    and the document's path holds nothing new (absent for a new document; the old, different text for a
+    replacement in place). A plan that published also won its manifest rows, so this covers those too."""
+    if plan["figures"]:
         return False
     try:
         dest = contained(md_root, clean_rel_name(row.md_path))
-        if not dest.exists():
+        if old is None or old.md_path != row.md_path:
+            return not dest.exists() and old is None
+        if not old.md_sha256 or old.md_sha256 == row.md_sha256:
             return False
-        if row.md_path != old.md_path or not row.md_sha256:
-            return True
-        if _staged_digest(dest, dest.suffix == ".zst") not in ("", row.md_sha256):
-            return False  # the destination holds other text: the old document
-        if old.md_sha256 != row.md_sha256 or not plan.get("figure_set"):
-            return True
-        # Same text: only the figures can tell. They move in by renames, so the new set means installed.
-        assets = dest.parent / (assets_stem(row.md_path) + "_assets")
-        return figure_set(assets) == plan["figure_set"]
+        return _staged_digest(dest, dest.suffix == ".zst") == old.md_sha256
     except (OSError, ValueError):
-        return True
+        return False
 
 
 class _RenameFailed(OSError):

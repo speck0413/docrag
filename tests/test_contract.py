@@ -2253,6 +2253,83 @@ def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env
     assert "body" in docrag(["read", path], work, env).stdout
 
 
+@pytest.mark.parametrize("fault", ["doublefault", "moved-stagelost", "moved-manifestread", "v2-after-v1",
+                                   "v0-after-v1"])
+def test_recovery_never_drops_a_partly_published_plan(tmp_path, env, monkeypatch, capsys, fault):
+    """Recovery drops a plan only when nothing of it can be in place. Figures moved in before the document, a
+    rollback that itself fails, or a publication interrupted between two manifest writes all stay journalled,
+    with readers refusing, until a replay finishes or the operator restores the store (council 21)."""
+    import errno
+    import shutil
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", replace=True, compress=False)
+
+    def figure(color):
+        def convert(stage, name):
+            assets = stage / (store.assets_stem(name) + "_assets")
+            assets.mkdir()
+            (assets / "fig_001.png").write_bytes(png_bytes(color))
+            return f"![fig](<x_assets/fig_001.png>) body {color}", "test"
+        return convert
+
+    store.ingest_file(md, raw, "x.pdf", b"one", opts, figure(0))
+    pending = md / ".pending.json"
+    if fault.startswith("v"):  # a new version, interrupted after the first of its two manifest writes
+        opts.version = fault[1]
+        manifest, written = store.write_manifest, []
+
+        def second_fails(folder, *args, **kwargs):
+            if written:
+                raise OSError("interrupted")
+            written.append(folder)
+            return manifest(folder, *args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "write_manifest", second_fails)
+            with pytest.raises(OSError, match="interrupted"):
+                store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1))
+        shutil.rmtree(md / json.loads(pending.read_bytes())["stage"])
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
+            with pytest.raises(OSError, match="interrupted"):
+                store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1))
+        stage = md / json.loads(pending.read_bytes())["stage"]
+        assets = md / "docs/v/t/v1/x_assets"
+        if fault.startswith("moved"):  # a crash after the figures moved in, before the document's rename
+            os.replace(assets, stage / ".old-assets")
+            os.replace(stage / "x_assets", assets)
+        if fault == "moved-stagelost":
+            shutil.rmtree(stage)
+        elif fault == "moved-manifestread":
+            monkeypatch.setattr(store, "read_manifest", lambda *a: (_ for _ in ()).throw(OSError(errno.EINVAL, "x")))
+        else:  # the document's rename fails, then so does restoring the old figures
+            replace, rename = os.replace, os.rename
+
+            def doc_fails(src, dest):
+                if Path(dest).name == "x.md":
+                    raise OSError(errno.EIO, "io error")
+                return replace(src, dest)
+
+            def restore_fails(src, dest):
+                if Path(src).name == ".old-assets":
+                    raise OSError(errno.EINVAL, "invalid")
+                return rename(src, dest)
+            monkeypatch.setattr(os, "replace", doc_fails)
+            monkeypatch.setattr(os, "rename", restore_fails)
+    try:
+        store.clean_stages(md, raw)
+    except OSError:
+        pass  # a transient fault may also surface as an error; either way the journal must remain
+    monkeypatch.undo()
+    assert pending.exists() and "Rolled back" not in capsys.readouterr().err
+    work = write_cfg(tmp_path, md=md)
+    for path in ("docs/v/t/v1/x.md", f"docs/v/t/v{opts.version}/x.md"):
+        refused = docrag(["read", path], work, env)
+        assert refused.returncode and "needs recovery" in refused.stderr
+
+
 def test_pending_figure_scope_and_sibling_versions(tmp_path, env, monkeypatch):
     from docrag_ingest import store
 
@@ -3164,11 +3241,10 @@ def test_recovery_never_records_figures_lost_with_the_stage(tmp_path, monkeypatc
     after, = store.load_all_manifests(md).values()
     assert after.docling_version == before.docling_version and figure.read_bytes() == old_bytes
     assert (md / ".pending.json").exists()  # kept for the operator, never published with the old figure
-    shutil.rmtree(md / plan["stage"])  # with the whole stage gone, recovery rolls the publication back
+    shutil.rmtree(md / plan["stage"])  # with the whole stage gone, nothing proves the old figures are intact
     store.clean_stages(md, raw)
-    assert not (md / ".pending.json").exists()
-    assert cli.main([*argv, "--replace"]) == 0  # so the change is still seen, and now published
-    assert figure.read_bytes() != old_bytes
+    assert (md / ".pending.json").exists()  # so it stays journalled: the operator restores from backup
+    assert figure.read_bytes() == old_bytes
 
 
 def test_figure_citations_round_nine(tmp_path, env):

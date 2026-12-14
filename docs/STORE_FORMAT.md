@@ -165,7 +165,8 @@ conversions on the next ingest to establish their checksums.
   lines) holding image syntax that isn't a complete one-line image, such as a reference image or a link
   that spans lines, neither lends nor takes a figure this way, and there a line cites its one figure only
   for text after a link that starts the line. An escaped `\![`, or one inside an autolink or an HTML
-  comment opened on its line, is text for writer and reader alike. A link to any other image is never offered as a figure citation.
+  comment opened on its line, is text for writer and reader alike. An image inside an HTML comment that
+  opened on an earlier line is not recognised as commented out: it is imported and cited like any other. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 
@@ -217,12 +218,18 @@ Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
   remove abandoned stages after stopping writers.
   Before journalling, check component and full path lengths on the destination filesystem,
   including temporary files, checksums, figures, originals, archives and manifests.
-  Replay warns and skips individual plans with impossible paths or a confirmed missing stage directory.
+  Replay drops a plan only when nothing of it can be in place: its own rollback succeeded, its stage still
+  holds the unrenamed document and unmoved figures, a new document fails the path-length check, or (with
+  the stage confirmed missing) the plan moved no figures and its destination still holds the old, different
+  text or, for a new document, nothing. Every other failure keeps the plan, and with a manifest that can't
+  be written the whole transaction, journalled: readers refuse until a replay finishes or the operator
+  restores the whole store from its latest backup.
   If a source is missing but its stage may still exist, replay publishes the other plans and
   keeps the waiting plans in the journal. Cleanup preserves their stages. Restore access to
   the missing files and rerun cleanup before writing new documents.
   Restore missing originals or shorten the input path and ingest the affected document again.
-  If a document rename fails, restore its previous figures and omit that plan from publication.
+  If a document rename fails, restore its previous figures and omit that plan from publication; if
+  restoring them fails too, keep the plan journalled.
   A private stage and `md/.pending.json` allow the next add with the same roots to finish interrupted publication.
   The journal uses store-relative paths. Replay checks the published original against the recorded
   SHA-256 so hosts can mount the same share at different paths.

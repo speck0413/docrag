@@ -187,8 +187,10 @@ docrag serve --host 0.0.0.0 --port 8321
   across the whole store are refused (fail closed). It names each document and the problem:
   a path too long or invalid for the filesystem (fix or shorten the folder), a manifest that
   can't be written (fix its permissions or space), or a staged file that is gone. Fix that,
-  then run `clean-stages` again. If a stage is lost after its replacement was installed, no
-  replay can finish it: restore `md/` and `raw/` from the backup taken before the add.
+  then run `clean-stages` again. If a stage is lost after its plan may have published something, no
+  replay can finish it: stop the server and writers, restore the whole store (`md/`, `raw/` and
+  `archive/`, with their markers) from its latest backup (see Backups and upgrades), and add any
+  documents added since that backup again.
   The FIFO holds 16 pending uploads. Excess requests receive HTTP 503. Set `max_conversions` between 1 and 256.
 - **Security:** there is no login and no TLS. Put the server behind a reverse proxy (TLS plus auth) or restrict it to a
   private network. Anyone who can reach it can read everything, and with `allow_upload`, add documents.
