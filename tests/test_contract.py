@@ -3211,7 +3211,7 @@ def test_recovery_checks_markdown_already_renamed_into_place(tmp_path, monkeypat
 
     src, md, raw = tmp_path / "input", tmp_path / "md", tmp_path / "raw"
     src.mkdir()
-    (src / "a.md").write_text("# New\n\nVersion one.\n")
+    (src / "a.md").write_bytes(b"# New\n\nVersion one.\n")  # LF on every platform
     work = write_cfg(tmp_path / "work", md=md)
     argv = ["--config", str(work / "docrag.toml"), "add", str(src / "a.md"), "--category", "docs", "--vendor", "v",
             "--tool", "t", "--version", "1", "--no-index"]
