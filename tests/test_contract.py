@@ -236,14 +236,15 @@ def test_pdf_figure_contract(tmp_path, env, monkeypatch):
     src = tmp_path / (name + ".pdf")
     src.write_bytes(b"original")
     box = NS(l=1, b=2, r=3, t=4)
-    pic = NS(prov=[NS(page_no=1, bbox=NS(to_bottom_left_origin=lambda height: box))],
-             get_image=lambda d: Image.new("RGB", (100, 100)), caption_text=lambda d: "a [b] (c)")
+    pics = [NS(prov=[NS(page_no=1, bbox=NS(to_bottom_left_origin=lambda height: box))], self_ref=f"#/pictures/{i}",
+               get_image=lambda d: Image.new("RGB", (100, 100)), caption_text=lambda d: "a [b] (c)") for i in (0, 1)]
     calls = []
     def convert(path):
         if Path(path) != src:
             src.write_bytes(b"changed")
         assert Path(path).read_bytes() == b"original"
-        return NS(status="success", document=NS(pictures=[pic, pic], pages={1: 1},
+        return NS(status="success", document=NS(pictures=pics, pages={1: 1},
+                              iterate_items=lambda **kw: [(pic, 1) for pic in pics],
                               export_to_markdown=lambda **kw: "<!-- image -->\n<!-- image -->"))
     monkeypatch.setattr(pipeline, "_converter", lambda _: NS(convert=convert))
     text = NS(get_text_bounded=lambda **kw: "PinX", close=lambda: calls.append("text"))
@@ -3168,6 +3169,39 @@ def test_recovery_publishes_only_the_staged_figures(tmp_path, monkeypatch, damag
     assert (md / ".pending.json").exists()  # kept for the operator rather than published wrong
 
 
+@pytest.mark.parametrize("damage", ["truncate", "alter"])
+def test_recovery_publishes_only_the_staged_markdown(tmp_path, monkeypatch, damage):
+    from docrag_ingest import cli, store
+
+    src, md, raw = tmp_path / "input", tmp_path / "md", tmp_path / "raw"
+    src.mkdir()
+    (src / "a.md").write_text("# Old\n\nVersion one.\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src / "a.md"), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    assert cli.main(argv) == 0
+    before, = store.load_all_manifests(md).values()
+    published = next(md.rglob("a.md*"))
+    old_text = store.read_text_maybe_zst(published)
+    (src / "a.md").write_text("# New\n\nVersion two.\n")
+
+    def crash(*args):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_apply_plan", crash)
+        assert cli.main([*argv, "--replace"]) != 0
+    pending = json.loads((md / ".pending.json").read_bytes())
+    plan, = pending if isinstance(pending, list) else [pending]
+    doc = md / plan["stage"] / ".doc"
+    data = doc.read_bytes()
+    doc.write_bytes(b"" if damage == "truncate" else data[:-1] + bytes([data[-1] ^ 1]))
+    store.clean_stages(md, raw)
+    after, = store.load_all_manifests(md).values()
+    assert after.md_sha256 == before.md_sha256 and store.read_text_maybe_zst(published) == old_text
+    assert (md / ".pending.json").exists()  # kept for the operator rather than published damaged
+
+
 def test_figure_citations_round_ten(tmp_path, env):
     src = tmp_path / "input"
     src.mkdir()
@@ -3196,6 +3230,39 @@ def test_figure_citations_round_ten(tmp_path, env):
     assert "a_assets/fig_004.png" in hit("WRAPOK")
     assert "a_assets/fig_005.png" in hit("ESCAPED")
     assert "[figure: " not in hit("FENCEDBELOW")
+
+
+def test_figure_citations_round_eleven(tmp_path, env):
+    """Image syntax docrag doesn't parse never borrows a neighbour's figure; a complete reference image keeps no link
+    open; a code span closes at a backslash-preceded backtick (CommonMark applies no escapes inside code)."""
+    src = tmp_path / "input"
+    src.mkdir()
+    for color, name in enumerate(("one", "two", "three", "four", "five", "six", "seven")):
+        (src / f"{name}.png").write_bytes(png_bytes(color))
+    (src / "a.md").write_text(
+        "![first](one.png)\n\n"  # 001
+        "![nested [in [V]] DEEP](two.png)\n\n"  # two levels of brackets: not parsed
+        "![SHORTCUT]\nSHORTCAPTION\n\n[SHORTCUT]: three.png\n\n"  # shortcut reference: not imported
+        "![multi\nline alt MULTI](four.png)\n\n"  # alt text across lines: not parsed
+        "![ref][r]\n\n![AFTERREF](five.png)\n\n[r]: x.png\n\n"  # 002 after a complete reference image
+        "Install to `C:\\` and see ![Diagram](six.png) WINPATH then run `setup`\n\n"  # 003
+        "Stray ` tick\n> ![q](seven.png) QUOTED and `code`\n")  # 004: the quote starts a new block
+    root, work = tmp_path / "store", cfg(tmp_path)
+    result = add(root, [src], work, env)
+    assert result.returncode == 0, result.stderr
+    assert "inside code" not in result.stdout + result.stderr
+    assets = root / "md/docs/acme/widget/v1.0/a_assets"
+    assert sorted(p.name for p in assets.iterdir()) == [f"fig_00{n}.png" for n in (1, 2, 3, 4)]
+
+    def hit(word):
+        line, = [l for l in docrag(["grep", word], work, env).stdout.splitlines() if word in l]
+        return line
+
+    for word in ("DEEP", "SHORTCAPTION", "MULTI"):
+        assert "[figure: " not in hit(word), word
+    assert "a_assets/fig_002.png" in hit("AFTERREF")
+    assert "a_assets/fig_003.png" in hit("WINPATH")
+    assert "a_assets/fig_004.png" in hit("QUOTED")
 
 
 def test_writer_splits_lines_only_at_newlines(tmp_path, env):

@@ -596,7 +596,7 @@ def _execute(args, cfg, md, raw, flush, output):
         raise ValueError("Pass --caption-url and --caption-model together.")
     converter = args.converter or cfg.get("converter", "docling")
     if converter == "docmill" and args.ocr:
-        raise ValueError("docmill has no OCR. Use --converter docling with --ocr.")
+        raise ValueError("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.")
     kw = dict(index=index, converter=converter, docmill_binary=cfg.get("docmill_binary", "docmill"),
               ocr=args.ocr, caption_url=args.caption_url, caption_model=args.caption_model)
     if getattr(args, "caption_url", ""):

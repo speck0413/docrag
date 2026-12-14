@@ -1534,6 +1534,22 @@ def _validate_plan(plan):
     return row, old
 
 
+def _staged_digest(doc: Path, compressed: bool) -> str:
+    """sha256 of a staged document's text, as `md_sha256` records it ('' when a compressed stage is damaged)."""
+    if not compressed:
+        return file_hash(doc)
+    import zstandard as zstd
+
+    digest = hashlib.sha256()
+    try:
+        with doc.open("rb") as raw, zstd.ZstdDecompressor().stream_reader(raw, read_across_frames=False) as text:
+            while chunk := text.read(1 << 20):
+                digest.update(chunk)
+    except zstd.ZstdError:
+        return ""
+    return digest.hexdigest()
+
+
 def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
     if not archive_verified:
         original = contained(raw_root, clean_rel_name(row.raw_path[4:]))
@@ -1557,6 +1573,9 @@ def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
     # The .doc rename commits the document. Until then, the prior file is
     # untouched and the presence of .old-assets identifies a moved figure set.
     if (stage / ".doc").exists():
+        # Publish only the Markdown the plan staged: a truncated or altered stage stays journalled for the operator.
+        if row.md_sha256 and _staged_digest(stage / ".doc", dest.suffix == ".zst") != row.md_sha256:
+            raise FileNotFoundError(errno.ENOENT, "Staged Markdown changed", stage / ".doc")
         assets = dest.parent / (assets_stem(row.md_path) + "_assets")
         new = stage / assets.name
         backup = stage / ".old-assets"

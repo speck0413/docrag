@@ -8,6 +8,7 @@ Output Markdown carries:
 
 from __future__ import annotations
 
+import bisect
 import importlib.metadata
 import json
 import os
@@ -65,8 +66,8 @@ def fill_placeholders(md: str, blocks: list[str]) -> str:
 
 
 def _ocr_text(doc: Any, pic: Any) -> str:
-    """Words a converter recognized inside a figure that has no text layer (a scanned drawing), kept as the
-    picture's text children. Docling's Markdown leaves them out, so they are listed like `_figure_text`."""
+    """Words docmill's OCR recognized inside a figure that has no text layer (a scanned drawing), kept as the
+    picture's text children. The Markdown export leaves them out, so they are listed like `_figure_text`."""
     words = []
     for ref in getattr(pic, "children", None) or []:
         text = getattr(ref.resolve(doc), "text", "")
@@ -151,7 +152,7 @@ def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "
     """Use the selected graph producer and a common Markdown and image exporter."""
     if converter == "docmill":
         if ocr:
-            raise ValueError("docmill has no OCR. Use --converter docling with --ocr.")
+            raise ValueError("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.")
         doc = _docmill(src, docmill_binary)
         if src.suffix.lower() == ".pdf" and not doc.pages:
             raise ValueError("docmill returned no PDF pages. Check for encryption or damage and retry.")
@@ -170,7 +171,8 @@ def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "
                 pdf = pypdfium2.PdfDocument(str(src))
                 stack.callback(_close, pdf)
         return _export(doc, stage, md_name, pdf, stack, caption_url, caption_model,
-                       index_pages=converter == "docmill" and src.suffix.lower() == ".pdf"), version
+                       index_pages=converter == "docmill" and src.suffix.lower() == ".pdf",
+                       ocr_words=converter == "docmill"), version
 
 
 def _close(resource: Any) -> None:
@@ -198,7 +200,7 @@ def _page_bodies(doc: Any) -> dict[int, Any]:
 
 
 def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
-            caption_url: str, caption_model: str, *, index_pages: bool = False) -> str:
+            caption_url: str, caption_model: str, *, index_pages: bool = False, ocr_words: bool = False) -> str:
     from docling_core.types.doc import ImageRefMode
 
     cache: dict = {}
@@ -224,7 +226,7 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
         block = f"![{tag}](<{quote(stem)}_assets/{name}>)"
         if words := _figure_text(pdf, pic, cache, stack):
             block += f"\n> [text in figure, from the PDF: {words}]"
-        elif words := _ocr_text(doc, pic):
+        elif ocr_words and (words := _ocr_text(doc, pic)):
             block += f"\n> [text in figure, read by OCR: {words}]"
         if caption_url and caption_model:
             from .vision import caption_figure
@@ -236,18 +238,28 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
                 block += f"\n> [figure caption failed: {exc}]"
         blocks.append((page, block))
 
+    # Placeholders follow the body tree, so fill them with the body pictures in that order (a header picture in the
+    # furniture layer, or a picture listed out of tree order, must not take another picture's place).
+    block_of = {pic.self_ref: block for pic, (_, block) in zip(doc.pictures, blocks)}
+    placed: set[str] = set()
+
+    def in_order(page_no=None):
+        refs = [item.self_ref for item, _ in doc.iterate_items(page_no=page_no) if item.self_ref in block_of]
+        placed.update(refs)
+        return [block_of.get(ref, "") for ref in refs]
+
     pages = sorted(doc.pages) if doc.pages else []
     if not pages:
         md = doc.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER)
-        return fill_placeholders(md, [b for _, b in blocks])
+        return fill_placeholders(md, in_order() + [block_of[r] for r in block_of if r not in placed and block_of[r]])
 
     parts = []
     bodies = _page_bodies(doc) if index_pages and len(pages) > 100 and pages[0] == 1 else {}
     for p in pages:
         view = doc.model_copy(update={"body": bodies[p]}).filter(page_nrs={p}) if bodies else doc
         md = view.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER, page_no=p)
-        parts.append(f"<!-- page: {p} -->\n\n" + fill_placeholders(md, [b for pg, b in blocks if pg == p]).strip("\n"))
-    unplaced = [b for pg, b in blocks if pg not in pages and b]
+        parts.append(f"<!-- page: {p} -->\n\n" + fill_placeholders(md, in_order(p)).strip("\n"))
+    unplaced = [block_of[r] for r in block_of if r not in placed and block_of[r]]
     text = "\n\n".join(parts) + "\n"
     if unplaced:
         text = fill_placeholders(text, unplaced)
@@ -287,23 +299,32 @@ def _lines(text):
 def _image_links(text):
     """Search prose only. Fences take precedence over inline backtick runs."""
     def prose(start, end):
-        # Pair only runs of equal length. Unmatched runs are literal text.
-        runs = []
-        for run in _TICKS.finditer(text, start, end):
-            # A backslash-escaped backtick is text, so an odd run of backslashes takes the run's first backtick.
-            at, slashes = run.start(), 0
-            while at - slashes - 1 >= 0 and text[at - slashes - 1] == "\\":
-                slashes += 1
-            if slashes % 2 and run.end() - at == 1:
+        # Left to right, as CommonMark: an opening run honours a backslash escape (an odd run of backslashes takes
+        # its first backtick); the span closes at the next run of the same length, where escapes do not apply.
+        # Unmatched runs are literal text.
+        raw = [(m.start(), m.end()) for m in _TICKS.finditer(text, start, end)]
+        by_width = {}
+        for i, (s, e) in enumerate(raw):
+            by_width.setdefault(e - s, []).append(i)
+        runs, closes, pos, i = [], {}, start, 0
+        while i < len(raw):
+            at, run_end = raw[i]
+            if at < pos:
+                i += 1
                 continue
-            runs.append(_Run(at + slashes % 2, run.end()))
-        closes = {}
-        next_run = {}
-        for run in reversed(runs):
-            width = run.end() - run.start()
-            if width in next_run:
-                closes[run.start()] = next_run[width]
-            next_run[width] = run.end()
+            slashes = 0
+            while at - slashes - 1 >= pos and text[at - slashes - 1] == "\\":
+                slashes += 1
+            s = at + slashes % 2
+            later = by_width.get(run_end - s, [])
+            k = bisect.bisect_right(later, i)
+            if s == run_end or k == len(later):
+                i += 1
+                continue
+            j = later[k]
+            runs.append(_Run(s, raw[j][1]))
+            closes[s] = pos = raw[j][1]
+            i = j + 1
         # Only the opening ! must be prose. Inline code can occur inside the alt text.
         links = _IMAGE.finditer(text, start, end)
         link = next(links, None)

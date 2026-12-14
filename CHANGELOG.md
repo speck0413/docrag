@@ -41,12 +41,15 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   preflight apply before extraction. HTTP upload errors no longer emit empty result lists.
   Streaming uploads, conversion deadlines and partial results help diagnose interrupted batches.
   `docrag serve --port 0` prints the port it actually bound.
+  Recovery publishes a journalled document only if its staged Markdown and figures are the ones the plan recorded;
+  a damaged stage stays journalled for the operator. A header picture no longer takes a body figure's place.
 
 ### New sources and original files
 
 - Import Markdown files with their linked images, and pull a GitHub repository or chosen subfolders with
   `docrag-ingest add --from-github OWNER/REPO [--ref R] [--path SUB ...]` (`github_base_url`,
-  `github_token_env` for private repositories and Enterprise).
+  `github_token_env` for private repositories and Enterprise). The file count is checked before anything is
+  downloaded, and sizes only for the files that will be imported.
   Imported figures are numbered by link position, so supplying a missing image later keeps every other number.
   A published imported figure never changes silently: changing one needs `--replace`, which first archives the
   old figures (restoring a deleted figure counts as a change), and an import missing some of a document's images
@@ -55,7 +58,9 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 - Grep page and figure citations: a stray backtick no longer hides later page markers and figures (code spans end at
   their paragraph or quote, as in CommonMark, and escaped backticks are text), and quoted, wrapped and empty image
   links, alt text with brackets, page-marker lines and `.MD` files cite the right figure or none. Reference-style
-  images (`![alt][label]`) are left as they are, with a warning.
+  images (`![alt][label]`) are left as they are, with a warning. Image syntax docrag doesn't parse (deeper bracket
+  nesting, shortcut references, alt text across lines) never borrows a neighbouring figure's citation, and a code
+  span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
 - Agents can fetch an original file, or render one PDF page as a PNG, with `docrag original <doc> [--page N] --out FILE`
   (also on MCP and HTTP). This is off by default: grant it per category, vendor or tool with `allow_originals`.
 - Grep hits in PDFs show their page number.

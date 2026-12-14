@@ -483,13 +483,17 @@ token through the named environment variable. Git receives the authorization
 header through process environment only. Use an HTTPS Enterprise base without
 credentials or redirects. Local tests can use a file:/// base containing
 OWNER/REPO.git. GitHub imports use max_upload_mb per file, max_archive_files
-for the selection and max_unpacked_gb for total selected blob sizes. These
-checks do not bound Git's transfer or object database. The Rust ingest
+for the selection and max_unpacked_gb for total selected blob sizes. The file
+count is checked before any file is downloaded. Sizes are checked one importable
+file at a time, so a refused import has downloaded at most the files before the
+one that broke a limit, plus that file. Git's transfer of trees and commits is
+not bounded. The Rust ingest
 command needs allow_upload. Run it on the writer host for GitHub imports.
 
 ## Experimental docmill converter
 
 Docling remains the default. docmill is a separate project and docrag does not ship it.
+docmill has no public release yet, so there is no upstream link: get a build from its maintainers.
 Operators must build or obtain the **full** binary from the docmill project.
 The docmill converter is experimental and unsupported for production in 0.4.0.
 Use a trusted full build with drawing support and embedded DoclingDocument JSON output on the writer host.
@@ -511,5 +515,9 @@ or `--converter docmill`. The server controls remote conversions. A missing bina
 failed conversion or PDF with zero pages (including password-protected files that
 produce empty output) fails ingestion without automatic fallback.
 
-Check tables and figure crops against originals. Code listings come out as two-column
-tables, and some ruled tables are fragmented. Docmill has no OCR. Use Docling with `--ocr` for scans.
+Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
+turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages
+without a text layer: the full build embeds the models, and the default build reads them
+from `DOCMILL_MODELS/ppocr/` (set it in the writer's environment). Words its OCR reads in a
+figure are listed under it as `> [text in figure, read by OCR: …]`. `--ocr` is for Docling,
+which stays the tested path for scans.

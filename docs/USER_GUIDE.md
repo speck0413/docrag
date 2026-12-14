@@ -222,9 +222,10 @@ docrag ingest manual.pdf --vendor acme --tool widget --version 1 --converter doc
 
 Use `--reconvert` to regenerate an unchanged file. For remote uploads omit the converter
 flag because the server chooses. Markdown, text and CSV bypass both converters.
-Docmill has no OCR, may lose CJK text and can misread some tables. Check important
-values against the original. For scanned PDFs use `docrag-ingest add` with
-`--converter docling --ocr`.
+Docmill can misread some tables. Its own OCR (from docmill 0.3.0 rc2; the default build
+needs `DOCMILL_MODELS`) reads pages without a text layer, so `--ocr` is for Docling only.
+Check important values against the original. Docling with `--ocr` is the tested path for
+scanned PDFs.
 
 ## Reading original files
 
@@ -249,7 +250,7 @@ folder containing Markdown and its linked image files, or upload a ZIP,
 tar.gz or tar.zst of the tree. This works on a local or remote store.
 Inline relative links such as `![plot](figures/plot.png)` import PNG, JPEG,
 GIF, BMP or WebP images as PNG figures numbered by link position (the third
-image link is `fig_003.png`). Keep files inside the submitted tree. A lone
+distinct image link is `fig_003.png`; a repeated link keeps its first number). Keep files inside the submitted tree. A lone
 Markdown file uploads without its images and reports missing links in the
 result; submit the folder later to supply them, and the figure numbers stay the
 same. Once a document has figures, an import missing any of its images is

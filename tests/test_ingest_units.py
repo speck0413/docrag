@@ -651,7 +651,8 @@ def test_partial_conversion_is_retryable(tmp_path, monkeypatch):
     src.write_bytes(b"pdf")
     opts = store.IngestOpts("docs", "a", "b", "1")
     result = NS(status="partial_success", errors=[NS(page_no=2), NS(page_no=4)],
-                document=NS(pages={}, pictures=[], export_to_markdown=lambda **kw: "page"))
+                document=NS(pages={}, pictures=[], iterate_items=lambda **kw: [],
+                            export_to_markdown=lambda **kw: "page"))
     monkeypatch.setattr(ingest, "_converter", lambda _: NS(convert=lambda _: result))
     with pytest.raises(ValueError, match="Failed pages: 2, 4"):
         ingest.ingest_path(md, raw, src.name, src, opts)
@@ -1384,3 +1385,27 @@ def test_writer_silences_progress_bars(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main(["--no-such-option"])
     assert os.environ["TQDM_DISABLE"] == "1"
+
+
+def test_export_fills_placeholders_with_body_pictures(tmp_path):
+    """A header picture in the furniture layer, listed first, must not take the body picture's placeholder."""
+    from contextlib import ExitStack
+
+    from docling_core.types.doc import (BoundingBox, ContentLayer, DoclingDocument, ImageRef, ProvenanceItem, Size)
+    from PIL import Image
+
+    from docrag_ingest import ingest as pipeline
+
+    doc = DoclingDocument(name="layers")
+    doc.add_page(page_no=1, size=Size(width=100, height=100))
+    prov = ProvenanceItem(page_no=1, charspan=(0, 0), bbox=BoundingBox(l=0, t=50, r=50, b=0))
+    for color, layer in (("red", ContentLayer.FURNITURE), ("blue", ContentLayer.BODY)):
+        doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 200), color), dpi=72), prov=prov,
+                        content_layer=layer)
+    doc.add_text(label="text", text="Body paragraph", prov=prov)
+    with ExitStack() as stack:
+        text = pipeline._export(doc, tmp_path, "x.md", None, stack, "", "")
+    body, _, extra = text.partition("## Figures")
+    assert "x_assets/fig_002.png" in body and "fig_001" not in body  # the blue body picture in place
+    assert "x_assets/fig_001.png" in extra  # the header picture kept, under Figures
+    assert Image.open(tmp_path / "x_assets/fig_002.png").getpixel((1, 1)) == (0, 0, 255)

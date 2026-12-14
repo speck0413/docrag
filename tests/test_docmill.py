@@ -61,7 +61,7 @@ def test_docmill_rejections(tmp_path, fake):
     for name, data, message, flags in [
         ("x.html", "bad", "broken document", []),
         ("empty.pdf", "ok", "no PDF pages", []),
-        ("x.pdf", "ok", "no OCR", ["--ocr"]),
+        ("x.pdf", "ok", "own OCR", ["--ocr"]),
     ]:
         (tmp_path / name).write_text(data)
         r = ingest(["add", name, *ARGS, *flags], tmp_path, fake)

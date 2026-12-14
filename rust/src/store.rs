@@ -976,6 +976,12 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
     item
 }
 
+/// An image link whose destination continues on the next line: `![alt](start-of-path` at the end of a line.
+fn open_link_rx() -> &'static Regex {
+    static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RX.get_or_init(|| Regex::new(r"!\[(?:\\.|[^\]\\])*\]\([^)]*$").unwrap())
+}
+
 fn image_rx() -> &'static Regex {
     static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     RX.get_or_init(|| {
@@ -1003,39 +1009,36 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         ]
     });
     let mut mask = vec![false; text.len()];
-    // Pair backtick runs of equal length; unmatched runs are literal text.
+    // Left to right, as CommonMark: an opening run honours a backslash escape (an odd run of backslashes takes its
+    // first backtick); the span closes at the next run of the same length, where escapes do not apply. Unmatched
+    // runs are literal text. Same rules as ingest.py `_image_links`.
     let prose = |mask: &mut Vec<bool>, start: usize, end: usize| {
-        // A backslash-escaped backtick is text, so an odd run of backslashes takes the run's first backtick.
         let bytes = text.as_bytes();
-        let runs: Vec<_> = ticks
-            .find_iter(&text[start..end])
-            .filter_map(|m| {
-                let (at, end) = (start + m.start(), start + m.end());
-                let slashes = bytes[..at].iter().rev().take_while(|&&b| b == b'\\').count();
-                match (slashes % 2 == 1, end - at) {
-                    (true, 1) => None,
-                    (true, _) => Some((at + 1, end)),
-                    _ => Some((at, end)),
-                }
-            })
-            .collect();
-        let mut closes = HashMap::new();
-        let mut next_run: HashMap<usize, usize> = HashMap::new();
-        for &(s, e) in runs.iter().rev() {
-            if let Some(&close) = next_run.get(&(e - s)) {
-                closes.insert(s, close);
-            }
-            next_run.insert(e - s, e);
+        let raw: Vec<(usize, usize)> =
+            ticks.find_iter(&text[start..end]).map(|m| (start + m.start(), start + m.end())).collect();
+        let mut by_width: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, &(s, e)) in raw.iter().enumerate() {
+            by_width.entry(e - s).or_default().push(i);
         }
-        let mut pos = start;
-        for &(s, _) in &runs {
-            if s < pos {
+        let (mut pos, mut i) = (start, 0);
+        while i < raw.len() {
+            let (at, run_end) = raw[i];
+            if at < pos {
+                i += 1;
                 continue;
             }
-            if let Some(&close) = closes.get(&s) {
-                mask[s..close].fill(true);
-                pos = close;
+            let slashes = bytes[pos..at].iter().rev().take_while(|&&b| b == b'\\').count();
+            let s = at + slashes % 2;
+            let later = by_width.get(&(run_end - s)).map_or(&[][..], |v| &v[..]);
+            let k = later.partition_point(|&x| x <= i);
+            if s == run_end || k == later.len() {
+                i += 1;
+                continue;
             }
+            let j = later[k];
+            mask[s..raw[j].1].fill(true);
+            pos = raw[j].1;
+            i = j + 1;
         }
     };
     let (mut start, mut offset) = (0, 0);
@@ -1170,8 +1173,9 @@ impl<'a> FigureIndex<'a> {
             index.continued[i] = open;
             let mut found = if line.contains("![") || open { index.images(i) } else { Vec::new() };
             // an unclosed link keeps going until a line closes its destination
-            open = if open { !line.contains(')') } else { false }
-                || found.last().is_some_and(|f| f.1 == line.len() && f.2.is_none() && !line.ends_with(')'));
+            // A blank line ends a paragraph, and with it a link left open (the writer pairs links per block).
+            open = if open { !line.contains(')') && !line.trim().is_empty() } else { false }
+                || found.last().is_some_and(|f| f.2.is_none() && open_link_rx().find(&line[f.0..]).is_some_and(|m| m.start() == 0));
             index.shows[i] = !found.is_empty();
             if found.len() == 1 {
                 index.lone[i] = found.remove(0).2;
@@ -1268,12 +1272,18 @@ impl<'a> FigureIndex<'a> {
         found.sort_by_key(|f| f.0);
         // A link whose destination continues on the next line (the writer parses it) is an image that this line
         // can't resolve, so it is never a figure, but it still keeps its neighbours from lending theirs.
-        static OPEN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-        let open = OPEN.get_or_init(|| Regex::new(r"!\[(?:\\.|[^\]\\])*\]\([^)]*$").unwrap());
         let tail = found.last().map_or(0, |f| f.1);
-        if let Some(m) = open.find(&line[tail..]).filter(|m| outside(tail + m.start())) {
+        if let Some(m) = open_link_rx().find(&line[tail..]).filter(|m| outside(tail + m.start())) {
             found.push((tail + m.start(), line.len(), None));
         }
+        // Any other `![` outside code is image syntax docrag doesn't parse (deeper nesting, a shortcut reference,
+        // alt text running onto the next line): never a figure, and it must not borrow a neighbour's citation.
+        for (a, _) in line.match_indices("![") {
+            if outside(a) && !found.iter().any(|f| f.0 <= a && a < f.1) {
+                found.push((a, a + 2, None));
+            }
+        }
+        found.sort_by_key(|f| f.0);
         found
     }
 
