@@ -424,6 +424,11 @@ def _linked_images(snapshot, src, root, warnings):
         for m in re.finditer(r"!\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*\]\[[^\]\n]*\]", text):
             warnings.append(f"Left reference-style image {m[0]} in {src.name} unchanged. docrag imports inline "
                             "image links only: write it as ![alt](file.png) to import the image.")
+        # Alt text across a line break: CommonMark allows it, docrag's figure parsing does not (nor do readers' citations).
+        for m in re.finditer(r"!\[((?:\\.|[^\[\]\\])*\n(?:\\.|[^\[\]\\])*)\]\(", text):
+            alt = " ".join(m[1].split())
+            warnings.append(f"Left image ![{alt}](…) in {src.name} unchanged because its alt text runs across lines. "
+                            "Put the whole link on one line to import the image.")
     for match in links:
         link = match[2] or match[3]
         if link in seen:

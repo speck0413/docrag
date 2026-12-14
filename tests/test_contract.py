@@ -3204,6 +3204,40 @@ def test_recovery_publishes_only_the_staged_markdown(tmp_path, monkeypatch, dama
     assert (md / ".pending.json").exists()  # kept for the operator rather than published damaged
 
 
+def test_recovery_checks_markdown_already_renamed_into_place(tmp_path, monkeypatch):
+    """A first import interrupted after its Markdown was renamed into place, then damaged: recovery must not publish
+    a manifest for a file the reader cannot open."""
+    from docrag_ingest import cli, store
+
+    src, md, raw = tmp_path / "input", tmp_path / "md", tmp_path / "raw"
+    src.mkdir()
+    (src / "a.md").write_text("# New\n\nVersion one.\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src / "a.md"), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+
+    def crash(*args):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_apply_plan", crash)
+        assert cli.main(argv) != 0
+    pending = json.loads((md / ".pending.json").read_bytes())
+    plan, = pending if isinstance(pending, list) else [pending]
+    dest = md / plan["row"]["md_path"]
+    data = (md / plan["stage"] / ".doc").read_bytes()
+    (md / plan["stage"] / ".doc").unlink()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data[:-1])  # renamed into place, then cut one byte short
+    with pytest.raises(OSError):
+        store.recover(md, raw)
+    assert not store.load_all_manifests(md) and (md / ".pending.json").exists()
+    dest.write_bytes(data)  # restored: recovery completes
+    store.recover(md, raw)
+    row, = store.load_all_manifests(md).values()
+    assert store.read_text_maybe_zst(dest) == "# New\n\nVersion one.\n"
+
+
 def test_figure_citations_round_ten(tmp_path, env):
     src = tmp_path / "input"
     src.mkdir()
@@ -3274,28 +3308,36 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
 
     src = tmp_path / "input"
     src.mkdir()
-    for color, name in enumerate(("one", "two", "three")):
+    for color, name in enumerate(("one", "two", "three", "four", "five")):
         (src / f"{name}.png").write_bytes(png_bytes(color))
     (src / "a.md").write_text(
         "![multi\nline MULTI](one.png)\n\n"
         "![second](two.png) SECOND\n\n"  # 001
         "![three\nlines MIDDLE\nof alt LAST](three.png)\n\n"
-        + "![x] " * 200_000 + "MANY\n")  # unparsed openers on one line: checked in one pass
+        "![paren\nalt (with) parens\nthen MISPREDICT](four.png)\n\n"  # ) inside the alt text
+        "![test [V]\nMISNEST](five.png)\n\n"  # a nested [ before the line break
+        + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
+        + "![r][l] " * 100_000 + "REFS\n")  # reference images too
     root, work = tmp_path / "store", cfg(tmp_path)
-    assert add(root, [src], work, env).returncode == 0
+    result = add(root, [src], work, env)
+    assert result.returncode == 0
     assets = root / "md/docs/acme/widget/v1.0/a_assets"
     assert [p.name for p in assets.iterdir()] == ["fig_001.png"]
+    warnings = json.loads(result.stdout)["results"][0]["warnings"]
+    assert sum("alt text runs across lines" in w for w in warnings) == 3  # multi, three, paren; MISNEST nests a [
+    assert any("![multi line MULTI](…)" in w for w in warnings)
 
     def hit(word):
         line, = [l for l in docrag(["grep", word], work, env).stdout.splitlines() if word in l]
         return line
 
-    for word in ("MULTI", "MIDDLE", "LAST"):
+    for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST"):
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
-    started = time.monotonic()
-    assert "[figure: " not in hit("MANY")
-    assert time.monotonic() - started < 5
+    for word in ("MANY", "REFS"):
+        started = time.monotonic()
+        assert "[figure: " not in hit(word)
+        assert time.monotonic() - started < 5, word
 
 
 def test_writer_splits_lines_only_at_newlines(tmp_path, env):

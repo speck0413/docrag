@@ -1173,10 +1173,15 @@ impl<'a> FigureIndex<'a> {
             index.last_marker.push(marker);
             index.continued[i] = open;
             let mut found = if line.contains("![") || open { index.images(i) } else { Vec::new() };
-            // an unclosed link keeps going until a line closes its destination
-            // A blank line ends a paragraph, and with it a link left open (the writer pairs links per block).
-            open = if open { !line.contains(')') && !line.trim().is_empty() } else { false }
-                || found.last().is_some_and(|f| f.2.is_none() && open_link_rx().find(&line[f.0..]).is_some_and(|m| m.start() == 0));
+            // Image syntax this line leaves unparsed (an opener docrag doesn't parse, or a link left open at the
+            // end) may run on through its paragraph, with any brackets or parentheses in its alt text: the rest of
+            // the paragraph borrows no figure. A blank line ends the paragraph (the writer pairs links per block).
+            // A link left open is always the last entry, as it runs to the end of the line.
+            let unparsed = found.iter().any(|f| f.2.is_none() && f.1 - f.0 == 2 && line[f.0..].starts_with("!["))
+                || found.last().is_some_and(|f| {
+                    f.2.is_none() && open_link_rx().find(&line[f.0..]).is_some_and(|m| m.start() == 0)
+                });
+            open = !line.trim().is_empty() && (open || unparsed);
             index.shows[i] = !found.is_empty();
             if found.len() == 1 {
                 index.lone[i] = found.remove(0).2;
@@ -1264,12 +1269,18 @@ impl<'a> FigureIndex<'a> {
         let reference = REFERENCE.get_or_init(|| {
             Regex::new(r"!\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\[[^\]]*\]").unwrap()
         });
+        // `found` is sorted with disjoint spans, and references come in order: one pass, as for openers below.
+        let (mut references, mut k) = (Vec::new(), 0);
         for m in reference.find_iter(&line[from..]) {
             let (a, b) = (from + m.start(), from + m.end());
-            if outside(a) && !found.iter().any(|f| f.0 <= a && a < f.1) {
-                found.push((a, b, None));
+            while found.get(k).is_some_and(|f| f.1 <= a) {
+                k += 1;
+            }
+            if outside(a) && found.get(k).is_none_or(|f| f.0 > a) {
+                references.push((a, b, None));
             }
         }
+        found.extend(references);
         found.sort_by_key(|f| f.0);
         // A link whose destination continues on the next line (the writer parses it) is an image that this line
         // can't resolve, so it is never a figure, but it still keeps its neighbours from lending theirs.

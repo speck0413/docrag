@@ -1628,11 +1628,10 @@ def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
     else:
         # A lost stage file during replacement must not bind the new original
         # to the previous Markdown, which can still occupy the same path.
+        # An earlier attempt may have renamed it into place: it must still be exactly the staged document.
         dest.stat()
-        if old and old.md_path == row.md_path and row.md_sha256:
-            digest = sha256_hex(read_text_maybe_zst(dest).encode()) if dest.suffix == ".zst" else file_hash(dest)
-            if digest != row.md_sha256:
-                raise FileNotFoundError(errno.ENOENT, "Missing staged Markdown", stage / ".doc")
+        if row.md_sha256 and _staged_digest(dest, dest.suffix == ".zst") != row.md_sha256:
+            raise FileNotFoundError(errno.ENOENT, "Missing staged Markdown", stage / ".doc")
         # The Markdown can be identical when only figures change, so the published figures must be the staged ones
         # too; otherwise the new row would describe figures that were lost with the stage.
         if plan["figures"] and plan.get("figure_set"):
