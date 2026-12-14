@@ -2435,6 +2435,81 @@ def test_recovery_keeps_a_new_document_whose_manifest_was_written(tmp_path, monk
     assert pending.exists()
 
 
+@pytest.mark.parametrize("lie", ["batch-manifest", "latest-folder", "writer-journal"])
+def test_writes_survive_a_misreported_missing_file(tmp_path, monkeypatch, lie):
+    """Council 24: one false "not found" never wipes a manifest in a batch, never leaves two latest versions, and
+    never lets a writer delete a stage its journal still needs."""
+    from docrag_ingest import cli, store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", replace=True, compress=False)
+    store.ingest_file(md, raw, "a.md", b"a", opts)
+    store.ingest_file(md, raw, "x.md", b"one", opts)
+    v1 = md / "docs/v/t/v1"
+    pending = md / ".pending.json"
+    exists, is_dir, read_bytes, lied = Path.exists, Path.is_dir, Path.read_bytes, []
+
+    def once(real, target, error=None, always=False):
+        def lying(path, *args, **kwargs):
+            if path == target and (always or not lied):
+                lied.append(path)
+                if error:
+                    raise error
+                return False
+            return real(path, *args, **kwargs)
+        return lying
+    if lie == "batch-manifest":
+        src = tmp_path / "input"
+        src.mkdir()
+        (src / "c.md").write_text("c")
+        (src / "d.md").write_text("d")  # more than one file: a batch
+        import inspect
+
+        def snapshot_lie(path, *args, **kwargs):  # once, while the batch takes its manifest snapshot
+            if (path == v1 / "manifest.tsv" and not lied
+                    and any(f.function == "tool_manifests" for f in inspect.stack(0))):
+                lied.append(path)
+                raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+            return read_bytes(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "read_bytes", snapshot_lie)
+        work = write_cfg(tmp_path / "work", md=md)
+        cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+                  "--tool", "t", "--version", "1", "--no-index"])
+        monkeypatch.undo()
+        assert {"a.md", "x.md"} <= {Path(p).name for p in store.read_manifest(v1 / "manifest.tsv")}
+        return
+    opts.version = "0" if lie == "latest-folder" else "2"  # v0's manifest is written before v1's is updated
+    if lie == "latest-folder":
+        manifest, written = store.write_manifest, []
+
+        def second_fails(folder, *args, **kwargs):
+            if written:
+                raise OSError("interrupted")
+            written.append(folder)
+            return manifest(folder, *args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "write_manifest", second_fails)
+            with pytest.raises(OSError, match="interrupted"):
+                store.ingest_file(md, raw, "x.md", b"two", opts)
+        monkeypatch.setattr(Path, "is_dir", once(is_dir, v1, always=True))
+        try:
+            store.clean_stages(md, raw)
+        except OSError:
+            pass
+    else:
+        monkeypatch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
+        monkeypatch.setattr(Path, "exists", once(exists, pending))
+        with pytest.raises(OSError, match="interrupted"):
+            store.ingest_file(md, raw, "x.md", b"two", opts)
+        assert (md / json.loads(pending.read_bytes())["stage"]).is_dir()
+    monkeypatch.undo()
+    if pending.exists():
+        store.clean_stages(md, raw)
+    latest = [m.version for f in (v1, md / f"docs/v/t/v{opts.version}")
+              for m in store.read_manifest(f / "manifest.tsv").values() if m.is_latest and Path(m.md_path).name == "x.md"]
+    assert latest == [f"v{opts.version}"]
+
+
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):
     """`x.MD` keeps its figures in `x.MD_assets/` (the writer strips `.md` case-sensitively), so the reader must
     guard that folder while a replacement is journalled, not `x_assets/` (council 22)."""

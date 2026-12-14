@@ -414,12 +414,43 @@ def md_name_for(rel_name: str, compress: bool) -> str:
     return f"{stem}.md{z}"
 
 
+def version_folders(tool: Path) -> list[Path]:
+    """The version folders of a tool. Every answer is confirmed (a share can misreport one lookup): a missing
+    tool folder must be confirmed by a listing, and a listed entry that then looks missing is an error."""
+    try:
+        names = os.listdir(tool)
+    except FileNotFoundError as exc:
+        _confirmed_missing(tool, exc)
+        return []
+    except NotADirectoryError:
+        return []
+    folders = []
+    for name in names:
+        if is_hidden(name):
+            continue
+        try:
+            mode = os.stat(tool / name).st_mode
+        except FileNotFoundError as exc:
+            raise OSError(errno.EIO, f"{tool / name} was listed but then reported missing. Check the storage "
+                                     "and retry") from exc
+        if stat.S_ISDIR(mode):
+            folders.append(tool / name)
+    return folders
+
+
 def tool_manifests(tool: Path) -> dict[Path, dict[str, Meta]]:
-    """Read every version under the publication lock, rejecting redirected manifests."""
-    if not tool.is_dir():
-        return {}
-    return {folder: read_manifest(contained(tool, folder.name + "/manifest.tsv"))
-            for folder in tool.iterdir() if not is_hidden(folder.name) and folder.is_dir()}
+    """Read every version under the publication lock, rejecting redirected manifests; a missing manifest is
+    accepted only when confirmed, since a batch writes its rows over this snapshot."""
+    return {folder: read_manifest(contained(tool, folder.name + "/manifest.tsv"), confirm=True)
+            for folder in version_folders(tool)}
+
+
+def _journal_absent(pending: Path) -> bool:
+    """Whether the journal is confirmed gone; any doubt keeps the stages it may need."""
+    try:
+        return not pending.exists() and pending.name not in os.listdir(pending.parent)
+    except OSError:
+        return False
 
 
 def tool_rows(tool: Path) -> list[Meta]:
@@ -991,7 +1022,7 @@ class PublicationBatch:
             self.stack.close()
             for prepared, _ in self.originals:
                 discard_write(Path(prepared))
-            if not committing or not pending.exists():
+            if not committing or _journal_absent(pending):
                 for plan in self.plans:
                     shutil.rmtree(self.md / plan["stage"], ignore_errors=True)
 
@@ -1272,7 +1303,7 @@ def _ingest_once(md_root, raw_root, rel_name, data, o, convert, source_url, sour
         if registration:
             registration.unlink(missing_ok=True)
         lease.close()
-        if created and not deferred and (not published or not pending.exists()):
+        if created and not deferred and (not published or _journal_absent(pending)):
             shutil.rmtree(stage, ignore_errors=True)
     warning = {"warning": "Invalid UTF-8 bytes were replaced. Save the source as UTF-8 and ingest again."} if replaced else {}
     return {**warning, "status": "ingested", "path": md_rel, "raw_path": raw_rel, "version": ver,
@@ -1483,9 +1514,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
             retired.append(old)
 
     for tool, winners in latest.items():
-        for folder in tool.iterdir():
-            if is_hidden(folder.name) or not folder.is_dir():
-                continue
+        for folder in version_folders(tool):
             if folder not in manifests:
                 manifests[folder] = read_manifest(contained(tool, folder.name + "/manifest.tsv"), confirm=True)
             rows = manifests[folder]

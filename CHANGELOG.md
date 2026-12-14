@@ -46,7 +46,9 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   manifest can't be written, until `docrag-ingest clean-stages` succeeds: the whole publication, including other
   versions' latest flags and a replaced document's checksum, stays journalled until every write has succeeded.
   Recovery never acts on a single "not found": a missing journal or manifest must be confirmed by a
-  listing, and a document is committed only over exactly its staged figures.
+  listing, and a document is committed only over exactly its staged figures. The same holds for batch
+  snapshots (folders, archives, SharePoint), the version folders that latest flags are reset in, and the
+  writer's check of the journal before it removes a stage.
   Recovery drops a plan only when nothing of it can be in place (see STORE_FORMAT.md); a lost stage after
   publication began, or a rollback that itself fails, stays journalled for a restore from backup. `clean-stages` exits 1 while
   anything stays journalled.
