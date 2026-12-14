@@ -458,7 +458,8 @@ def test_remote_batch_partial_results(tmp_path, env, serve):
 
 
 def test_conversion_deadline_with_progress(tmp_path, env, serve):
-    # 15 s: long enough for a cold writer to finish a.md on a slow runner (Windows CI took over 2 s).
+    # b.txt stalls in short sleeps, like conversion work between Python steps: Windows runs the CTRL_BREAK
+    # handler only after a sleep returns, so one long sleep would outlast the grace period and lose a.md.
     writer = tmp_path / "writer.py"
     writer.write_text("""import sys, time
 from docrag_ingest import cli
@@ -466,7 +467,8 @@ from docrag_ingest import ingest
 original = ingest.ingest_path
 def slow(md, raw, rel, *args, **kw):
     if rel.endswith("b.txt"):
-        time.sleep(60)
+        for _ in range(600):
+            time.sleep(0.1)
     return original(md, raw, rel, *args, **kw)
 ingest.ingest_path = slow
 sys.exit(cli.main())

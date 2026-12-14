@@ -15,7 +15,8 @@ Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs, the plugi
 Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime, which these
-distributions install by default. Use the glibc bundle for a Linux server with search.
+distributions install by default. Use the glibc bundle for a Linux server with search. The static bundle cannot run
+semantic search locally, but it can search through a docrag server.
 
 **Building from source** (other CPUs, or to change the build): on a glibc host with a Rust
 toolchain, build the reader with the default features and the writer with the search extra. Building needs

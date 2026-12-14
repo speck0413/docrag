@@ -15,7 +15,8 @@ from docrag_ingest import __version__
 def test_static_linux_search_guidance(document):
     text = " ".join((REPO / document).read_text(encoding="utf-8").split())
     assert "cannot run semantic search locally" in text
-    assert "search through a remote server built with the default features" in text
+    assert "search through a docrag server" in text
+    assert "linux-x86_64-glibc" in text and "libonnxruntime.so.1" in text
 
 
 def test_service_unit_and_mounts():
