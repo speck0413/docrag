@@ -471,7 +471,7 @@ def _prose_image_links(text, code=None):
             yield from links
 
     start = offset = 0
-    closing = None
+    closing, fence_strip = None, 0
     # An indented line is code only after a blank line (or another code line) outside a list: indented text after
     # a paragraph is a continuation, and indented text in a list belongs to the item (CommonMark).
     blank_before, list_col, in_code = True, 0, False  # list_col: the open list item's content column, or 0
@@ -489,8 +489,11 @@ def _prose_image_links(text, code=None):
         thematic = not closing and bool(_RULE.fullmatch(bare))
         rule = thematic or (not closing and not blank_before and bool(_SETEXT.fullmatch(bare)))
         item = not rule and bool(_LIST_ITEM.match(body))
+        # inside a list item, fences are read from its content column
+        inner = body[list_col:] if list_col and body[:list_col] == " " * list_col else body
         if closing:
-            if depth == fence_depth and closing.fullmatch(body):
+            if depth == fence_depth and closing.fullmatch(
+                    body[fence_strip:] if body[:fence_strip] == " " * fence_strip else body):
                 closing = None
                 fence_end = True
             start = end
@@ -499,9 +502,9 @@ def _prose_image_links(text, code=None):
             yield from prose(start, offset)
             start = end
             in_code = True
-        elif opening := _FENCE.match(body):
+        elif opening := _FENCE.match(inner):
             yield from prose(start, offset)
-            fence_depth = depth
+            fence_depth, fence_strip = depth, len(body) - len(inner)
             if _indent(body) < list_col:
                 list_col = 0  # a fence left of the list item's content ends the list
             closing = re.compile(rf" {{0,3}}{opening[1][0]}{{{len(opening[1])},}}[ \t\r\n]*")

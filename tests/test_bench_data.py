@@ -39,6 +39,8 @@ def test_snapshot_fetch_build_and_restore(tmp_path: Path) -> None:
     assert (main / "md/docs/acme/pins/v1/pins_assets/fig_001.png").is_file()
     shutil.copytree(main, hard)
     store.ingest_file(hard / "md", hard / "raw", "heron.md", b"# Heron\n", opts("heron", "1"))
+    # a later version in the hard store only: it clears the latest flag main's v2 row has
+    store.ingest_file(hard / "md", hard / "raw", "spec.md", b"# Spec\n\nv3 says 1.8 V\n", opts("widget", "3"))
     results = tmp_path / "results"
     results.mkdir()
     (results / "benchmark_x.json").write_text('{"score": 1}\n')
@@ -54,7 +56,7 @@ def test_snapshot_fetch_build_and_restore(tmp_path: Path) -> None:
     fetched = run("fetch", str(data), "--from", str(archive), cwd=tmp_path)
     assert fetched.returncode == 0, fetched.stderr
     entries = json.loads((data / "index.json").read_text())["entries"]
-    assert sorted(e["store"] for e in entries) == ["hard"] + ["main"] * 5
+    assert sorted(e["store"] for e in entries) == ["hard"] * 3 + ["main"] * 5
 
     built = run("build", str(data), str(tmp_path / "stores"), cwd=tmp_path)
     assert built.returncode == 0, built.stderr

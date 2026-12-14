@@ -1708,8 +1708,17 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                             raise
                         print(f"Warning: Cannot retire {old.raw_path} for {old.md_path}. "
                               f"Check the archive and remove the unused original manually. {exc}", file=sys.stderr)
+    if hold_all:
+        waiting, stages = list(plans), []
+    atomic_write(md_root / ".publication", secrets.token_hex(16).encode())
+    if waiting:
+        if len(waiting) != len(plans):
+            atomic_write(pending, json.dumps(waiting).encode())
+    else:
+        pending.unlink()
     if dropped and not hold_all:
-        # A rolled-back plan's original is removed unless a row or a still-journalled plan uses it.
+        # Only now that the journal no longer names them: a rolled-back plan's original is removed unless a row or
+        # a still-journalled plan uses it (a failure before this point leaves every original its replay needs).
         try:
             referenced = {Path(m.raw_path) for m in load_all_manifests(md_root, cached=manifests).values()}
         except (ValueError, OSError) as error:
@@ -1724,14 +1733,6 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                     except OSError as exc:
                         print(f"Warning: Cannot remove the unused original {row.raw_path}. Remove it manually. "
                               f"{exc}", file=sys.stderr)
-    if hold_all:
-        waiting, stages = list(plans), []
-    atomic_write(md_root / ".publication", secrets.token_hex(16).encode())
-    if waiting:
-        if len(waiting) != len(plans):
-            atomic_write(pending, json.dumps(waiting).encode())
-    else:
-        pending.unlink()
     for stage in stages:
         shutil.rmtree(stage, ignore_errors=True)
     if waiting:

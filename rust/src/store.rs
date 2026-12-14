@@ -1248,7 +1248,8 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         }
     };
     let (mut start, mut offset) = (0, 0);
-    let mut closing: Option<(char, usize, usize)> = None; // fence character, minimum length, quote depth
+    // fence character, minimum length, quote depth, and the list content column it is read from
+    let mut closing: Option<(char, usize, usize, usize)> = None;
     // list_col: the open list item's content column, or 0
     let (mut blank_before, mut list_col, mut in_code) = (true, 0usize, false);
     let mut depth_before = 0;
@@ -1260,17 +1261,23 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         let body = &line[prefix..];
         let mut blank = body.trim().is_empty();
         let mut fence_end = false;
-        if closing.is_some_and(|(_, _, d)| depth < d) {
+        if closing.is_some_and(|(_, _, d, _)| depth < d) {
             closing = None; // leaving a quote also ends its unclosed fence
         }
         // a thematic break is never a list item; a setext underline is any `-` or `=` run under a paragraph line
         let thematic = closing.is_none() && rule_rx.is_match(body);
         let rule = thematic || (closing.is_none() && !blank_before && setext.is_match(body));
         let item = !rule && list.is_match(body);
-        if let Some((ch, n, d)) = closing {
-            let rest = body.trim_start_matches(' ');
+        // inside a list item, fences are read from its content column
+        let from = |col: usize| {
+            if col > 0 && body.len() >= col && body.as_bytes()[..col].iter().all(|&b| b == b' ') { &body[col..] } else { body }
+        };
+        let inner = from(list_col);
+        if let Some((ch, n, d, col)) = closing {
+            let fenced = from(col);
+            let rest = fenced.trim_start_matches(' ');
             let run = rest.chars().take_while(|&c| c == ch).count();
-            if depth == d && body.len() - rest.len() <= 3 && run >= n && rest[run..].trim().is_empty() {
+            if depth == d && fenced.len() - rest.len() <= 3 && run >= n && rest[run..].trim().is_empty() {
                 closing = None;
                 fence_end = true;
             }
@@ -1283,13 +1290,13 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             start = end;
             in_code = true;
         } else if let Some(open) = fence
-            .captures(body)
+            .captures(inner)
             .map(|c| c.get(1).unwrap())
-            .filter(|m| !m.as_str().starts_with('`') || !body[m.end()..].contains('`'))
+            .filter(|m| !m.as_str().starts_with('`') || !inner[m.end()..].contains('`'))
         {
             prose(&mut mask, start, offset);
             mask[offset..end].fill(true);
-            closing = Some((open.as_str().chars().next().unwrap(), open.as_str().len(), depth));
+            closing = Some((open.as_str().chars().next().unwrap(), open.as_str().len(), depth, body.len() - inner.len()));
             if indent(body) < list_col {
                 list_col = 0; // a fence left of the list item's content ends the list
             }

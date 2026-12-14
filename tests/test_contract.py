@@ -3062,14 +3062,17 @@ def test_examples_after_a_nearly_flush_rule_or_a_closing_fence_stay_code(tmp_pat
     (src / "d.md").write_text("1. item\n  ~~~\nx\n  ~~~\n    ![one](one.png) ORDERED\n")
     (src / "e.md").write_text("10. item\n   ***\n    ![one](one.png) TENRULE\n")
     (src / "f.md").write_text("-   item\n   ~~~\nx\n   ~~~\n    ![one](one.png) WIDE\n")
+    # council 32: a fence at the item's content column is a fence inside the item
+    (src / "g.md").write_text("10. item\n\n    ~~~\n    ![one](one.png) ITEMFENCE\n    ~~~\n")
+    (src / "h.md").write_text("-   item\n\n    ```\n    ![one](one.png) WIDEFENCE\n    ```\n")
     work = write_cfg(tmp_path / "work", md=md)
     assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
                      "--tool", "t", "--version", "1", "--no-index"]) == 0
     assert [p.parent.name for p in md.rglob("fig_*.png")] == ["c_assets"]
-    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE"], work,
+    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE|ITEMFENCE"], work,
                    env).stdout.splitlines()
     assert "[figure:" in next(line for line in found if "INLIST" in line)
-    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE", "ORDERED", "TENRULE", "WIDE"):
+    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE", "ORDERED", "TENRULE", "WIDE", "ITEMFENCE", "WIDEFENCE"):
         line = next(line for line in found if word in line)
         assert "[figure:" not in line, line
 
@@ -3214,6 +3217,45 @@ def test_a_fault_around_the_document_rename_leaves_a_readable_store(tmp_path, en
         assert listing.returncode == 0, listing.stderr
         assert text in docrag(["read", "docs/v/t/v1/x.md"], work, env).stdout
         assert originals() == ["v1"]
+
+
+def test_a_rolled_back_plan_keeps_its_original_until_the_journal_drops_it(tmp_path, env, monkeypatch):
+    """Council 32: recovery removes a rolled-back plan's original only after the journal stops naming the plan.
+    If the write before that fails, the original stays, and the replay can still publish the plan with it."""
+    from docrag_ingest import cli, store
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    (src / "x.md").write_text("first\n\n![Fig](p.png)\n")
+    (src / "p.png").write_bytes(png_bytes(0))
+    work = write_cfg(tmp_path / "work", md=md)
+    cfg = ["--config", str(work / "docrag.toml")]
+    replace, write, fail = os.replace, store.atomic_write, {"assets": True, "token": True}
+
+    def rename(a, b, *args, **kwargs):
+        if fail["assets"] and Path(a).name.endswith("_assets") and Path(b).name.endswith("_assets"):
+            fail["assets"] = False
+            raise OSError(errno.EIO, "I/O error before the rename")
+        return replace(a, b, *args, **kwargs)
+
+    def token(path, *args, **kwargs):
+        if fail["token"] and Path(path).name == ".publication":
+            fail["token"] = False
+            raise OSError(errno.EIO, "I/O error writing the token")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", rename)
+    monkeypatch.setattr(store, "atomic_write", token)
+    assert cli.main([*cfg, "add", str(src), "--category", "docs", "--vendor", "v", "--tool", "t", "--version", "1",
+                     "--no-index"]) != 0
+    monkeypatch.undo()
+    originals = lambda: list((tmp_path / "raw").rglob("x.md"))  # noqa: E731
+    assert (md / ".pending.json").exists() and originals()  # the journal still names it, so it stays
+    assert cli.main([*cfg, "clean-stages"]) == 0  # the stage is intact, so the replay publishes the document
+    rows = store.read_manifest(md / "docs/v/t/v1/manifest.tsv")
+    assert not (md / ".pending.json").exists() and len(rows) == 1 and len(originals()) == 1
+    assert (tmp_path / next(iter(rows.values())).raw_path).is_file()
+    assert docrag(["ls", "docs"], work, env).returncode == 0
 
 
 def test_two_documents_never_share_a_figure_folder(tmp_path, capsys):

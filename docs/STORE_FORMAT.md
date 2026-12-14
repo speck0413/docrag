@@ -174,7 +174,7 @@ conversions on the next ingest to establish their checksums.
   `*`, `-` or `_`, spaces allowed between them, such as `***` or `- - -`) or a setext underline (any run of
   `-` or `=` under a paragraph line, such as `--`). A thematic break is never a list item. A thematic break
   or code fence that starts left of the open list item's content column (2 for `- x`, 3 for `1. x`, 4 for
-  `10. x` or `-   x`) ends the list, so an indented line after it is code; so is an indented line right after a
+  `10. x` or `-   x`) ends the list, and a fence inside a list item is read from that column, so an indented line after it is code; so is an indented line right after a
   closing code fence. Writer and reader scan the same way. A link to any other image is never offered as a figure citation.
 
 ## Writing safely

@@ -107,6 +107,8 @@ def store_files(store: Path, originals: set[str]) -> dict[str, Path]:
 def install_originals(store: Path, data: Path, entries: list[dict]) -> None:
     for e in entries:
         dest = store / e["raw_path"]
+        if dest.is_file() and sha256(dest) == e["sha256"]:
+            continue  # already there (a hard-store row that only changes main's latest flag)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(group_dir(data, e) / e["name"], dest)
         dest.chmod(0o444)  # originals are read-only in a store
@@ -191,8 +193,10 @@ def snapshot(args) -> None:
     out.mkdir(parents=True, exist_ok=True)
     entries = [{"store": "main", **e} for e in store_entries(main)]
     if hard:
-        seen = {(e["md_path"], e["sha256"]) for e in entries}
-        entries += [{"store": "hard", **e} for e in store_entries(hard) if (e["md_path"], e["sha256"]) not in seen]
+        # rows the hard store adds or changes (a later version also clears an older one's latest flag)
+        seen = {(e["md_path"], e["sha256"], e["latest"]) for e in entries}
+        entries += [{"store": "hard", **e} for e in store_entries(hard)
+                    if (e["md_path"], e["sha256"], e["latest"]) not in seen]
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         stage = Path(tmp) / "data"
         for e in entries:
@@ -355,6 +359,8 @@ def build(args) -> None:
     if not (data / INDEX).is_file():
         sys.exit(f"{data / INDEX} not found. Run `fetch` into {data} first.")
     index = json.loads((data / INDEX).read_text())
+    if "stores" in index and "sha256" not in index["stores"]:
+        sys.exit("This snapshot was made by an older bench_data.py and can't be checked. Take a new snapshot.")
     entries = index["entries"]
     bad = verify(data, entries)
     if bad:
@@ -389,8 +395,12 @@ def build(args) -> None:
             if bad:
                 differences.append(f"{name}: {len(bad)} files differ from the snapshot, such as {bad[0]}")
     for name, s in (("main", main), ("hard", hard)):
-        want = {(e["md_path"], e["sha256"], e["latest"]) for e in entries
-                if "md_path" in e and (e["store"] == "main" or name == "hard")}
+        rows = {e["md_path"]: (e["md_path"], e["sha256"], e["latest"]) for e in entries
+                if "md_path" in e and e["store"] == "main"}
+        if name == "hard":  # the hard store's own rows replace main's
+            rows.update({e["md_path"]: (e["md_path"], e["sha256"], e["latest"]) for e in entries
+                         if e["store"] == "hard"})
+        want = set(rows.values())
         got = {(m.md_path, m.raw_sha256, m.is_latest) for m in docstore.load_all_manifests(s / "md").values()}
         if want and want != got:
             differences.append(f"{name}: {len(want - got)} rows missing or different, {len(got - want)} extra")
