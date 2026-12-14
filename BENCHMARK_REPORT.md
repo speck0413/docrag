@@ -140,7 +140,7 @@ store path beside the local file.
 ## The converters: Docling and docmill
 docmill 0.3.0 release candidate 2 was tested as the experimental `converter = "docmill"` in two builds: default
 (`901ed0ad…`, run with `DOCMILL_MODELS` set so it does OCR) and full (`528ce8c6…`, layout and OCR models built in).
-Each build converted the whole corpus. The same docrag binary as the Docling results above (`bfde2ea4…`) served each
+Each build converted the whole corpus. The same docrag binary as the Docling results above (`aa070fbe…`) served each
 store over MCP, with this release's writer. The suites are the same, with figure names mapped to each store. The
 result files stay outside the repository, beside the docmill stores that regrading needs.
 
@@ -176,7 +176,7 @@ project. See `docs/DEPLOYMENT.md`.
   that corrected grep's page citations after a stray backtick (the binary before it cited the wrong page on about
   1,760 lines of the RP2350 datasheet). The release code changes only rarer Markdown cases: grep over every line of
   every document, all versions, in both benchmark stores gives the same output from `aa070fbe…` and from
-  the final 0.4.0 reader built locally (`6255257b…`) on all but one of about 557,000 lines: a caption between two
+  the final 0.4.0 reader built locally (`cbd6f759…`) on all but one of about 557,000 lines: a caption between two
   RP2350 figures (p.968) that the old reader cited to the wrong figure now names none. The plain-tools and no-tools runs used the same runner and instructions and don't run docrag
   code; they come from the earlier run (`eval/benchmark_v0.4_native_plain.json`,
   `eval/benchmark_v0.4_heldout_plain.json`, and the plain-tools rows of `eval/benchmark_v0.4_hard.json`). The

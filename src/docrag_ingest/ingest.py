@@ -396,11 +396,20 @@ def _prose_image_links(text, code=None):
         for i, (s, e) in enumerate(raw):
             by_width.setdefault(e - s, []).append(i)
         runs, closes, pos, i = [], {}, start, 0
+        scanned = start  # no literal span starts in [pos, scanned)
         while i < len(raw):
             at, run_end = raw[i]
             if at < pos:
                 i += 1
                 continue
+            # A comment or autolink that starts first wins (CommonMark): backticks inside it open no code span.
+            # Neither start token contains a backtick, so none straddles `at`.
+            lit = _LITERAL_START.search(text, max(pos, scanned), at)
+            if lit:
+                m = _LITERAL_SPANS.match(text, lit.start(), end)
+                pos = m.end() if m and m.end() > lit.start() else lit.start() + 1
+                continue
+            scanned = at
             slashes = 0
             while at - slashes - 1 >= pos and text[at - slashes - 1] == "\\":
                 slashes += 1

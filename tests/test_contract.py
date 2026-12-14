@@ -2715,15 +2715,20 @@ def test_comment_inside_code_hides_no_image(tmp_path, env, capsys):
     src.mkdir()
     (src / "one.png").write_bytes(png_bytes(0))
     (src / "two.png").write_bytes(png_bytes(1))
+    (src / "three.png").write_bytes(png_bytes(2))
     (src / "a.md").write_text("Type `<!--` then ![one](one.png) CODECOMMENT\n\n"
-                              "Type `<!--` <!-- ![two](two.png) REALCOMMENT\n")
+                              "Type `<!--` <!-- ![two](two.png) REALCOMMENT\n\n"
+                              # a backtick inside an earlier comment opens no code span (council 26)
+                              "<!-- ` --> ![three](three.png) COMMENTTICK `x`\n")
     work = write_cfg(tmp_path / "work", md=md)
     assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs",
                      "--vendor", "v", "--tool", "t", "--version", "1", "--no-index"]) == 0
     assert "two.png in a.md unchanged because it is escaped or inside an HTML comment" in capsys.readouterr().out
     figures = sorted(p.name for p in md.rglob("fig_*.png"))
-    assert figures == ["fig_001.png"]
-    found = docrag(["grep", "CODECOMMENT|REALCOMMENT"], work, env).stdout
+    assert figures == ["fig_001.png", "fig_002.png"]
+    found = docrag(["grep", "CODECOMMENT|REALCOMMENT|COMMENTTICK"], work, env).stdout
+    tick = next(line for line in found.splitlines() if "COMMENTTICK" in line)
+    assert "fig_002.png" in tick and "[figure:" in tick
     code = next(line for line in found.splitlines() if "CODECOMMENT" in line)
     real = next(line for line in found.splitlines() if "REALCOMMENT" in line)
     assert "fig_001.png" in code and "[figure:" in code
@@ -2771,6 +2776,83 @@ def test_stage_cleanup_keeps_a_stage_whose_lock_is_misreported(tmp_path, monkeyp
     store._remove_stages(md.resolve(), set())
     monkeypatch.undo()
     assert (stage / ".doc").is_file()
+
+
+@pytest.mark.parametrize("to_compressed", [True, False])
+def test_compression_change_keeps_the_journal_when_the_old_copy_may_remain(tmp_path, monkeypatch, to_compressed):
+    """Council 26: replacing x.md with x.md.zst (or back) drops the old row only once the old file is confirmed
+    gone. A misreported "not found" from unlink keeps the plan journalled, and the replay finishes the job."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    store.ingest_file(md, raw, "x.md", b"one", store.IngestOpts("docs", "v", "t", "1", compress=not to_compressed))
+    v1 = md / "docs/v/t/v1"
+    old = v1 / ("x.md" if to_compressed else "x.md.zst")
+    unlink = Path.unlink
+
+    def lying_unlink(path, *args, **kwargs):
+        if path == old:  # leaves the file, says "not found" (which missing_ok would swallow, as the real one does)
+            if kwargs.get("missing_ok") or (args and args[0]):
+                return None
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return unlink(path, *args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", lying_unlink)
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "x.md", b"two",
+                              store.IngestOpts("docs", "v", "t", "1", replace=True, compress=to_compressed))
+    assert (md / ".pending.json").exists()
+    store.clean_stages(md, raw)
+    assert not old.exists() and not (md / ".pending.json").exists()
+    assert [Path(p).name for p in store.read_manifest(v1 / "manifest.tsv")] == [
+        "x.md.zst" if to_compressed else "x.md"]
+
+
+def test_ownership_preflight_rechecks_a_misread_marker_under_the_lock(tmp_path, monkeypatch):
+    """Council 26: the unlocked ownership preflight can see a marker listed but not yet readable while another
+    writer claims the store; it checks again under the owner lock instead of failing the add."""
+    from docrag_ingest import store
+
+    md, raw = (tmp_path / "md").resolve(), (tmp_path / "raw").resolve()
+    store.ingest_file(md, raw, "a.md", b"a", store.IngestOpts("docs", "v", "t", "1", compress=False))
+    marker, read, lied = md / ".docrag-owner", Path.read_bytes, []
+
+    def once(path, *args, **kwargs):
+        if path == marker and not lied:
+            lied.append(path)
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return read(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_bytes", once)
+    store.ownership(md, raw, claim=False)
+    assert lied
+
+
+def test_format_marker_survives_a_misreported_missing_folder(tmp_path, monkeypatch):
+    """Council 26: when the marker and then its folder both look missing, the folder's absence must be confirmed
+    too, so a store of another format is never overwritten."""
+    from docrag_ingest import store
+
+    md = tmp_path / "md"
+    md.mkdir()
+    marker = md / ".docrag-format"
+    marker.write_bytes(b"9.0.0\n")
+    read, listdir = Path.read_bytes, os.listdir
+
+    def no_marker(path, *args, **kwargs):
+        if path == marker:
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return read(path, *args, **kwargs)
+
+    def no_folder(path="."):
+        if Path(path) == md:
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return listdir(path)
+    monkeypatch.setattr(Path, "read_bytes", no_marker)
+    monkeypatch.setattr(os, "listdir", no_folder)
+    with pytest.raises(OSError):
+        store.check_format(md)
+    monkeypatch.undo()
+    assert marker.read_bytes() == b"9.0.0\n"
 
 
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):

@@ -223,7 +223,8 @@ def test_concurrent_ingests_do_not_lose_rows(tmp_path: Path, env: dict) -> None:
                               "--raw", str(tmp_path / "store/raw"), "--archive", str(tmp_path / "store/archive"), "--vendor", "acme",
                                "--tool", "widget", "--version", "1.0"], cwd=tmp_path, env=env, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE) for f in files]
-    assert all(p.wait(timeout=120) == 0 for p in procs)
+    failed = [p.stderr.read().decode() for p in procs if p.wait(timeout=120) != 0]
+    assert not failed, failed
     rows = store.read_manifest(tmp_path / "store/md/docs/acme/widget/v1.0/manifest.tsv")
     assert len(rows) == 6
     assert (tmp_path / "store/md/.ingest.lock").is_file()

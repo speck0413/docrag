@@ -167,8 +167,9 @@ conversions on the next ingest to establish their checksums.
   for text after a link that starts the line. An escaped `\![`, or one inside an autolink or an HTML
   comment opened on its line, is text for writer and reader alike. An image inside an HTML comment that
   opened on an earlier line is not recognised as commented out: it is imported and cited like any other.
-  A `<!--` or autolink that starts inside an inline code span is code, not a literal span: an image
-  later on that line is imported and cited (writer and reader scan the same way, from left to right). A link to any other image is never offered as a figure citation.
+  Code spans, comments and autolinks are read from left to right and the one that starts first wins: a
+  `<!--` or autolink that starts inside an inline code span is code, and a backtick inside an earlier
+  comment or autolink opens no code span. Writer and reader scan the same way. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 

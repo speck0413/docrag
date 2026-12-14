@@ -75,8 +75,9 @@ sudo /opt/venv/bin/python -m pip install -c constraints.txt "$(ls python/*.whl)[
 ```
 
 The venv and the wheel are now installed. Follow the service setup in [Server](#server) with `python3.12`,
-skipping its `sudo install -m 0755 docrag` line, its `venv` line and its two `pip install` lines. Keep its
-`install -d` directory commands and its first `docrag-ingest add`, which marks the store as the service account's. The unit there binds `127.0.0.1`, so put a
+skipping its `sudo install -m 0755 docrag` line, its `venv` line and its two `pip install` lines. Do run the
+`useradd` and both `install -d` commands from its "Run it as a service" item, and its first `docrag-ingest add`,
+which marks the store as the service account's. The unit there binds `127.0.0.1`, so put a
 proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 `sudo setsebool -P httpd_can_network_connect 1`. To reach `docrag serve` from other machines directly instead, bind
 `--host 0.0.0.0` and open the port with `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload`.
@@ -530,6 +531,8 @@ Denied raw paths are omitted from stat and repair diagnostics. A denied or
 missing original gives the same HTTP 404. The reader checks the manifest and
 hash, caps originals at 128 MiB and renders one PNG per call up to 1600 pixels
 on the longest side. MCP embedded files are limited to 1 MiB.
+For how agents and people read originals, with examples, see
+[Reading original files](USER_GUIDE.md#reading-original-files).
 
 Install Git on the writer host for GitHub imports. Omit github_token_env
 for public repositories. For private repositories provision a read-only

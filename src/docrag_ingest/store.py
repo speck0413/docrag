@@ -853,9 +853,13 @@ def ownership(md: Path, raw: Path, *, claim: bool = False) -> None:
         return [], owner
 
     try:
-        missing, _ = check()
-    except ValueError:
-        # An unlocked preflight may have observed the first writer between marker renames.
+        try:
+            missing, _ = check()
+        except OSError:
+            missing, _ = check()  # one more look: another writer may have been creating the store meanwhile
+    except (ValueError, OSError):
+        # An unlocked preflight may have observed the first writer between marker renames (as a mismatch, or as a
+        # file listed but not yet readable): check again under the owner lock.
         if claim or "DOCRAG_EXPECTED_STORE_ID" in os.environ or not (raw / ".owner.lock").is_file():
             raise
         with Lock(raw / ".owner.lock"):
@@ -1667,10 +1671,20 @@ def _untouched(md_root, plan, row):
 
 def _confirmed_missing(path: Path, exc: FileNotFoundError) -> None:
     """Accept a "not found" only when a listing of the parent agrees (a share can misreport one lookup); a
-    missing parent folder counts as absence too. Otherwise raise, so recovery keeps everything journalled."""
+    missing parent folder counts as absence too, once its own absence is confirmed the same way. Otherwise raise,
+    so recovery keeps everything journalled."""
     try:
         listed = path.name in os.listdir(path.parent)
-    except FileNotFoundError:
+    except FileNotFoundError as missing:
+        if path.parent != path.parent.parent:
+            try:
+                _confirmed_missing(path.parent, missing)  # a missing folder must itself be confirmed missing
+            except OSError:
+                # The folder is listed above it: misreported, or just created by another writer (a new store).
+                # One more look settles either case: decide on what the folder holds now.
+                if path.name in os.listdir(path.parent):
+                    raise OSError(errno.EIO, f"{path} was reported missing but is listed. Check the storage "
+                                             "and retry") from exc
         return
     if listed:
         raise OSError(errno.EIO, f"{path} was reported missing but is listed. Check the storage and retry") from exc
@@ -1819,9 +1833,13 @@ def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
         atomic_write(plain_checksum(dest, row.md_path), file_hash(dest).encode())
     if old and old.md_path != row.md_path:
         prior = contained(md_root, old.md_path)
-        if prior.suffix != ".zst":
-            plain_checksum(prior, old.md_path).unlink(missing_ok=True)
-        prior.unlink(missing_ok=True)
+        # The old spelling's row goes only once the old file is confirmed gone; a misreported "not found" keeps
+        # the plan journalled, and the next replay removes it.
+        for path in ([plain_checksum(prior, old.md_path)] if prior.suffix != ".zst" else []) + [prior]:
+            try:
+                path.unlink()
+            except FileNotFoundError as exc:
+                _confirmed_missing(path, exc)
         rows.pop(old.md_path, None)
     rows[row.md_path] = row
     return stage

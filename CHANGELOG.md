@@ -50,8 +50,11 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   snapshots (folders, archives, SharePoint), the version folders that latest flags are reset in, and the
   writer's check of the journal before it removes a stage, stage cleanup's check of a live writer's lock,
   `clean-stages`' final journal check and the SharePoint delta checkpoint.
-- A `<!--` inside an inline code span no longer hides a later image on its line; latest-only `ls` hides a
-  superseded `x.MD_assets/` folder.
+- Code spans, HTML comments and autolinks are read left to right, first one wins: a `<!--` inside an inline
+  code span, or a backtick inside an earlier comment, no longer hides a later image on its line; latest-only
+  `ls` hides a superseded `x.MD_assets/` folder.
+- A change between plain and compressed Markdown removes the old copy before dropping its row; concurrent
+  first adds to a new store recheck ownership under the owner lock instead of failing.
   Recovery drops a plan only when nothing of it can be in place (see STORE_FORMAT.md); a lost stage after
   publication began, or a rollback that itself fails, stays journalled for a restore from backup. `clean-stages` exits 1 while
   anything stays journalled.

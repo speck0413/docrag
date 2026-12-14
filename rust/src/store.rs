@@ -1171,12 +1171,23 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             by_width.entry(e - s).or_default().push(i);
         }
         let (mut pos, mut i) = (start, 0);
+        let mut scanned = start; // no literal span starts in [pos, scanned)
+        let [start_rx, span_rx] = literal_rx();
         while i < raw.len() {
             let (at, run_end) = raw[i];
             if at < pos {
                 i += 1;
                 continue;
             }
+            // A comment or autolink that starts first wins (CommonMark): backticks inside it open no code span.
+            // Neither start token contains a backtick, so none straddles `at`.
+            if let Some(lit) = start_rx.find_at(&text[..at], pos.max(scanned)) {
+                let from = lit.start();
+                let line_end = text[from..end].find('\n').map_or(end, |n| from + n);
+                pos = span_rx.find(&text[from..line_end]).map_or(from + 1, |m| (from + m.end()).max(from + 1));
+                continue;
+            }
+            scanned = at;
             let slashes = bytes[pos..at].iter().rev().take_while(|&&b| b == b'\\').count();
             let s = at + slashes % 2;
             let later = by_width.get(&(run_end - s)).map_or(&[][..], |v| &v[..]);
