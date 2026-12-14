@@ -18,3 +18,4 @@ wheel/
 ort-notices/
 smoke-*/
 *.partial.jsonl
+.claude/worktrees/
