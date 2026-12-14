@@ -1148,14 +1148,17 @@ fn own_assets(doc_path: &str) -> String {
 /// Which bytes of a Markdown document are code, by the writer's rules in ingest.py `_image_links`: fenced and
 /// indented code blocks, and inline code spans (which may run across lines). Links whose `!` is code are text.
 pub fn code_mask(text: &str) -> Vec<bool> {
-    static RX: std::sync::OnceLock<[Regex; 5]> = std::sync::OnceLock::new();
-    let [quote, fence, list, heading, ticks] = RX.get_or_init(|| {
+    static RX: std::sync::OnceLock<[Regex; 7]> = std::sync::OnceLock::new();
+    let [quote, fence, list, heading, ticks, rule_rx, setext] = RX.get_or_init(|| {
         [
             Regex::new(r"^(?: {0,3}>[ \t]?)*").unwrap(),
             Regex::new(r"^ {0,3}(`{3,}|~{3,})").unwrap(),
             Regex::new(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)").unwrap(),
             Regex::new(r"^ {0,3}#{1,6}(?:[ \t]|$)").unwrap(),
             Regex::new(r"`+").unwrap(),
+            // a thematic break, or a setext underline under a paragraph line: either ends the block
+            Regex::new(r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$").unwrap(),
+            Regex::new(r"^ {0,3}=+[ \t]*$").unwrap(),
         ]
     });
     let mut mask = vec![false; text.len()];
@@ -1172,6 +1175,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         }
         let (mut pos, mut i) = (start, 0);
         let mut scanned = start; // no literal span starts in [pos, scanned)
+        let mut line_end: Option<usize> = None; // the end of the current line; positions only move forward
         let [start_rx, span_rx] = literal_rx();
         while i < raw.len() {
             let (at, run_end) = raw[i];
@@ -1183,8 +1187,11 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             // Neither start token contains a backtick, so none straddles `at`.
             if let Some(lit) = start_rx.find_at(&text[..at], pos.max(scanned)) {
                 let from = lit.start();
-                let line_end = text[from..end].find('\n').map_or(end, |n| from + n);
-                pos = span_rx.find(&text[from..line_end]).map_or(from + 1, |m| (from + m.end()).max(from + 1));
+                let stop = match line_end {
+                    Some(e) if e >= from => e,
+                    _ => *line_end.insert(text[from..end].find('\n').map_or(end, |n| from + n)),
+                };
+                pos = span_rx.find(&text[from..stop]).map_or(from + 1, |m| (from + m.end()).max(from + 1));
                 continue;
             }
             scanned = at;
@@ -1251,20 +1258,21 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         let html = body.trim_start_matches(' ');
         let heading_or_html = heading.is_match(body) || (body.len() - html.len() <= 3 && html.starts_with("<!--"));
         let item = list.is_match(body);
-        if start <= offset && (blank || heading_or_html || item || depth != depth_before) {
+        let rule = closing.is_none() && (rule_rx.is_match(body) || (!blank_before && setext.is_match(body)));
+        if start <= offset && (blank || heading_or_html || item || rule || depth != depth_before) {
             // Code spans never cross a paragraph: pair backticks within each block (a heading, an HTML line such
             // as a page marker, a list item, or entering or leaving a quote starts a new one; a heading or HTML
-            // line also ends it).
+            // line also ends it, as does a thematic break or setext underline).
             prose(&mut mask, start, offset);
             start = offset;
-            if blank || (heading_or_html && !item) {
+            if blank || rule || (heading_or_html && !item) {
                 prose(&mut mask, offset, end);
                 start = end;
             }
         }
         depth_before = depth;
         // a heading is a whole block, so an indented line right after it starts code
-        blank_before = blank || (closing.is_none() && heading.is_match(body));
+        blank_before = blank || rule || (closing.is_none() && heading.is_match(body));
         offset = end;
     }
     prose(&mut mask, start, text.len());

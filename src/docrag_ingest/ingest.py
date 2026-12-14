@@ -298,6 +298,9 @@ _TICKS = re.compile(r"`+")
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _LIST_ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
 _BLOCK = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|<!--|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$))")
+# A thematic break, or a setext underline (`---` or `===` under a paragraph line): either ends the block.
+_RULE = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})")
+_SETEXT = re.compile(r" {0,3}=+[ \t]*")
 
 
 class _Run(NamedTuple):
@@ -477,18 +480,20 @@ def _prose_image_links(text, code=None):
             elif blank_before and not body.startswith((" ", "\t")):
                 in_list = False  # an unindented paragraph after a blank line ends the list
         block = _BLOCK.match(body)
-        if start <= offset and (blank or block or depth != depth_before):
+        bare = body.rstrip("\r\n")
+        rule = not closing and bool(_RULE.fullmatch(bare) or (not blank_before and _SETEXT.fullmatch(bare)))
+        if start <= offset and (blank or block or rule or depth != depth_before):
             # Code spans never cross a paragraph: pair backticks within each block (a heading, an HTML line such
             # as a page marker, a list item, or entering or leaving a quote starts a new one; a heading or HTML
-            # line also ends it).
+            # line also ends it, as does a thematic break or setext underline).
             yield from prose(start, offset)
             start = offset
-            if blank or (block and not _LIST_ITEM.match(body)):
+            if blank or rule or (block and not _LIST_ITEM.match(body)):
                 yield from prose(offset, end)
                 start = end
         depth_before = depth
         # a heading is a whole block, so an indented line right after it starts code, as after a blank line
-        blank_before = blank or bool(not closing and _HEADING.match(body))
+        blank_before = blank or rule or bool(not closing and _HEADING.match(body))
         offset = end
     yield from prose(start, len(text))
 

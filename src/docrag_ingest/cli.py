@@ -404,8 +404,15 @@ def _collect(paths: list[Path], name: str | None, unzip_dir: Path, errors: list[
                 for fn in files:
                     if not store.is_hidden(fn) and (store.ext_lower(fn) in store.INGEST_EXTS or is_archive(fn)):
                         f = Path(d) / fn
-                        if f.is_symlink() or not f.is_file():
-                            continue
+                        try:
+                            mode = os.lstat(f).st_mode
+                        except FileNotFoundError:
+                            if store._maybe_present(f):  # listed, then "not found": never skip it silently
+                                raise OSError(errno.EIO, f"Could not read {f} while scanning {p}, so nothing was "
+                                                         "added. Check the storage and retry.") from None
+                            continue  # removed since the listing
+                        if not stat.S_ISREG(mode):
+                            continue  # symlinks and special files are never imported
                         found.append((f.relative_to(p).as_posix(), f))
             for rel, f in sorted(found):
                 store.check_utf8(rel)

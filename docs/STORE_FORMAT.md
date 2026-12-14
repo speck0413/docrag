@@ -169,7 +169,10 @@ conversions on the next ingest to establish their checksums.
   opened on an earlier line is not recognised as commented out: it is imported and cited like any other.
   Code spans, comments and autolinks are read from left to right and the one that starts first wins: a
   `<!--` or autolink that starts inside an inline code span is code, and a backtick inside an earlier
-  comment or autolink opens no code span. Writer and reader scan the same way. A link to any other image is never offered as a figure citation.
+  comment or autolink opens no code span. An inline code span never crosses a block boundary: a blank
+  line, a heading, an HTML line, a list item, a change of quote depth, a thematic break (`***`, `---`,
+  `___`) or a setext underline (`---` or `===` under a paragraph line). Writer and reader scan the same
+  way. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 

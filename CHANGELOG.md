@@ -58,6 +58,11 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 - Code spans, HTML comments and autolinks are read left to right, first one wins: a `<!--` inside an inline
   code span, or a backtick inside an earlier comment, no longer hides a later image on its line; latest-only
   `ls` hides a superseded `x.MD_assets/` folder.
+- Inline code spans end at thematic breaks and setext underlines, so a backtick above one can't hide an image
+  below it. grep stays linear on lines with many comments.
+- A folder import stops with an error when a listed file can't be read, instead of skipping it; a batch whose
+  document names would nest (`a.md` beside `a.md.zst/b.md`) is refused before anything is created; a
+  replaced original is removed from `raw/` only once confirmed gone, otherwise the journal keeps it.
 - A change between plain and compressed Markdown removes the old copy before dropping its row; concurrent
   first adds to a new store recheck ownership under the owner lock instead of failing.
   Recovery drops a plan only when nothing of it can be in place (see STORE_FORMAT.md); a lost stage after

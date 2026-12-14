@@ -2855,6 +2855,115 @@ def test_format_marker_survives_a_misreported_missing_folder(tmp_path, monkeypat
     assert marker.read_bytes() == b"9.0.0\n"
 
 
+def test_folder_import_never_skips_a_listed_file_silently(tmp_path, monkeypatch):
+    """Council 27: a file listed in the input folder that then looks missing stops the import with an error
+    instead of being left out while the command succeeds."""
+    from docrag_ingest import cli
+
+    src = tmp_path / "input"
+    src.mkdir()
+    (src / "a.md").write_text("a")
+    (src / "b.md").write_text("b")
+    work = write_cfg(tmp_path / "work", md=tmp_path / "md")
+    lstat = os.lstat
+
+    def lying(path, *args, **kwargs):
+        if Path(path) == src / "b.md":
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return lstat(path, *args, **kwargs)
+    monkeypatch.setattr(os, "lstat", lying)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    assert cli.main(argv) != 0
+    monkeypatch.undo()
+    assert not list((tmp_path / "md").rglob("a.md*"))
+    assert cli.main(argv) == 0
+
+
+def test_replaced_original_is_retired_only_when_confirmed_gone(tmp_path, monkeypatch):
+    """Council 27: a misreported "not found" while removing a replaced original keeps the journal, so the original
+    is never left orphaned in raw/ with the journal cleared; the replay removes it."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    opts = store.IngestOpts("docs", "v", "t", "1", replace=True, compress=False)
+    store.ingest_file(md, raw, "x.md", b"one", opts)
+    old = raw / next(iter(store.read_manifest(md / "docs/v/t/v1/manifest.tsv").values())).raw_path[4:]
+    assert old.is_file()
+    unlink = Path.unlink
+
+    def lying(path, *args, **kwargs):
+        if path == old:  # leaves the file; missing_ok would swallow the "not found", as the real one does
+            if kwargs.get("missing_ok") or (args and args[0]):
+                return None
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return unlink(path, *args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", lying)
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "x.md", b"two", opts)
+    assert old.is_file() and (md / ".pending.json").exists()
+    store.clean_stages(md, raw)
+    assert not old.exists() and not (md / ".pending.json").exists()
+
+
+def test_a_batch_whose_names_nest_creates_nothing(tmp_path):
+    """Council 27: `a.md` (stored as `a.md.zst`) beside `a.md.zst/b.md` is refused before anything is staged, so
+    no empty folder is left to block the corrected retry."""
+    import shutil
+
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    (src / "a.md.zst").mkdir(parents=True)
+    (src / "a.md").write_text("a")
+    (src / "a.md.zst/b.md").write_text("b")
+    work = write_cfg(tmp_path / "work", md=md)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    assert cli.main(argv) != 0
+    assert not list(md.rglob("a.md*"))
+    shutil.rmtree(src / "a.md.zst")
+    assert cli.main(argv) == 0
+
+
+def test_code_spans_end_at_thematic_breaks_and_underlines(tmp_path, env):
+    """Council 27: a backtick above a `***`, `---` or `___` line, or a setext underline, never pairs with one below
+    it, so an image after the lower backtick is imported and cited by writer and reader alike."""
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    for color, name in enumerate(("one", "two", "three", "four")):
+        (src / f"{name}.png").write_bytes(png_bytes(color))
+    (src / "a.md").write_text("Para `tick\n***\n![one](one.png) RULESTAR `\n\n"
+                              "Para `tick\n- - -\n![two](two.png) RULEDASH `\n\n"
+                              "Head `tick\n---\n![three](three.png) SETEXTDASH `\n\n"
+                              "Head `tick\n===\n![four](four.png) SETEXTEQ `\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+                     "--tool", "t", "--version", "1", "--no-index"]) == 0
+    assert len(list(md.rglob("fig_*.png"))) == 4
+    found = docrag(["grep", "RULESTAR|RULEDASH|SETEXTDASH|SETEXTEQ"], work, env).stdout.splitlines()
+    for word, figure in (("RULESTAR", "fig_001"), ("RULEDASH", "fig_002"), ("SETEXTDASH", "fig_003"),
+                         ("SETEXTEQ", "fig_004")):
+        line = next(line for line in found if word in line)
+        assert f"{figure}.png" in line and "[figure:" in line, line
+
+
+def test_grep_scans_long_comment_lines_in_linear_time(tmp_path, env):
+    """Council 27: tens of thousands of comments and code spans on one line don't make grep quadratic."""
+    import time
+
+    folder = tmp_path / "md/docs/v/t/v1"
+    folder.mkdir(parents=True)
+    (folder / "x.md").write_text("<!-- x --> `a` " * 160_000 + "\n")
+    work = write_cfg(tmp_path / "work", md=tmp_path / "md")
+    started = time.monotonic()
+    assert docrag(["grep", "x"], work, env).returncode == 0
+    assert time.monotonic() - started < 5
+
+
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):
     """`x.MD` keeps its figures in `x.MD_assets/` (the writer strips `.md` case-sensitively), so the reader must
     guard that folder while a replacement is journalled, not `x_assets/` (council 22)."""

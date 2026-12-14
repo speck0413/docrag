@@ -547,6 +547,24 @@ def source_name(m: Meta) -> str:
     return m.raw_path.removeprefix(prefix) if m.raw_path.startswith(prefix) else m.raw_path.split("/", 4)[-1]
 
 
+def _check_nesting(names: Iterable[str]) -> None:
+    """Before anything is staged: no document of a batch may sit where another one needs a folder (`a.md` stored
+    as `a.md.zst` beside `a.md.zst/b.md`), or the batch would create that folder and then fail, leaving it to
+    block a corrected retry."""
+    names = list(names)
+    stored = {}
+    for name in names:
+        for path in (name, name + ".zst"):
+            stored.setdefault(path.casefold(), name)
+    for name in names:
+        parts = name.split("/")
+        for i in range(1, len(parts)):
+            other = stored.get("/".join(parts[:i]).casefold())
+            if other is not None:
+                raise ValueError(f"{other} and {name} would need the same path as a document and as a folder. "
+                                 "Rename one of them and retry.")
+
+
 def markdown_names(names: Iterable[str], rows: Iterable[Meta], *, version: str = "",
                    replace_single: bool = False) -> dict[str, str]:
     """Assign uncompressed names once per batch, respecting earlier versions."""
@@ -1023,6 +1041,7 @@ class PublicationBatch:
             self.manifests = tool_manifests(tool)
             history = (m for rows in self.manifests.values() for m in rows.values())
             self.names = markdown_names(inputs, history, version=o.version) if inputs else {}
+            _check_nesting(self.names.values())
             self.folders = {folder.name.lower(): folder for folder in self.manifests}
             if len(self.folders) != len(self.manifests):
                 raise ValueError("Duplicate version folders differ only by case. Reconcile them before writing.")
@@ -1909,9 +1928,12 @@ def retire_raw(raw_root: Path, old: Meta) -> None:
     original = contained(raw_root, rel)
     if not rel.startswith(f"{old.category}/{old.vendor}/{old.tool}/{old.version}-{old.raw_sha256[:12]}/"):
         return  # A legacy path can be shared across categories.
-    if os.name == "nt" and original.exists():
+    if os.name == "nt" and _exists(original):
         original.chmod(0o600)
-    original.unlink(missing_ok=True)
+    try:
+        original.unlink()
+    except FileNotFoundError as exc:
+        _confirmed_missing(original, exc)  # a misreported "not found" keeps the journal, and replay retries
     d = original.parent
     while d != raw_root:
         try:
