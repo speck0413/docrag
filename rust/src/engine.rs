@@ -201,7 +201,7 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
             }
             if table
                 .get("warn_unscoped_docs")
-                .is_some_and(|v| !v.as_integer().is_some_and(|n| n >= 0))
+                .is_some_and(|v| v.as_integer().is_none_or(|n| n < 0))
             {
                 return Err("Set warn_unscoped_docs to a nonnegative integer in docrag.toml.".into());
             }

@@ -1162,16 +1162,16 @@ impl<'a> FigureIndex<'a> {
             index.last_code.push(code);
         }
         let (mut marker, mut image, mut open) = (None, None, false);
-        for i in 0..n {
+        for (i, line) in lines.iter().enumerate() {
             if index.page(i).is_some() {
                 marker = Some(i);
             }
             index.last_marker.push(marker);
             index.continued[i] = open;
-            let mut found = if lines[i].contains("![") || open { index.images(i) } else { Vec::new() };
+            let mut found = if line.contains("![") || open { index.images(i) } else { Vec::new() };
             // an unclosed link keeps going until a line closes its destination
-            open = if open { !lines[i].contains(')') } else { false }
-                || found.last().is_some_and(|f| f.1 == lines[i].len() && f.2.is_none() && !lines[i].ends_with(')'));
+            open = if open { !line.contains(')') } else { false }
+                || found.last().is_some_and(|f| f.1 == line.len() && f.2.is_none() && !line.ends_with(')'));
             index.shows[i] = !found.is_empty();
             if found.len() == 1 {
                 index.lone[i] = found.remove(0).2;
