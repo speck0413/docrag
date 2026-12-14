@@ -48,7 +48,10 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   Recovery never acts on a single "not found": a missing journal or manifest must be confirmed by a
   listing, and a document is committed only over exactly its staged figures. The same holds for batch
   snapshots (folders, archives, SharePoint), the version folders that latest flags are reset in, and the
-  writer's check of the journal before it removes a stage.
+  writer's check of the journal before it removes a stage, stage cleanup's check of a live writer's lock,
+  `clean-stages`' final journal check and the SharePoint delta checkpoint.
+- A `<!--` inside an inline code span no longer hides a later image on its line; latest-only `ls` hides a
+  superseded `x.MD_assets/` folder.
   Recovery drops a plan only when nothing of it can be in place (see STORE_FORMAT.md); a lost stage after
   publication began, or a rollback that itself fails, stays journalled for a restore from backup. `clean-stages` exits 1 while
   anything stays journalled.

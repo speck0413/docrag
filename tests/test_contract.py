@@ -2527,6 +2527,251 @@ def test_a_dangling_symlink_in_a_tool_folder_is_ignored(tmp_path):
     assert store.ingest_file(md, raw, "b.md", b"b", opts)["status"] == "ingested"
 
 
+@pytest.mark.parametrize("lie", ["publication", "ownership-manifest", "ownership-marker", "format", "alias", "history",
+                                 "reservation", "unmanifested", "figure-folder", "had-assets", "figure-set",
+                                 "imported-figures"])
+def test_writer_never_acts_on_a_misreported_missing_file(tmp_path, monkeypatch, lie):
+    """Council 26: one false "not found" (a misreading share) never lets the writer overwrite, claim, skip a
+    safety check, or take a concurrent publication for no change. It confirms absence with a listing, or stops."""
+    import inspect
+    from dataclasses import replace
+
+    from docrag_ingest import store
+
+    md, raw = (tmp_path / "md").resolve(), (tmp_path / "raw").resolve()
+    v1 = md / "docs/v/t/v1"
+    opts = store.IngestOpts("docs", "v", "t", "1", replace=True, compress=False)
+    lied, real_stat, real_read = [], os.stat, Path.read_bytes
+
+    def calls(*names):
+        return any(f.function in names for f in inspect.stack(0))
+
+    def lie_on(target, when=lambda: True, read=False):
+        """Make the next matching lookup of `target` (os.stat, or Path.read_bytes) say "not found", once."""
+        def lying(real):
+            def lookup(path, *args, **kwargs):
+                if (not lied and isinstance(path, (str, os.PathLike)) and Path(path) == target
+                        and kwargs.get("follow_symlinks", True) and when()):
+                    lied.append(target)
+                    raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+                return real(path, *args, **kwargs)
+            return lookup
+        if read:
+            monkeypatch.setattr(Path, "read_bytes", lying(real_read))
+        else:
+            monkeypatch.setattr(os, "stat", lying(real_stat))
+
+    def figure(color, then=None):
+        def convert(stage, name):
+            assets = stage / (store.assets_stem(name) + "_assets")
+            assets.mkdir()
+            (assets / "fig_001.png").write_bytes(png_bytes(color))
+            if then:
+                then()
+            return "![fig](<x_assets/fig_001.png>) body", "test"
+        return convert
+
+    if lie == "publication":  # a batch must notice a publication that happened while it converted
+        batch = store.PublicationBatch(md, raw, opts, ["c.md"])  # a new store: no .publication yet
+        store.ingest_file(md, raw, "c.md", b"c", replace(opts, markdown_name=batch.names["c.md"], batch=batch))
+        store.ingest_file(md, raw, "x.md", b"x", opts)  # a concurrent writer publishes
+        lie_on(md / ".publication", read=True)
+        with pytest.raises(OSError):
+            batch.finish()
+        monkeypatch.undo()
+        assert "x.md" in (v1 / "manifest.tsv").read_text()
+        return
+    store.ingest_file(md, raw, "x.pdf", b"one", opts, figure(0))
+    assets = v1 / "x_assets"
+    if lie == "ownership-manifest":  # a legacy store without markers, pointed at a new, empty raw folder
+        for root in (md, raw, tmp_path / "archive"):
+            (root / ".docrag-owner").unlink()
+        raw = (tmp_path / "other-raw").resolve()
+        raw.mkdir()
+        lie_on(v1 / "manifest.tsv", read=True)
+        with pytest.raises(OSError):
+            store.ownership(md, raw, claim=True)
+        monkeypatch.undo()
+        assert not (raw / ".docrag-owner").exists()
+        return
+    if lie == "ownership-marker":  # an interrupted claim resumes while another store claims the raw folder
+        owner = (md / ".docrag-owner").read_text().split()[1]
+        roots = {"md": str(md), "archive": str((tmp_path / "archive").resolve()), "raw": str(raw)}
+        (md / ".claim.json").write_text(json.dumps({"id": owner, "roots": roots}))
+        marker, foreign, seen = raw / ".docrag-owner", b"raw " + b"0" * 32 + b"\n", []
+        marker.unlink()
+
+        def reading(path, *args, **kwargs):
+            if path == marker:
+                seen.append(path)
+                if len(seen) == 2:  # the other store wrote its marker between the two checks; this read lies
+                    marker.write_bytes(foreign)
+                    lied.append(path)
+                    raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+            return real_read(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "read_bytes", reading)
+        with pytest.raises(OSError):
+            store.ownership(md, raw, claim=True)
+        monkeypatch.undo()
+        assert lied and marker.read_bytes() == foreign
+        return
+    if lie == "format":
+        (md / ".docrag-format").write_bytes(b"9.0.0\n")
+        lie_on(md / ".docrag-format", read=True)
+        with pytest.raises(OSError):
+            store.check_format(md)
+        monkeypatch.undo()
+        assert (md / ".docrag-format").read_bytes() == b"9.0.0\n"
+        return
+    if lie == "alias":
+        store.ingest_file(md, raw, "y.md", b"y", replace(opts, version="A"))
+        lie_on(md / "docs/v/t/vA", lambda: calls("version_folder"))
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "y.md", b"y2", replace(opts, version="a"))
+        monkeypatch.undo()
+        assert sorted(p.name for p in (md / "docs/v/t").iterdir()) == ["v1", "vA"]
+        return
+    if lie == "history":  # an unfinished publication is finished before history is read
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_apply_plan", lambda *a: (_ for _ in ()).throw(OSError("interrupted")))
+            with pytest.raises(OSError, match="interrupted"):
+                store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1))
+        lie_on(md / ".pending.json")
+        rows = store.history(md, raw, "docs", "v", "t")
+        monkeypatch.undo()
+        assert not (md / ".pending.json").exists() and [m.raw_sha256 for m in rows] == [store.sha256_hex(b"two")]
+        return
+    if lie == "reservation":  # SharePoint reserves the name while the local add converts
+        def reserve():
+            (md / ".sharepoint_items.json").write_text(json.dumps({"docs\tv\tt\tx.md": ["drive", "item"]}))
+            lie_on(md / ".sharepoint_items.json", read=True)
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1, reserve))
+    elif lie == "unmanifested":  # a file placed by hand is archived before it is replaced, never overwritten
+        (v1 / "y.md").write_bytes(b"by hand")
+        lie_on(v1 / "y.md", lambda: calls("current") and any(v1.glob(".ingest-stage.*")))
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "y.md", b"new", opts)
+        monkeypatch.undo()
+        assert (v1 / "y.md").read_bytes() == b"by hand"
+        return
+    elif lie == "figure-folder":  # an unrelated file dropped into the figure folder during conversion
+        def drop():
+            (assets / "notes.txt").write_text("mine")
+            lie_on(assets, lambda: calls("current"))
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1, drop))
+        monkeypatch.undo()
+        assert (assets / "notes.txt").read_text() == "mine"
+        return
+    elif lie == "had-assets":  # the journal must not say "no old figures" (the new version has none)
+        lie_on(assets, lambda: calls("_ingest_once") and not calls("current", "check_names", "_commit"))
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "x.pdf", b"two", opts, lambda stage, name: ("no figures", "test"))
+    elif lie == "figure-set":  # the journal must not record an empty figure set for staged figures
+        def arm():
+            stage, = v1.glob(".ingest-stage.*")
+            lie_on(stage / "x_assets", lambda: calls("figure_set") and not calls("recover"))
+        with pytest.raises(OSError):
+            store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1, arm))
+    else:  # imported Markdown figures are archived before a replacement, never lost
+        marker = "markdown-images-" + "1" * 8
+        imported = replace(opts, image_digest=marker)
+
+        def imported_figure(color, digest):
+            def convert(stage, name):
+                (stage / "y_assets").mkdir()
+                (stage / "y_assets/fig_001.png").write_bytes(png_bytes(color))
+                return "![fig](<y_assets/fig_001.png>) body", digest
+            return convert
+        store.ingest_file(md, raw, "y.md", b"one", imported, imported_figure(0, marker))
+        lie_on(v1 / "y_assets", lambda: calls("keep_imported_figures"))
+        second = "markdown-images-" + "2" * 8
+        try:
+            store.ingest_file(md, raw, "y.md", b"two", replace(opts, image_digest=second), imported_figure(1, second))
+        except OSError:  # stopped: the old figure is still published
+            monkeypatch.undo()
+            assert lied and (v1 / "y_assets/fig_001.png").read_bytes() == png_bytes(0)
+        else:  # replaced: the old figure must have been archived first
+            monkeypatch.undo()
+            assert [p.read_bytes() for p in (tmp_path / "archive").rglob("y_assets/*/fig_001.png")] == [png_bytes(0)]
+        return
+    monkeypatch.undo()
+    assert lied and not (md / ".pending.json").exists()
+    if lie == "reservation":
+        assert store.read_manifest(v1 / "manifest.tsv")["docs/v/t/v1/x.md"].raw_sha256 == store.sha256_hex(b"one")
+    else:  # stopped before journalling: nothing to replay, the old document and figures untouched
+        assert (assets / "fig_001.png").read_bytes() == png_bytes(0)
+        assert store.read_manifest(v1 / "manifest.tsv")["docs/v/t/v1/x.md"].raw_sha256 == store.sha256_hex(b"one")
+
+
+def test_comment_inside_code_hides_no_image(tmp_path, env, capsys):
+    """`<!--` inside an inline code span is code, not a comment: an image later on that line is imported and cited
+    by writer and reader alike, while a real comment after the code span still hides one (council 23-25)."""
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    (src / "one.png").write_bytes(png_bytes(0))
+    (src / "two.png").write_bytes(png_bytes(1))
+    (src / "a.md").write_text("Type `<!--` then ![one](one.png) CODECOMMENT\n\n"
+                              "Type `<!--` <!-- ![two](two.png) REALCOMMENT\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs",
+                     "--vendor", "v", "--tool", "t", "--version", "1", "--no-index"]) == 0
+    assert "two.png in a.md unchanged because it is escaped or inside an HTML comment" in capsys.readouterr().out
+    figures = sorted(p.name for p in md.rglob("fig_*.png"))
+    assert figures == ["fig_001.png"]
+    found = docrag(["grep", "CODECOMMENT|REALCOMMENT"], work, env).stdout
+    code = next(line for line in found.splitlines() if "CODECOMMENT" in line)
+    real = next(line for line in found.splitlines() if "REALCOMMENT" in line)
+    assert "fig_001.png" in code and "[figure:" in code
+    assert "[figure:" not in real
+
+
+def test_latest_ls_hides_a_superseded_mixed_case_figure_folder(tmp_path, env):
+    """`x.MD` keeps its figures in `x.MD_assets/`; once a later version supersedes it, latest-only `ls` hides that
+    folder like any other superseded entry (council 23-25)."""
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    (src / "x.MD").write_text("![One](one.png)\n")
+    (src / "one.png").write_bytes(png_bytes(0))
+    (src / "a.md").write_text("stays latest\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    base = ["--config", str(work / "docrag.toml"), "add", "--category", "docs", "--vendor", "v", "--tool", "t",
+            "--no-index"]
+    assert cli.main([*base, str(src), "--version", "1"]) == 0
+    assert cli.main([*base, str(src / "x.MD"), "--version", "2"]) == 0
+    listed = docrag(["ls", "docs/v/t/v1"], work, env).stdout
+    assert "a.md" in listed and "x.MD_assets" not in listed and "x.MD" not in listed
+    every = docrag(["ls", "docs/v/t/v1", "--all-versions"], work, env).stdout
+    assert "x.MD_assets/" in every
+
+
+def test_stage_cleanup_keeps_a_stage_whose_lock_is_misreported(tmp_path, monkeypatch):
+    """A share that says a live writer's stage lock is missing must not get that stage deleted (council 24-25)."""
+    from docrag_ingest import store
+
+    md, raw = tmp_path / "md", tmp_path / "raw"
+    store.ingest_file(md, raw, "a.md", b"a", store.IngestOpts("docs", "v", "t", "1", compress=False))
+    stage = md / "docs/v/t/v1" / (".ingest-stage." + "a" * 32)
+    stage.mkdir()
+    (stage / ".lock").write_bytes(b"")
+    (stage / ".doc").write_text("in progress")
+    real_open = Path.open
+
+    def lying_open(path, *args, **kwargs):
+        if path == stage / ".lock":
+            raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+        return real_open(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "open", lying_open)
+    store._remove_stages(md.resolve(), set())
+    monkeypatch.undo()
+    assert (stage / ".doc").is_file()
+
+
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):
     """`x.MD` keeps its figures in `x.MD_assets/` (the writer strips `.md` case-sensitively), so the reader must
     guard that folder while a replacement is journalled, not `x_assets/` (council 22)."""

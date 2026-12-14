@@ -140,7 +140,7 @@ store path beside the local file.
 ## The converters: Docling and docmill
 docmill 0.3.0 release candidate 2 was tested as the experimental `converter = "docmill"` in two builds: default
 (`901ed0ad…`, run with `DOCMILL_MODELS` set so it does OCR) and full (`528ce8c6…`, layout and OCR models built in).
-Each build converted the whole corpus. The same docrag binary as the Docling results above (`aa070fbe…`) served each
+Each build converted the whole corpus. The same docrag binary as the Docling results above (`bfde2ea4…`) served each
 store over MCP, with this release's writer. The suites are the same, with figure names mapped to each store. The
 result files stay outside the repository, beside the docmill stores that regrading needs.
 

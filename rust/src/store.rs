@@ -752,10 +752,9 @@ pub fn local_ls(md_root: &Path, filters: &Filters, versions: &Versions) -> Resul
                     }
                 };
                 mark(&row.md_path);
+                // The writer's `assets_stem`: `.md` is stripped case-sensitively, so `x.MD` keeps `x.MD_assets/`.
                 let plain = row.md_path.strip_suffix(".zst").unwrap_or(&row.md_path);
-                if let Some(stem) = plain.strip_suffix(".md") {
-                    mark(&format!("{stem}_assets"))
-                }
+                mark(&format!("{}_assets", plain.strip_suffix(".md").unwrap_or(plain)));
             }
         }
         let mut entries = Vec::new();
@@ -1074,9 +1073,16 @@ fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bo
 
 /// Text where `![` starts no image, within one line: an HTML comment (to its end or the line's) or an autolink.
 /// Same pattern as `_LITERAL_SPANS` in ingest.py.
-fn literal_rx() -> &'static Regex {
-    static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    RX.get_or_init(|| Regex::new(r"<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>").unwrap())
+/// Where a literal span can start, and the span itself anchored at that start (the writer's `_LITERAL_START` and
+/// `_LITERAL_SPANS`).
+fn literal_rx() -> &'static [Regex; 2] {
+    static RX: std::sync::OnceLock<[Regex; 2]> = std::sync::OnceLock::new();
+    RX.get_or_init(|| {
+        [
+            Regex::new(r"<!--|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:").unwrap(),
+            Regex::new(r"^(?:<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>)").unwrap(),
+        ]
+    })
 }
 
 /// Whether the `![` at `at` is text, as the writer reads it (`_image_links`): escaped by an odd run of
@@ -1493,11 +1499,24 @@ impl<'a> FigureIndex<'a> {
             from = self.held[i];
             found.push((0, from, None));
         }
-        let spans: Vec<(usize, usize)> = if line.contains('<') {
-            literal_rx().find_iter(line).map(|m| (m.start(), m.end())).collect()
-        } else {
-            Vec::new()
-        };
+        // A comment or autolink that starts inside inline code is code: skip it and resume one byte on (`<` is
+        // ASCII), as the writer's `_image_links` does.
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        if line.contains('<') {
+            let [start_rx, span_rx] = literal_rx();
+            let mut pos = 0;
+            while let Some(start) = start_rx.find_at(line, pos) {
+                let at = start.start();
+                pos = at + 1;
+                if !outside(at) {
+                    continue;
+                }
+                if let Some(m) = span_rx.find(&line[at..]) {
+                    spans.push((at, at + m.end()));
+                    pos = (at + m.end()).max(at + 1);
+                }
+            }
+        }
         found.extend(image_rx().captures_iter(&line[from..]).filter_map(|c| {
             let whole = c.get(0)?;
             let at = from + whole.start();

@@ -596,7 +596,8 @@ def _execute(args, cfg, md, raw, flush, output):
 
     if args.cmd == "clean-stages":
         _emit({"removed": store.clean_stages(md, raw)})
-        if (md / ".pending.json").exists():
+        pending = md / ".pending.json"
+        if pending.exists() or store._maybe_present(pending):
             print("A publication remains journalled, so readers still refuse the store. Fix the problems reported "
                   "above and run docrag-ingest clean-stages again.", file=sys.stderr)
             return 1

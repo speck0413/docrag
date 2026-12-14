@@ -352,7 +352,9 @@ def _pull(sharepoint_url, token, md_root, raw_root, category, vendor, tool, back
     drive = root["parentReference"]["driveId"]
     try:
         state = json.loads(state_file.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        # The checkpoint is rewritten below; a misreported "not found" would drop every other scope's token.
+        store._confirmed_missing(state_file, exc)
         state = {}
 
     out: dict[str, Any] = {"ingested": [], "already_ingested": 0, "errors": [], "conflicts": [], "skipped": []}

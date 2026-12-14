@@ -348,29 +348,44 @@ def _multiline_alts(text):
 # Text where `![` starts no image, within one line: an HTML comment (to its end or the line's) or an autolink.
 # The reader uses the same pattern (`literal_rx` in store.rs).
 _LITERAL_SPANS = re.compile(r"<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>", re.M)
+# Where one can start: found first, so a start inside inline code is skipped without matching to the line's end.
+_LITERAL_START = re.compile(r"<!--|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:")
 
 
 def _image_links(text):
     """Inline images in prose, as CommonMark reads them: not code, not an escaped `\\![`, not inside an
     autolink (`<https://x![a](b.png)>` is one link) and not after an HTML comment opened on the same line. The
-    reader (`literal_at` in store.rs) applies the same rules."""
-    spans = _LITERAL_SPANS.finditer(text)
-    span = next(spans, None)
-    for link in _prose_image_links(text):  # in order, so one pass over the spans
+    reader (`literal_at` in store.rs) applies the same rules. A comment or autolink that starts inside an inline
+    code span is code, not a literal span; the scan for one resumes at the next character."""
+    code = []  # inline code spans, in order, recorded by the scan before any link after them is yielded
+
+    def in_code(pos):
+        k = bisect.bisect_right(code, (pos, float("inf"))) - 1
+        return k >= 0 and code[k][0] <= pos < code[k][1]
+    # The next place a literal span may start, and its match once judged. A start is judged only when it lies
+    # before the current link: every code span before the link is known by then, so the verdict is final, and the
+    # full match (which can run to the line's end) is made at most once per start.
+    start, span = _LITERAL_START.search(text), None
+    for link in _prose_image_links(text, code):  # in order, so one pass over the starts
         at = link.start()
         slashes = 0
         while at - slashes > 0 and text[at - slashes - 1] == "\\":
             slashes += 1
         if slashes % 2:
             continue
-        while span and span.end() <= at:
-            span = next(spans, None)
-        if span and span.start() < at:
+        while start and start.start() < at:
+            if span is None and not in_code(start.start()):
+                span = _LITERAL_SPANS.match(text, start.start())
+            if span is not None and span.end() > at:
+                break  # the link is inside this literal span
+            resume = start.start() + 1 if span is None else max(span.end(), start.start() + 1)
+            start, span = _LITERAL_START.search(text, resume), None
+        if start and start.start() < at:
             continue
         yield link
 
 
-def _prose_image_links(text):
+def _prose_image_links(text, code=None):
     """Search prose only. Fences take precedence over inline backtick runs."""
     def prose(start, end):
         # Left to right, as CommonMark: an opening run honours a backslash escape (an odd run of backslashes takes
@@ -409,6 +424,8 @@ def _prose_image_links(text):
                 yield link
                 link = next(links, None)
             start = closes[run.start()]
+            if code is not None:
+                code.append((run.start(), start))
             while link and link.start() < start:
                 link = next(links, None)
         if link:
@@ -491,10 +508,13 @@ def _linked_images(snapshot, src, root, warnings):
     aliasing = []
     if warnings is not None:
         prose_at = {m.start() for m in links}
+        outside_code = {m.start() for m in _prose_image_links(text)}
         for m in _IMAGE.finditer(text):
             target = m[2] or m[3]
             if m.start() not in prose_at and not urlsplit(target).scheme and store.ext_lower(target) in store.IMAGE_EXTS:
-                warnings.append(f"Left image link {target} in {src.name} unchanged because it is inside code.")
+                where = ("is escaped or inside an HTML comment or autolink" if m.start() in outside_code
+                         else "is inside code")
+                warnings.append(f"Left image link {target} in {src.name} unchanged because it {where}.")
         for m in re.finditer(r"!\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*\]\[[^\]\n]*\]", text):
             warnings.append(f"Left reference-style image {m[0]} in {src.name} unchanged. docrag imports inline "
                             "image links only: write it as ![alt](file.png) to import the image.")

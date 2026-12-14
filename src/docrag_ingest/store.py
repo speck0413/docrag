@@ -298,17 +298,32 @@ def load_all_manifests(md_root: Path, *, depth: int = 4,
     out: dict[str, Meta] = {}
     try:
         root_abs = md_root.resolve(strict=True)
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        _confirmed_missing(md_root, exc)  # a misreported root must not hide every manifest
         return out
-    def failed(exc):
-        raise exc
+    # Every answer is confirmed: the ownership scan and the retirement of originals trust this to be complete.
+    folders = [root_abs]
+    for _ in range(depth):
+        folders = [sub for folder in folders for sub in _real_subfolders(folder)]
+    for d in folders:
+        out.update(cached[d] if cached and d in cached else read_manifest(d / "manifest.tsv", confirm=True))
+    return out
 
-    for d, dirs, files in walk(root_abs, onerror=failed):
-        if len(d.relative_to(root_abs).parts) != depth:
+
+def _real_subfolders(folder: Path) -> list[Path]:
+    """Visible subfolders in name order, not following links (as os.walk). A listed entry that then looks
+    missing is an error, never a skipped folder."""
+    out = []
+    for name in sorted(os.listdir(folder)):
+        if is_hidden(name):
             continue
-        dirs.clear()
-        if "manifest.tsv" in files:
-            out.update(cached[d] if cached and d in cached else read_manifest(d / "manifest.tsv"))
+        try:
+            mode = os.lstat(folder / name).st_mode
+        except FileNotFoundError as exc:
+            raise OSError(errno.EIO, f"{folder / name} was listed but then reported missing. Check that the "
+                                     "store's storage is reachable, then retry the command") from exc
+        if stat.S_ISDIR(mode):
+            out.append(folder / name)
     return out
 
 
@@ -450,6 +465,48 @@ def tool_manifests(tool: Path) -> dict[Path, dict[str, Meta]]:
             for folder in version_folders(tool)}
 
 
+def _maybe_present(path: Path) -> bool:
+    """After a "not found": whether the file may exist anyway (its folder lists it, or can't be listed)."""
+    try:
+        return path.name in os.listdir(path.parent)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _lookup(path: Path) -> os.stat_result | None:
+    """stat that never trusts a lone "not found" (a share can misreport one lookup): None only when a listing of
+    the parent agrees, or for a dangling link (absent to Path.exists too); a listed name that looks missing is
+    an error."""
+    try:
+        return os.stat(path)
+    except FileNotFoundError as exc:
+        try:
+            if stat.S_ISLNK(os.lstat(path).st_mode):
+                return None
+        except FileNotFoundError:
+            pass
+        _confirmed_missing(path, exc)
+        return None
+    except NotADirectoryError:
+        return None
+
+
+def _exists(path: Path) -> bool:
+    return _lookup(path) is not None
+
+
+def _is_dir(path: Path) -> bool:
+    found = _lookup(path)
+    return found is not None and stat.S_ISDIR(found.st_mode)
+
+
+def _is_file(path: Path) -> bool:
+    found = _lookup(path)
+    return found is not None and stat.S_ISREG(found.st_mode)
+
+
 def _journal_absent(pending: Path) -> bool:
     """Whether the journal is confirmed gone; any doubt keeps the stages it may need."""
     try:
@@ -465,7 +522,8 @@ def tool_rows(tool: Path) -> list[Meta]:
 def version_folder(tool: Path, version: str) -> Path:
     """Resolve the spelling under the writer lock before reserving the folder."""
     ver = norm_ver(version)
-    aliases = [d.name for d in tool.iterdir() if d.name.lower() == ver.lower() and d.is_dir()] if tool.is_dir() else []
+    # Confirmed lookups: a misreported alias would otherwise publish `va/` beside `vA/`.
+    aliases = [d.name for d in version_folders(tool) if d.name.lower() == ver.lower()]
     if len(aliases) > 1:
         raise ValueError("Duplicate version folders differ only by case. Reconcile them before writing.")
     folder = contained(tool, aliases[0] if aliases else ver)
@@ -477,7 +535,7 @@ def history(md: Path, raw: Path, category: str, vendor: str, tool: str) -> list[
     check_opts(IngestOpts(category, vendor, tool, "1"))
     md, raw = md.resolve(), raw.resolve()
     with Lock(md / ".ingest.lock"):
-        if (md / ".pending.json").exists():
+        if not _journal_absent(md / ".pending.json"):  # a misreported journal must not hide an unfinished publication
             check_format(md)
             recover(md, raw)
         root = contained(md, f"{category}/{vendor}/{tool}")
@@ -669,7 +727,8 @@ def check_format(md_root: Path) -> None:
     marker = contained(md_root, ".docrag-format")
     try:
         version = marker.read_bytes()
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        _confirmed_missing(marker, exc)  # never write the marker over one a share misreported
         atomic_write(marker, b"0.4.0\n")
         return
     if version != b"0.4.0\n":
@@ -764,8 +823,8 @@ def ownership(md: Path, raw: Path, *, claim: bool = False) -> None:
         for role, marker in markers.items():
             try:
                 values[role] = marker.read_bytes()
-            except FileNotFoundError:
-                pass
+            except FileNotFoundError as exc:
+                _confirmed_missing(marker, exc)  # a missing marker gets claimed: never over a misreported one
         expected = os.getenv("DOCRAG_EXPECTED_STORE_ID")
         if expected is not None:
             if not re.fullmatch("[0-9a-f]{32}", expected) or any(
@@ -773,7 +832,8 @@ def ownership(md: Path, raw: Path, *, claim: bool = False) -> None:
                 raise ValueError("Store ownership mismatch. Restore the expected storage mount and retry.")
         try:
             claim_data = json.loads(journal.read_bytes())
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
+            _confirmed_missing(journal, exc)
             claim_data = None
         if claim_data is not None:
             if (isinstance(claim_data, dict) and claim_data.get("roots") == paths
@@ -909,8 +969,9 @@ def readable_markdown(path: Path, row: Meta) -> bool:
 def graph_owners(md: Path) -> dict[str, list[str]]:
     """Read reserved document keys while holding the publication lock."""
     try:
-        owners = json.loads(contained(md, ".sharepoint_items.json").read_bytes())
-    except FileNotFoundError:
+        owners = json.loads((path := contained(md, ".sharepoint_items.json")).read_bytes())
+    except FileNotFoundError as exc:
+        _confirmed_missing(path, exc)  # a misreported file would drop every reservation
         return {}
     if not isinstance(owners, dict) or any(
         not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, str) and v for v in pair)
@@ -987,7 +1048,9 @@ class PublicationBatch:
     def generation(self):
         try:
             return (self.md / ".publication").read_bytes()
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
+            # A misreported marker would make a concurrent publication look like no change.
+            _confirmed_missing(self.md / ".publication", exc)
             return None
 
     def check(self):
@@ -1151,7 +1214,7 @@ def _ingest_once(md_root, raw_root, rel_name, data, o, convert, source_url, sour
                 except ValueError:
                     continue  # No compressed sibling can exist at this length.
             other = contained(md_root, key)
-            if key not in rows and other.is_file():
+            if key not in rows and _is_file(other):  # a missed unmanifested file would be overwritten unarchived
                 matches.append(Meta(key, raw_sha256=file_hash(other)))
         if len(matches) > 1:
             raise ValueError("Both compression forms exist. Reconcile the duplicate entries first.")
@@ -1161,7 +1224,7 @@ def _ingest_once(md_root, raw_root, rel_name, data, o, convert, source_url, sour
             prior = contained(md_root, matches[0].md_path)
             if prior.exists() and not prior.is_file():
                 raise ValueError(f"Destination collision at {prior}. Move the directory first.")
-        if (convert_body or (matches and matches[0].docling_version)) and assets.exists():
+        if (convert_body or (matches and matches[0].docling_version)) and _exists(assets):
             if (assets.is_symlink() or not assets.is_dir() or not matches or not matches[0].docling_version
                     or any(f.is_symlink() or not f.is_file() or not re.fullmatch(r"fig_\d{3,}\.png", f.name)
                            for f in assets.iterdir())):
@@ -1288,7 +1351,7 @@ def _ingest_once(md_root, raw_root, rel_name, data, o, convert, source_url, sour
             figures = convert_body or bool(old and old.docling_version)
             plan = dict(stage=stage.relative_to(md_root).as_posix(),
                         row=vars(row), old=vars(old) if old else None, figures=figures,
-                        had_assets=figures and assets.exists(),
+                        had_assets=figures and _exists(assets),
                         figure_set=figure_set(stage / assets.name) if figures else "")
             if registration:
                 registration.unlink()
@@ -1592,7 +1655,7 @@ def _untouched(md_root, plan, row):
         if not (stage / ".doc").is_file():
             return False
         if plan["figures"]:
-            if (stage / ".old-assets").exists():
+            if _exists(stage / ".old-assets"):
                 return False
             staged = stage / (assets_stem(row.md_path) + "_assets")
             if not staged.is_dir() and plan.get("figure_set") != figure_set(staged):
@@ -1766,8 +1829,8 @@ def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
 
 def figure_set(folder: Path) -> str:
     """One digest for the figures in a folder (names and bytes); an absent folder is the empty set."""
-    files = sorted(folder.iterdir()) if folder.is_dir() else []
-    return sha256_hex("".join(f"{f.name}:{file_hash(f)}\n" for f in files if f.is_file()).encode())
+    files = sorted(folder.iterdir()) if _is_dir(folder) else []
+    return sha256_hex("".join(f"{f.name}:{file_hash(f)}\n" for f in files if _is_file(f)).encode())
 
 
 def keep_imported_figures(md_root: Path, raw_root: Path, rel_name: str, old: Meta, assets: Path, new: Path,
@@ -1776,7 +1839,7 @@ def keep_imported_figures(md_root: Path, raw_root: Path, rel_name: str, old: Met
     needs --replace, which first archives every old figure beside the archived original. A published figure that
     is gone from disk (the stored Markdown still links it) can't be compared, so supplying it again counts as a
     change too."""
-    present = sorted(assets.iterdir()) if assets.is_dir() else []
+    present = sorted(assets.iterdir()) if _is_dir(assets) else []  # a missed folder would go unarchived
     changed = {f.name for f in present if not (new / f.name).is_file() or file_hash(new / f.name) != file_hash(f)}
     try:
         text = read_text_maybe_zst(contained(md_root, old.md_path), old)  # verified against its checksum
@@ -1861,6 +1924,8 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
             except UnicodeDecodeError:
                 raise ValueError(f"Invalid stage owner in {stage}. Stop writers and check the stage before retrying.") from None
             except FileNotFoundError:
+                if _maybe_present(stage / ".batch"):
+                    continue  # a share misreported it: the owner can't be established, so keep the stage
                 leader = stage.relative_to(md).as_posix()
             except OSError:
                 continue
@@ -1874,7 +1939,9 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
                 with marker.open("r+b") as file:
                     _lock_file(file)
             except FileNotFoundError:
-                pass  # Older stages and writers killed between mkdir and lock.
+                if _maybe_present(marker):
+                    continue  # a share misreported the lock: a live writer may hold it
+                # Older stages and writers killed between mkdir and lock.
             except OSError:
                 continue  # Busy, or ownership could not be established.
             try:
