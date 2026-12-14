@@ -91,6 +91,8 @@ jobs:
           dnf -y install git gcc gcc-c++ make pkgconf-pkg-config openssl-devel python3.12 python3.12-pip tar zstd findutils which binutils diffutils procps-ng xz
           ln -sf /usr/bin/python3.12 /usr/local/bin/python
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # The image sets no PATH, so the runner would drop the system directories once an action adds to PATH.
+          printf '%s\n' /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin >> "$GITHUB_PATH"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
