@@ -24,7 +24,7 @@ import sys
 import time
 from contextvars import ContextVar
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -1582,6 +1582,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
         entries = [_validate_plan(plan) for plan in plans]
     except FileNotFoundError as exc:
         _confirmed_missing(pending, exc)  # a transient miss must not let cleanup remove journalled stages
+        _sweep_unused(md_root, raw_root, None, [])
         return
     except (ValueError, TypeError, KeyError) as exc:
         raise ValueError("Invalid md/.pending.json. Stop writers and restore the journal from backup before retrying.") from exc
@@ -1710,6 +1711,9 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                               f"Check the archive and remove the unused original manually. {exc}", file=sys.stderr)
     if hold_all:
         waiting, stages = list(plans), []
+    elif dropped:
+        # Recorded before the journal changes, so a crash after it still leads a later recovery to them.
+        _note_unused(md_root, dropped)
     atomic_write(md_root / ".publication", secrets.token_hex(16).encode())
     if waiting:
         if len(waiting) != len(plans):
@@ -1719,20 +1723,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
     if dropped and not hold_all:
         # Only now that the journal no longer names them: a rolled-back plan's original is removed unless a row or
         # a still-journalled plan uses it (a failure before this point leaves every original its replay needs).
-        try:
-            referenced = {Path(m.raw_path) for m in load_all_manifests(md_root, cached=manifests).values()}
-        except (ValueError, OSError) as error:
-            print(f"Cannot verify all references, so unused originals stay in raw/. Check the manifests. {error}",
-                  file=sys.stderr)
-        else:
-            referenced |= {Path(p["row"]["raw_path"]) for p in waiting}
-            for row in dropped:
-                if row.raw_path and Path(row.raw_path) not in referenced:
-                    try:
-                        _remove_unpublished_raw(raw_root, row)
-                    except OSError as exc:
-                        print(f"Warning: Cannot remove the unused original {row.raw_path}. Remove it manually. "
-                              f"{exc}", file=sys.stderr)
+        _sweep_unused(md_root, raw_root, manifests, waiting)
     for stage in stages:
         shutil.rmtree(stage, ignore_errors=True)
     if waiting:
@@ -2001,6 +1992,56 @@ def prepare_archive(stack: ExitStack, raw_root: Path, old: Meta) -> tuple[Path, 
     elif not original.is_file():
         raise FileNotFoundError(errno.ENOENT, "Missing original. Restore it from backup before replacing.", original)
     return stack.enter_context(staged_write(dest, source, old.raw_sha256)), dest
+
+
+UNUSED_ORIGINALS = ".unused-originals.json"
+
+
+def _note_unused(md_root: Path, rows: list[Meta]) -> None:
+    """Add rolled-back plans' rows to md/.unused-originals.json before the journal stops naming them."""
+    path = md_root / UNUSED_ORIGINALS
+    listed = []
+    try:
+        listed = json.loads(path.read_bytes())
+    except FileNotFoundError as exc:
+        _confirmed_missing(path, exc)
+    listed += [asdict(row) for row in rows if asdict(row) not in listed]
+    atomic_write(path, json.dumps(listed).encode())
+
+
+def _sweep_unused(md_root: Path, raw_root: Path, manifests, waiting) -> None:
+    """Remove the originals listed in md/.unused-originals.json that no row and no journalled plan uses, then the
+    list. Called under the writer lock once the journal is settled."""
+    path = md_root / UNUSED_ORIGINALS
+    try:
+        rows = [Meta(**row) for row in json.loads(path.read_bytes())]
+    except FileNotFoundError as exc:
+        _confirmed_missing(path, exc)
+        return
+    except (ValueError, TypeError) as exc:
+        print(f"Warning: Cannot read {path}, so unused originals stay in raw/. Remove the file once checked. {exc}",
+              file=sys.stderr)
+        return
+    try:
+        referenced = {Path(m.raw_path) for m in load_all_manifests(md_root, cached=manifests).values()}
+    except (ValueError, OSError) as error:
+        print(f"Cannot verify all references, so unused originals stay in raw/. Check the manifests. {error}",
+              file=sys.stderr)
+        return
+    referenced |= {Path(p["row"]["raw_path"]) for p in waiting}
+    kept = []
+    for row in rows:
+        if row.raw_path and Path(row.raw_path) not in referenced:
+            try:
+                _remove_unpublished_raw(raw_root, row)
+            except OSError as exc:
+                kept.append(asdict(row))
+                print(f"Warning: Cannot remove the unused original {row.raw_path}. The next write retries. {exc}",
+                      file=sys.stderr)
+    if kept:
+        atomic_write(path, json.dumps(kept).encode())
+    else:
+        path.unlink()
 
 
 def _remove_unpublished_raw(raw_root: Path, row: Meta) -> None:

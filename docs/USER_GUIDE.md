@@ -234,7 +234,10 @@ a new file with `docrag original docs/acme/widget/v1/manual.md --out manual.pdf`
 Add `--page 4` and use `--out page.png` for a drawing or table on page 4.
 Grep shows [p.N] for hits following source page markers. Pages start at 1.
 Request one page per call. MCP `original` takes `path` and optional integer
-`page`. It returns a PNG for a page or an embedded file up to 1 MiB.
+`page`. With a remote source, MCP always lists `original` (and `search`), because
+listing tools never waits on the network. If the server doesn't allow originals,
+a call answers "Original unavailable. Use the Markdown citation instead."
+Otherwise it returns a PNG for a page or an embedded file up to 1 MiB.
 HTTP GET `/v1/original?path=docs/acme/widget/v1/manual.md&page=4` returns
 a PNG. Omit page for the bytes. X-Docrag-Name gives the percent-encoded
 source name. The server limits original files to 128 MiB.

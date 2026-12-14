@@ -1273,6 +1273,18 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             if col > 0 && body.len() >= col && body.as_bytes()[..col].iter().all(|&b| b == b' ') { &body[col..] } else { body }
         };
         let inner = from(list_col);
+        let fence_at = |text: &str| {
+            fence
+                .captures(text)
+                .map(|c| c.get(1).unwrap())
+                .filter(|m| !m.as_str().starts_with('`') || !text[m.end()..].contains('`'))
+                .map(|m| (m.as_str().chars().next().unwrap(), m.as_str().len()))
+        };
+        // a fence opens here, read from the open item's column, or on the item's own line (`10. ~~~`) from its column
+        let opened = fence_at(inner).map(|f| (f, body.len() - inner.len(), false)).or_else(|| {
+            let col = if item { content_column(body) } else { 0 };
+            (item && col <= body.len()).then(|| fence_at(&body[col..]).map(|f| (f, col, true))).flatten()
+        });
         if let Some((ch, n, d, col)) = closing {
             let fenced = from(col);
             let rest = fenced.trim_start_matches(' ');
@@ -1289,14 +1301,13 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             mask[offset..end].fill(true);
             start = end;
             in_code = true;
-        } else if let Some(open) = fence
-            .captures(inner)
-            .map(|c| c.get(1).unwrap())
-            .filter(|m| !m.as_str().starts_with('`') || !inner[m.end()..].contains('`'))
-        {
+        } else if let Some(((ch, n), col, on_marker)) = opened {
+            if on_marker {
+                list_col = col;
+            }
             prose(&mut mask, start, offset);
             mask[offset..end].fill(true);
-            closing = Some((open.as_str().chars().next().unwrap(), open.as_str().len(), depth, body.len() - inner.len()));
+            closing = Some((ch, n, depth, col));
             if indent(body) < list_col {
                 list_col = 0; // a fence left of the list item's content ends the list
             }

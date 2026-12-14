@@ -489,8 +489,10 @@ def _prose_image_links(text, code=None):
         thematic = not closing and bool(_RULE.fullmatch(bare))
         rule = thematic or (not closing and not blank_before and bool(_SETEXT.fullmatch(bare)))
         item = not rule and bool(_LIST_ITEM.match(body))
-        # inside a list item, fences are read from its content column
+        # inside a list item, fences are read from its content column; one can also start on the item's own line
+        # (`10. ~~~`), read from that item's column
         inner = body[list_col:] if list_col and body[:list_col] == " " * list_col else body
+        marker_fence = item and _FENCE.match(body.rstrip("\r\n")[_content_column(body):])
         if closing:
             if depth == fence_depth and closing.fullmatch(
                     body[fence_strip:] if body[:fence_strip] == " " * fence_strip else body):
@@ -502,9 +504,11 @@ def _prose_image_links(text, code=None):
             yield from prose(start, offset)
             start = end
             in_code = True
-        elif opening := _FENCE.match(inner):
+        elif opening := (_FENCE.match(inner) or marker_fence):
+            if opening is marker_fence:
+                list_col = _content_column(body)
             yield from prose(start, offset)
-            fence_depth, fence_strip = depth, len(body) - len(inner)
+            fence_depth, fence_strip = depth, list_col if opening is marker_fence else len(body) - len(inner)
             if _indent(body) < list_col:
                 list_col = 0  # a fence left of the list item's content ends the list
             closing = re.compile(rf" {{0,3}}{opening[1][0]}{{{len(opening[1])},}}[ \t\r\n]*")

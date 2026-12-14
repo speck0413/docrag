@@ -177,8 +177,8 @@ project. See `docs/DEPLOYMENT.md`.
   1,760 lines of the RP2350 datasheet). The release code changes only rarer Markdown cases: grep over every line of
   every document, all versions, in both benchmark stores gives the same output from `aa070fbe…` and from
   the final 0.4.0 reader built locally (`9a5595ea…`) on all but one of about 557,000 lines: a caption between two
-  RP2350 figures (p.968) that the old reader cited to the wrong figure now names none. The council 32 reader
-  (`78874cb6…`) gives the same output as `9a5595ea…` on every image, figure, table, rule and backtick line of
+  RP2350 figures (p.968) that the old reader cited to the wrong figure now names none. The council 33 reader
+  (`a8e48ba4…`) gives the same output as `9a5595ea…` on every image, figure, table, rule and backtick line of
   both stores (about 101,000 lines, 934 figure citations). The plain-tools and no-tools runs used the same runner and instructions and don't run docrag
   code; they come from the earlier run (`eval/benchmark_v0.4_native_plain.json`,
   `eval/benchmark_v0.4_heldout_plain.json`, and the plain-tools rows of `eval/benchmark_v0.4_hard.json`). The

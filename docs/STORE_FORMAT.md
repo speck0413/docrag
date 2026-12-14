@@ -174,7 +174,7 @@ conversions on the next ingest to establish their checksums.
   `*`, `-` or `_`, spaces allowed between them, such as `***` or `- - -`) or a setext underline (any run of
   `-` or `=` under a paragraph line, such as `--`). A thematic break is never a list item. A thematic break
   or code fence that starts left of the open list item's content column (2 for `- x`, 3 for `1. x`, 4 for
-  `10. x` or `-   x`) ends the list, and a fence inside a list item is read from that column, so an indented line after it is code; so is an indented line right after a
+  `10. x` or `-   x`) ends the list, and a fence inside a list item, including one on the marker's own line (`10. ~~~`), is read from that column, so an indented line after it is code; so is an indented line right after a
   closing code fence. Writer and reader scan the same way. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
@@ -239,6 +239,10 @@ Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
   If a document rename fails, restore its previous figures and omit that plan from publication; if
   restoring them fails too, keep the plan journalled.
   A private stage and `md/.pending.json` allow the next add with the same roots to finish interrupted publication.
+  When recovery rolls back a plan, it first lists that plan's new original in `md/.unused-originals.json`
+  (a JSON list of manifest rows). Then it updates the journal. After that, and again at the start of every later
+  recovery, it removes each listed original that no manifest row and no journalled plan uses, then the list.
+  Readers ignore the file.
   The journal uses store-relative paths. Replay checks the published original against the recorded
   SHA-256 so hosts can mount the same share at different paths.
   Fix reported storage errors and retry. Do not delete pending stages. After stopping all writers on all hosts,

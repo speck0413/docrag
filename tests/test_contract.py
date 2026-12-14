@@ -3065,14 +3065,17 @@ def test_examples_after_a_nearly_flush_rule_or_a_closing_fence_stay_code(tmp_pat
     # council 32: a fence at the item's content column is a fence inside the item
     (src / "g.md").write_text("10. item\n\n    ~~~\n    ![one](one.png) ITEMFENCE\n    ~~~\n")
     (src / "h.md").write_text("-   item\n\n    ```\n    ![one](one.png) WIDEFENCE\n    ```\n")
+    # council 33: a fence can open on the list marker's own line
+    (src / "i.md").write_text("10. ~~~\n    ![one](one.png) MARKERFENCE\n    ~~~\n")
     work = write_cfg(tmp_path / "work", md=md)
     assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
                      "--tool", "t", "--version", "1", "--no-index"]) == 0
     assert [p.parent.name for p in md.rglob("fig_*.png")] == ["c_assets"]
-    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE|ITEMFENCE"], work,
+    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE|ITEMFENCE|MARKERFENCE"], work,
                    env).stdout.splitlines()
     assert "[figure:" in next(line for line in found if "INLIST" in line)
-    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE", "ORDERED", "TENRULE", "WIDE", "ITEMFENCE", "WIDEFENCE"):
+    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE", "ORDERED", "TENRULE", "WIDE", "ITEMFENCE", "WIDEFENCE",
+                 "MARKERFENCE"):
         line = next(line for line in found if word in line)
         assert "[figure:" not in line, line
 
@@ -3256,6 +3259,59 @@ def test_a_rolled_back_plan_keeps_its_original_until_the_journal_drops_it(tmp_pa
     assert not (md / ".pending.json").exists() and len(rows) == 1 and len(originals()) == 1
     assert (tmp_path / next(iter(rows.values())).raw_path).is_file()
     assert docrag(["ls", "docs"], work, env).returncode == 0
+
+
+@pytest.mark.parametrize("fault", ["crash", "interrupt"])
+def test_a_rolled_back_plans_original_never_outlives_a_crash(tmp_path, env, monkeypatch, fault):
+    """Council 33: a rolled-back plan's original is listed in md/.unused-originals.json before the journal changes.
+    A crash right after the journal update, or an interrupt at the token write, leaves the list (or the journal)
+    behind, and the next recovery removes the unused original. No row ever lacks its original."""
+    from docrag_ingest import cli, store
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    (src / "x.md").write_text("first\n\n![Fig](p.png)\n")
+    (src / "p.png").write_bytes(png_bytes(0))
+    work = write_cfg(tmp_path / "work", md=md)
+    cfg = ["--config", str(work / "docrag.toml")]
+    replace, write, sweep = os.replace, store.atomic_write, getattr(store, "_sweep_unused", None)
+    fail = {"assets": True, "late": True}
+
+    def rename(a, b, *args, **kwargs):
+        if fail["assets"] and Path(a).name.endswith("_assets") and Path(b).name.endswith("_assets"):
+            fail["assets"] = False
+            raise OSError(errno.EIO, "I/O error before the rename")
+        return replace(a, b, *args, **kwargs)
+
+    def token(path, *args, **kwargs):
+        if fault == "interrupt" and fail["late"] and Path(path).name == ".publication":
+            fail["late"] = False
+            raise KeyboardInterrupt
+        return write(path, *args, **kwargs)
+
+    def died(*args, **kwargs):  # the process stops right after the journal update
+        if fault == "crash" and fail["late"] and not (md / ".pending.json").exists():
+            fail["late"] = False
+            return None
+        return sweep(*args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", rename)
+    monkeypatch.setattr(store, "atomic_write", token)
+    monkeypatch.setattr(store, "_sweep_unused", died, raising=False)
+    try:
+        assert cli.main([*cfg, "add", str(src), "--category", "docs", "--vendor", "v", "--tool", "t",
+                         "--version", "1", "--no-index"]) != 0
+    except KeyboardInterrupt:
+        pass
+    monkeypatch.undo()
+    for row in store.load_all_manifests(md).values():
+        assert (tmp_path / row.raw_path).is_file()
+    assert cli.main([*cfg, "clean-stages"]) == 0
+    rows = store.load_all_manifests(md)
+    assert sorted(p.name for p in (tmp_path / "raw").rglob("x.md")) == ["x.md"] * len(rows)
+    assert not (md / ".unused-originals.json").exists() and not (md / ".pending.json").exists()
+    listing = docrag(["ls"], work, env)
+    assert listing.returncode == 0, listing.stderr
 
 
 def test_two_documents_never_share_a_figure_folder(tmp_path, capsys):
