@@ -138,34 +138,37 @@ path, which agents then cited. The run above told the agent about the shell rule
 store path beside the local file.
 
 ## The converters: Docling and docmill
-docmill 0.3.0 rc1 was tested as the experimental `converter = "docmill"` in two builds: default (`258c288d…`) and full
-(`3f1aaa09…`, with drawing support). Each build converted the whole corpus, and the same docrag binary as the Docling
-results above (`aa070fbe…`) served it over MCP. The suites are the same, with figure names mapped to each store. The
+docmill 0.3.0 release candidate 2 was tested as the experimental `converter = "docmill"` in two builds: default
+(`901ed0ad…`, run with `DOCMILL_MODELS` set so it does OCR) and full (`528ce8c6…`, layout and OCR models built in).
+Each build converted the whole corpus. The same docrag binary as the Docling results above (`aa070fbe…`) served each
+store over MCP, with this release's writer. The suites are the same, with figure names mapped to each store. The
 result files stay outside the repository, beside the docmill stores that regrading needs.
 
 | Suite (MCP) | Haiku: Docling / default / full | Sonnet: Docling / default / full |
 |---|---|---|
-| Main | 89% / 94% / 93% | 94% / 94% / 93% |
-| Held-out | 100% / 100% / 94% | 100% / 100% / 100% |
-| Hard | 96% / 95% / 94% | 96% / 99% / 95% |
-| Contradictions found (of 18) | 15 / 14 / 13 | 15 / 17 / 15 |
-| Cost per question, main | $0.0025 / $0.0031 / $0.0028 | $0.0251 / $0.0232 / $0.0267 |
+| Main | 89% / 90% / 92% | 94% / 94% / 94% |
+| Held-out | 100% / 94% / 97% | 100% / 94% / 100% |
+| Hard | 96% / 96% / 95% | 96% / 100% / 98% |
+| Contradictions found (of 18) | 15 / 15 / 14 | 15 / 18 / 16 |
+| Cost per question, main | $0.0025 / $0.0031 / $0.0030 | $0.0251 / $0.0225 / $0.0239 |
 
-- **Answers:** both builds are within run-to-run noise of Docling. Every hard-suite trap hit, on both builds, was
-  Haiku answering "the documents agree" on H1. The one held-out miss was a single Haiku run citing a different page.
-- **Speed:** on the docmill re-evaluation kit, the default build converts about 81× faster than Docling and the full
-  build about 12× faster.
-- **Fixed since the last pilot:** CJK text, Latin-1 HTML, dropped first letters, split table columns, most ruled
-  tables, the TPS22916 package drawing, and PHP-page parity with Docling.
-- **Still wrong:**
-  - Code listings become two-column tables (line number and code). The RP2040 datasheet keeps 40 (default) or 45
-    (full) of Docling's 222 code blocks; the earlier docmill builds kept them. No suite question asks about a listing, so the scores above do not show this.
-  - One RP2040 table (p.142) is fragmented.
-  - The ADS1115 pin-1 hatching renders as dot stipple.
-  - There is no OCR. Scanned pages are marked as having no text layer, but are not transcribed.
+- **Answers:** both builds are within run-to-run noise of Docling. The hard-suite trap hits were Haiku answering
+  "the documents agree" on H1, as on Docling. The held-out misses were single runs on the ADS1115 pin-1 drawing,
+  which docmill renders with dot stipple where the PDF has hatching.
+- **Speed:** on the docmill re-evaluation kit, the default build converts the 232-file battery about 36× faster
+  than Docling and the full build about 10× faster (the kit shared the machine with a Rust build, so treat these
+  as lower bounds). The two RP2040/RP2350 datasheets convert 97× and 11× faster.
+- **New in rc2:** OCR of scanned pages and of words in raster figures (the scanned C83472 catalog went from 91 to
+  about 10,000 words), and code listings as code blocks again (RP2040: 214 default and 219 full of Docling's 222).
+  The rc1 table cells, CJK text, Latin-1 HTML and PHP-page fixes hold.
+- **Fixed in docrag while testing:** docling-core printed docmill's private `docmill__*` metadata into the
+  Markdown (about 500 stray `[2]` and `True` lines per store, rc1 included); the writer now drops it. OCR words in a
+  scanned figure are listed as `> [text in figure, read by OCR: …]`.
+- **Still wrong:** one RP2040 table (p.142) is fragmented, the pin-1 hatching renders as stipple, and speaker notes
+  need docmill's `--speaker-notes`, which docrag doesn't pass.
 
-Docling stays the default: docmill's answers match it, but the code-listing loss and the missing OCR are real gaps.
-See `docs/DEPLOYMENT.md`.
+Docling stays the default. docmill matches it on answers and is much faster, but it is a young, unpublished
+project. See `docs/DEPLOYMENT.md`.
 
 ## Setup
 - **Code under test.** The docrag binary is recorded by SHA-256 (`docrag_sha256`) in each result file. The docrag
