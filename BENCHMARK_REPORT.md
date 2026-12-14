@@ -174,9 +174,9 @@ project. See `docs/DEPLOYMENT.md`.
 - **Code under test.** The docrag binary is recorded by SHA-256 (`docrag_sha256`) in each result file. The docrag
   (MCP) runs of all three suites used binary `aa070fbe…` (code tree `ea6f798d…`), re-run after the reader change
   that corrected grep's page citations after a stray backtick (the binary before it cited the wrong page on about
-  1,760 lines of the RP2350 datasheet). The release binary (`f701ecad…`) changes only rarer Markdown cases: grep over
-  every line of every document, all versions, in both benchmark stores gives byte-identical output with both
-  binaries. The plain-tools and no-tools runs used the same runner and instructions and don't run docrag
+  1,760 lines of the RP2350 datasheet). The release code changes only rarer Markdown cases: grep over every line of
+  every document, all versions, in both benchmark stores gives byte-identical output from `aa070fbe…` and from
+  the final 0.4.0 reader built locally (`e7c283fe…`). The plain-tools and no-tools runs used the same runner and instructions and don't run docrag
   code; they come from the earlier run (`eval/benchmark_v0.4_native_plain.json`,
   `eval/benchmark_v0.4_heldout_plain.json`, and the plain-tools rows of `eval/benchmark_v0.4_hard.json`). The
   skill text is unchanged. Every result file records the
