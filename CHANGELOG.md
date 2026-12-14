@@ -23,8 +23,13 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   copied installs, gives IT the system unit's text instead of a file to copy, treats a failed user-service
   registration as a failure, and restores the previous writer if an upgrade fails. The writer wrapper refuses to
   run without `env.sh`, keeps a configuration passed to it (so `docrag --config … ingest` limits hold), and
-  refuses to run from a copied install, as does `start.sh`. Every writer upgrade builds a fresh venv and
-  keeps the working one until it succeeds.
+  refuses to run from a copied install, as does `start.sh`. Upgrades are all or nothing: the new reader and a
+  fresh writer venv are staged and switched over together, and a failure or interrupt leaves the previous
+  version in place. `env.sh` only fills in values the caller hasn't set, so a writer job keeps the temporary
+  folder docrag gives it (timeout cleanup works). IT gets the system unit's text in its first request, and
+  `--check` exits 1 while anything is missing. `--docmill` installs note that docmill is for evaluation.
+- `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
+  writer's limits always match the reader's.
 
 ## 0.4.0
 

@@ -130,6 +130,9 @@ if [ "$reader_only" = 0 ]; then
       python=$(command -v "$candidate"); break
     fi
   done
+  case "$python" in "$HOME"/*)
+    notes+=("The writer will use $python, which is under your home folder. If that Python is upgraded or removed, the writer stops working; the system Python (for example /usr/bin/python3.12) is safer.") ;;
+  esac
   if [ -z "$python" ]; then
     if command -v dnf >/dev/null 2>&1; then
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest)." "sudo dnf install -y python3.12"
@@ -137,7 +140,8 @@ if [ "$reader_only" = 0 ]; then
       if python3 -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
         need "Python's venv module for the writer (docrag-ingest)." "sudo apt-get install -y python3-venv"
       else
-        need "Python 3.11 to 3.13 with venv for the writer (docrag-ingest). This system's python3 is too old (Ubuntu 22.04 has 3.10); IT needs to add a newer Python, for example python3.11 and python3.11-venv."
+        need "Python 3.11 to 3.13 with venv for the writer (docrag-ingest). This system's python3 is too old (Ubuntu 22.04 has 3.10)." \
+          "sudo add-apt-repository -y ppa:deadsnakes/ppa && sudo apt-get install -y python3.11 python3.11-venv"
       fi
     else
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Install it with your package manager."
@@ -208,8 +212,9 @@ if [ "$service" = user ]; then
     it+=("sudo loginctl enable-linger $me")
     notes+=("Until IT enables lingering for $me, the service stops when $me logs out and doesn't start at boot.")
   fi
-elif [ ${#missing[@]} -eq 0 ] && [ "$(unit_text)" != "$(cat /etc/systemd/system/docrag.service 2>/dev/null)" ]; then
-  # IT writes the unit from this text, not from a file $me can change: it runs as $me, never root.
+elif [ "$(unit_text)" != "$(cat /etc/systemd/system/docrag.service 2>/dev/null)" ]; then
+  # IT writes the unit from this text, not from a file $me can change: it runs as $me, never root. It needs
+  # nothing from the install, so it can go in the same request as the prerequisites.
   it+=("sudo tee /etc/systemd/system/docrag.service > /dev/null <<'UNIT'
 $(unit_text)
 UNIT"
@@ -236,6 +241,9 @@ if [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
 elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 3 GB from pypi.org, files.pythonhosted.org and download.pytorch.org, and the first conversion downloads models from huggingface.co. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
 fi
+if [ -n "$docmill" ]; then
+  notes+=("docmill is for evaluation: it has not yet passed the benchmark against Docling, and re-converting a store with Docling later can move citations.")
+fi
 if [ -n "$docmill" ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^converter = "docmill"' "$folder/docrag.toml"; then
   notes+=("Your docrag.toml is kept as it is. To convert with docmill, set converter = \"docmill\" and docmill_binary = \"$docmill\" in it, above [paths].")
 fi
@@ -260,7 +268,7 @@ if [ "$check" = 1 ]; then
   report
   rest=(); for a in "${args[@]}"; do [ "$a" = --check ] || rest+=("$a"); done
   printf '\nNothing was changed (--check). To install, run: %s %s\n' "$0" "${rest[*]}"
-  exit 0
+  [ ${#missing[@]} -eq 0 ] && exit 0 || exit 1  # --check never goes on to install
 fi
 if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ -z "$python" ]; }; then
   report
@@ -284,11 +292,13 @@ keep() {  # write a file only if it isn't there, so later edits survive upgrades
 
 keep "$folder/env.sh" 0600 <<EOF
 # Environment for the docrag service and for bin/docrag-ingest. Edit freely; install.sh keeps it.
-export DOCRAG_CONFIG="$folder/docrag.toml"
+# Each line only fills in a value the caller hasn't set, so a job's own configuration and temporary
+# folder (docrag passes both to the writer) always win.
+export DOCRAG_CONFIG="\${DOCRAG_CONFIG:-$folder/docrag.toml}"
 export PATH="$folder/bin:\$PATH"
-export TMPDIR="$folder/tmp"                       # uploads and archives are unpacked here
-export XDG_CACHE_HOME="$folder/cache"             # Docling's models download here
-export FASTEMBED_CACHE_PATH="$folder/cache/fastembed"  # the search model
+export TMPDIR="\${TMPDIR:-$folder/tmp}"                # uploads and archives are unpacked here
+export XDG_CACHE_HOME="\${XDG_CACHE_HOME:-$folder/cache}"  # Docling's models download here
+export FASTEMBED_CACHE_PATH="\${FASTEMBED_CACHE_PATH:-$folder/cache/fastembed}"  # the search model
 # export HTTPS_PROXY=http://proxy.example:8080
 umask 027                                         # converted documents stay as private as the folder
 EOF
@@ -325,15 +335,27 @@ raw_dir = "store/raw"
 archive_dir = "store/archive"
 EOF
 
+# --- Programs: one all-or-nothing step -----------------------------------------------------
+# Everything new is staged beside what is installed, then switched over at the end. Any failure or
+# interrupt before that puts the previous writer back and leaves the previous reader untouched.
+venv="$folder/venv"
+done_mark=".docrag-complete"
+if [ -d "$folder/venv.old" ]; then  # an earlier run stopped part-way: keep the writer that finished installing
+  if [ -f "$venv/$done_mark" ]; then rm -rf "$folder/venv.old"; else rm -rf "$venv"; mv "$folder/venv.old" "$venv"; fi
+fi
+rm -f "$folder/bin/"*.new
+rollback() {
+  trap - ERR INT TERM
+  rm -f "$folder/bin/"*.new
+  if [ -d "$folder/venv.old" ]; then rm -rf "$venv"; mv "$folder/venv.old" "$venv"; fi
+  echo "install.sh: the install did not finish; the previous version is still in place." >&2
+  exit 1
+}
+trap rollback ERR INT TERM
+cp "$bundle/docrag" "$folder/bin/docrag.new" && chmod 0755 "$folder/bin/docrag.new"
+[ "$glibc_bundle" = 0 ] || cp "$bundle/libonnxruntime.so.1" "$folder/bin/libonnxruntime.so.1.new"
 if [ "$reader_only" = 0 ] && [ -n "$python" ]; then
-  venv="$folder/venv"
-  if [ -d "$folder/venv.old" ]; then  # an earlier run stopped part-way: keep whichever writer is complete
-    if [ -x "$venv/bin/docrag-ingest" ]; then rm -rf "$folder/venv.old"; else rm -rf "$venv"; mv "$folder/venv.old" "$venv"; fi
-  fi
-  if [ -e "$venv" ]; then
-    mv "$venv" "$folder/venv.old"  # the working writer, kept until the new one installs
-    trap 'rm -rf "$venv"; mv "$folder/venv.old" "$venv"; echo "install.sh: the writer install failed; the previous writer is back in place." >&2' ERR
-  fi
+  [ ! -e "$venv" ] || mv "$venv" "$folder/venv.old"  # the working writer, kept until the switch-over
   "$python" -m venv "$venv"
   export PIP_CACHE_DIR="$folder/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1 TMPDIR="$folder/tmp"
   if [ -n "$docmill" ]; then
@@ -362,7 +384,8 @@ PY
       --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
     "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel}[search]"
   fi
-  cat > "$folder/bin/docrag-ingest" <<EOF
+  touch "$venv/$done_mark"
+  cat > "$folder/bin/docrag-ingest.new" <<EOF
 #!/usr/bin/env bash
 # Runs the writer with the same environment as the service. A configuration passed in (docrag ingest --config,
 # or DOCRAG_CONFIG) is kept; otherwise env.sh names this install's own. Without env.sh it would not know its store.
@@ -376,20 +399,22 @@ if [ ! -r "$folder/env.sh" ]; then
   echo "docrag-ingest: $folder/env.sh is missing, so the writer can't tell which store is its own. Run install.sh again to restore it." >&2
   exit 1
 fi
-given=\${DOCRAG_CONFIG:-}
+# Keep what the caller set: docrag passes the job's configuration and a private temporary folder.
+given_config=\${DOCRAG_CONFIG:-} given_tmp=\${TMPDIR:-}
 . "$folder/env.sh"
-[ -z "\$given" ] || export DOCRAG_CONFIG="\$given"
+[ -z "\$given_config" ] || export DOCRAG_CONFIG="\$given_config"
+[ -z "\$given_tmp" ] || export TMPDIR="\$given_tmp"
 [ -n "\${DOCRAG_CONFIG:-}" ] || { echo "docrag-ingest: set DOCRAG_CONFIG in $folder/env.sh." >&2; exit 1; }
 exec "$folder/venv/bin/docrag-ingest" "\$@"
 EOF
-  chmod 0755 "$folder/bin/docrag-ingest"
-  trap - ERR
-  rm -rf "$folder/venv.old"
+  chmod 0755 "$folder/bin/docrag-ingest.new"
 fi
-
-# The reader goes in last, so a failed writer install leaves the previous version whole.
-[ "$glibc_bundle" = 0 ] || install -m 0644 "$bundle/libonnxruntime.so.1" "$folder/bin/libonnxruntime.so.1"
-install -m 0755 "$bundle/docrag" "$folder/bin/docrag"
+# Switch over: renames within one folder, so each program is either old or new, never half-written.
+[ "$glibc_bundle" = 0 ] || mv -f "$folder/bin/libonnxruntime.so.1.new" "$folder/bin/libonnxruntime.so.1"
+mv -f "$folder/bin/docrag.new" "$folder/bin/docrag"
+[ ! -e "$folder/bin/docrag-ingest.new" ] || mv -f "$folder/bin/docrag-ingest.new" "$folder/bin/docrag-ingest"
+trap - ERR INT TERM
+rm -rf "$folder/venv.old"
 unit_text > "$unit"
 if [ "$service" = user ]; then
   if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
@@ -418,6 +443,7 @@ if [ "$reader_only" = 0 ]; then
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
 else
   echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
+  echo "    If that store is on another mount, add it to RequiresMountsFor= in the unit so the service waits for it."
 fi
 if [ ${#missing[@]} -gt 0 ]; then
   echo "  - Fix what is listed under Missing, then run install.sh again before starting the service."

@@ -65,10 +65,10 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
     me, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
     try:
         r = run(b, ["--check", "--service", "system", str(folder)], {**env, "PATH": str(tools)})
-        assert r.returncode == 0, r.stderr
+        assert r.returncode == 1, r.stderr  # something is missing, so scripts can gate on --check
         assert "sudo dnf install -y python3.12" in r.stdout
         assert f"sudo install -d -o {me} -g {group} -m 0750 {folder}" in r.stdout
-        assert "/etc/systemd/system" not in r.stdout  # the unit comes after the prerequisites, in the second round
+        assert "sudo tee /etc/systemd/system/docrag.service" in r.stdout  # IT gets it all in one request
         assert "Nothing was changed" in r.stdout and not folder.exists()
 
         r = run(b, ["--service", "system", str(folder)], {**env, "PATH": str(tools)})
@@ -342,7 +342,7 @@ def test_a_failed_writer_upgrade_puts_the_previous_writer_back(tmp_path: Path, e
                                             f"service=system\ndocmill={docmill}\nupload=false\n")
     path = f"{Path(sys.executable).parent}{os.pathsep}{env['PATH']}"
     r = run(b, [str(folder)], {**env, "PATH": path})
-    assert r.returncode != 0 and "previous writer is back" in r.stderr, r.stdout + r.stderr
+    assert r.returncode != 0 and "previous version is still in place" in r.stderr, r.stdout + r.stderr
     assert (folder / "venv" / "previous").read_text() == "the old writer" and not (folder / "venv.old").exists()
 
 
@@ -355,7 +355,8 @@ case "$1" in
   -m) case "$2" in
         venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0 ;;
         pip) [ -z "${FAKE_PIP_FAIL:-}" ] || { echo "pip: no network" >&2; exit 1; }
-             printf '#!/bin/sh\necho "config=$DOCRAG_CONFIG args=$*"\n' > "$(dirname "$0")/docrag-ingest"
+             [ -z "${FAKE_PIP_SLOW:-}" ] || { touch "$FAKE_PIP_SLOW"; sleep 60; }
+             printf '#!/bin/sh\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
              chmod +x "$(dirname "$0")/docrag-ingest"; exit 0 ;;
       esac ;;
 esac
@@ -381,11 +382,15 @@ def test_the_writer_keeps_a_given_config_and_refuses_to_run_from_a_copy(tmp_path
     b, folder, path_env = writer_install(tmp_path, env)
     wrapper = folder / "bin" / "docrag-ingest"
     out = subprocess.run([str(wrapper), "add", "x"], env=path_env, capture_output=True, text=True).stdout
-    assert f"config={folder}/docrag.toml args=add x" in out
+    assert f"config={folder}/docrag.toml " in out and out.rstrip().endswith("args=add x")
     other = tmp_path / "other.toml"  # docrag --config other.toml ingest passes it this way; its limits must hold
     out = subprocess.run([str(wrapper), "add", "x"], env={**path_env, "DOCRAG_CONFIG": str(other)},
                          capture_output=True, text=True).stdout
     assert f"config={other} " in out
+    job_tmp = tmp_path / "job-tmp"  # docrag gives each writer job a private TMPDIR and cleans it up afterwards
+    out = subprocess.run([str(wrapper), "add", "x"], env={**path_env, "TMPDIR": str(job_tmp)},
+                         capture_output=True, text=True).stdout
+    assert f"tmp={job_tmp} " in out
 
     copy = tmp_path / "copy"
     shutil.copytree(folder, copy, symlinks=True)
@@ -400,7 +405,7 @@ def test_any_failed_writer_upgrade_restores_the_working_writer(tmp_path: Path, e
     marker = folder / "venv" / "working"
     marker.write_text("the installed writer")
     r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})
-    assert r.returncode != 0 and "previous writer is back" in r.stderr
+    assert r.returncode != 0 and "previous version is still in place" in r.stderr
     assert marker.read_text() == "the installed writer" and not (folder / "venv.old").exists()
 
     # A run killed part-way through the swap: the next run keeps the complete writer, never deletes it.
@@ -413,3 +418,68 @@ def test_any_failed_writer_upgrade_restores_the_working_writer(tmp_path: Path, e
     assert r.returncode == 0, r.stderr
     assert not marker.exists() and not (folder / "venv.old").exists()
     assert (folder / "venv" / "bin" / "docrag-ingest").is_file()
+
+
+def test_upgrades_are_all_or_nothing_even_when_interrupted(tmp_path: Path, env: dict[str, str]):
+    import signal
+    import time
+
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    reader = (folder / "bin" / "docrag").read_bytes()
+
+    (folder / "bin").chmod(0o500)  # the new reader can't be staged: nothing may change
+    try:
+        r = run(b, [str(folder)], path_env)
+    finally:
+        (folder / "bin").chmod(0o750)
+    assert r.returncode != 0 and marker.read_text() == "the installed writer"
+    assert (folder / "bin" / "docrag").read_bytes() == reader
+
+    started = tmp_path / "pip-started"
+    home = b.parent / "home"
+    proc = subprocess.Popen([BASH, str(b / "install.sh"), str(folder)], start_new_session=True,
+                            env={**path_env, "FAKE_PIP_SLOW": str(started), "HOME": str(home),
+                                 "XDG_CONFIG_HOME": str(home / ".config"),
+                                 "PATH": f"{b.parent / 'default-systemd-bin'}{os.pathsep}{path_env['PATH']}"},
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(400):
+        if started.exists():
+            break
+        time.sleep(0.05)
+    os.killpg(proc.pid, signal.SIGTERM)  # Ctrl-C or a closed session in the middle of pip
+    _, err = proc.communicate(timeout=30)
+    assert proc.returncode != 0 and "previous version is still in place" in err
+    assert marker.read_text() == "the installed writer" and not (folder / "venv.old").exists()
+    assert not list((folder / "bin").glob("*.new"))
+
+    # Killed so hard that no trap ran: a finished writer in venv.old, an unfinished one (with its script) in venv.
+    (folder / "venv").rename(folder / "venv.old")
+    (folder / "venv" / "bin").mkdir(parents=True)
+    (folder / "venv" / "bin" / "docrag-ingest").write_text("#!/bin/sh\n")
+    r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})
+    assert r.returncode != 0 and marker.read_text() == "the installed writer"
+
+
+def test_docrag_hands_the_writer_the_configuration_it_found(tmp_path: Path, env: dict[str, str]):
+    import json
+    import sys
+
+    work = tmp_path / "work"
+    work.mkdir()
+    seen = tmp_path / "seen.txt"
+    writer = tmp_path / "writer.py"
+    writer.write_text(f"import json, os\nopen({str(seen)!r}, 'w').write(os.environ.get('DOCRAG_CONFIG', ''))\n"
+                      "print(json.dumps({'results': []}))\n")
+    store = tmp_path / "store"
+    (work / "docrag.toml").write_text(
+        f"allow_upload = true\ningest_command = {json.dumps([sys.executable, str(writer)])}\n"
+        f"[paths]\nmd_dir = {json.dumps(str(store / 'md'))}\nraw_dir = {json.dumps(str(store / 'raw'))}\n"
+        f"archive_dir = {json.dumps(str(store / 'archive'))}\n")
+    (work / "a.md").write_text("# A\n")
+    clean = {k: v for k, v in env.items() if k != "DOCRAG_CONFIG"}
+    r = subprocess.run([str(RUST), "ingest", "a.md", "--vendor", "v", "--tool", "t", "--version", "1"], cwd=work,
+                       env=clean, capture_output=True, text=True, timeout=60)
+    assert seen.exists(), r.stderr
+    assert seen.read_text() == str(work / "docrag.toml")  # found in the working folder, and still passed on

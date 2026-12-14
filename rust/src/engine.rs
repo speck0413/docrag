@@ -58,7 +58,7 @@ pub struct Config {
     #[serde(skip)]
     read_default: PathBuf,
     #[serde(skip)]
-    config_path: Option<PathBuf>,
+    pub config_path: Option<PathBuf>,
 }
 
 fn default_categories() -> Vec<String> {

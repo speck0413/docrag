@@ -69,12 +69,13 @@ Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT
 
 ```bash
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
-./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing
+./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing,
+                                     # and exits 1 while anything is missing
 ./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
 # run it as the account that will run docrag, never with sudo
 ```
 
-At most, IT runs these:
+At most, IT runs these, all in one request:
 
 | needed for | command |
 |---|---|
@@ -101,7 +102,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
   `pip check` in that venv lists Docling, torch and torchvision as missing; that is expected.
 - **Safety:** it refuses root, and the writer refuses to run without `env.sh`, so it can never publish into
-  another store. A failed upgrade puts the previous writer back. It installs only into a new or empty
+  another store. An upgrade is all or nothing: the new reader and writer are staged beside the old ones and
+  switched over only once both are ready, so a failure or Ctrl-C leaves the previous version in place. It installs only into a new or empty
   folder, or one it made before (not a copy of one), and replaces only what it
   owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
 - **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and
@@ -110,13 +112,17 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
 - **docmill instead of Docling (experimental):** `--docmill /path/to/docmill` installs the writer without Docling or torch
   (about 400 MB instead of 3 GB, and no Docling model downloads; building a search index still fetches
   the small embedding model from huggingface.co once) and sets `converter = "docmill"` in `docrag.toml`.
-  docrag does not ship docmill; supply the executable yourself. It is not yet the production default: that
-  waits for whole-corpus benchmark scores within 1% of Docling.
+  docrag does not ship docmill; supply the executable yourself. Use it for evaluation only: it is not yet
+  supported for production, which waits for whole-corpus benchmark scores within 1% of Docling, and
+  re-converting a docmill store with Docling later can move citations.
 - **Options:** `--reader-only` installs only the reader (no Python, no uploads) for a store a writer keeps
-  elsewhere: point the paths in `docrag.toml` at it before starting; `--host` and `--port` set
+  elsewhere: point the paths in `docrag.toml` at it before starting, and if it is on another mount, add that
+  mount to `RequiresMountsFor=` in the unit; `--host` and `--port` set
   where it listens (default `127.0.0.1:8321`). Installing the writer downloads about 3 GB from PyPI and
   download.pytorch.org, and the first conversion fetches models from huggingface.co. Behind a proxy, set
-  `HTTPS_PROXY` first and in `env.sh`.
+  `HTTPS_PROXY` first and in `env.sh`. The writer uses the first Python 3.11 to 3.13 on your `PATH`; if that
+  is one under your home folder (uv or pyenv), install.sh warns, because upgrading or removing it breaks the
+  writer.
 
 The manual steps below do the same with root throughout.
 
