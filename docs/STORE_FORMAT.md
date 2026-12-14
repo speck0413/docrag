@@ -158,8 +158,10 @@ conversions on the next ingest to establish their checksums.
   `> [figure caption — <model>, unverified, p.N]` then `> text` lines.
 - Readers cite a figure beside a match only for a link to the document's own
   `{stem}_assets/fig_NNN.png` outside code (fences, indented blocks and inline code, by the
-  writer's rules). On the matching line the link nearest the match wins; a nearby line with several
-  figure links names none. A link to any other image is never offered as a figure citation.
+  writer's rules). A match inside a figure link cites it, and a line with exactly one figure link cites
+  that one. A line with no link takes the only figure link within three lines, looking no further than
+  code, a page marker, a line with several links or image syntax that spans lines; it names none rather
+  than guess. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 

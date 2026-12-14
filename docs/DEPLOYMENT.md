@@ -211,7 +211,9 @@ docrag serve --host 0.0.0.0 --port 8321
   install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
   and skip the first command below: copying `docrag` alone over the link leaves it without ONNX Runtime.
   Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount and choose a first
-  document readable by the service account. The final command works with a nologin shell.
+  document readable by the service account. The final command works with a nologin shell. It runs as the
+  service account, so Docling's and the search model's files download once into its home (`/srv/docrag`,
+  under `.cache`). Give that disk room for them and check `du -sh /srv/docrag/.cache` after the first add.
 
   ```bash
   sudo install -m 0755 docrag /usr/local/bin/docrag   # static bundle; for the glibc bundle see Rocky Linux 9
