@@ -1,4 +1,5 @@
-"""Git fixtures live entirely in a temporary bare repository."""
+"""Git fixtures live entirely in a temporary bare repository. fast-import runs with core.protectNTFS and
+core.ignorecase off: Git for Windows enables both, which would reject or merge the fixtures' non-portable names."""
 import json
 import subprocess
 
@@ -16,7 +17,7 @@ def test_github_import(tmp_path, env):
                               input=data and data.encode(), capture_output=True).stdout.decode().strip()
 
     git("init", "--bare", "-b", "main")
-    git("fast-import", data="""commit refs/heads/main
+    git("-c", "core.protectNTFS=false", "-c", "core.ignorecase=false", "fast-import", data="""commit refs/heads/main
 mark :1
 committer Fixture <test@example.invalid> 1000000000 +0000
 data 3
@@ -152,7 +153,7 @@ def test_github_name_clash_skips_and_warns(tmp_path, env):
     clean = {k: v for k, v in env.items() if not k.startswith("GIT_")}
     clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
     subprocess.run(["git", "init", "--bare", "-b", "main"], cwd=remote, env=clean, check=True, capture_output=True)
-    subprocess.run(["git", "fast-import"], cwd=remote, env=clean, check=True, capture_output=True,
+    subprocess.run(["git", "-c", "core.protectNTFS=false", "-c", "core.ignorecase=false", "fast-import"], cwd=remote, env=clean, check=True, capture_output=True,
                    input=b"""commit refs/heads/main
 committer Fixture <test@example.invalid> 1000000000 +0000
 data 3
@@ -193,7 +194,7 @@ def test_github_limits_are_checked_before_downloading(monkeypatch, tmp_path):
     big = "x" * (2 << 20)
     subprocess.run(["git", "init", "--bare", "-q", "-b", "main"], cwd=remote, env=clean, check=True)
     subprocess.run(["git", "config", "uploadpack.allowFilter", "true"], cwd=remote, env=clean, check=True)
-    subprocess.run(["git", "fast-import", "--quiet"], cwd=remote, env=clean, check=True, input=(
+    subprocess.run(["git", "-c", "core.protectNTFS=false", "-c", "core.ignorecase=false", "fast-import", "--quiet"], cwd=remote, env=clean, check=True, input=(
         "commit refs/heads/main\ncommitter F <f@example.invalid> 1000000000 +0000\ndata 3\none\n" + files
         + f"M 100644 inline big/huge.md\ndata {len(big)}\n{big}\nM 100644 inline big/skip.bin\ndata 3\nbin\n\ndone\n"
     ).encode())

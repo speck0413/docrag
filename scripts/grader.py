@@ -224,7 +224,7 @@ def _png_mentions(md_root: Path, png: Path, value: str) -> bool:
 
 
 # one store path with an optional line range, as found inside a longer citation ("a.md:3; b/fig_001.png and ...")
-CITE_PART_RX = re.compile(r"/?[\w.\-]+(?:/[\w.\-]+)*\.(?:md|txt|csv|png|pdf|html?|docx|pptx|xlsx)(?:\.zst)?"
+CITE_PART_RX = re.compile(r"(?:[A-Za-z]:(?=[\\/]))?[\\/]?[\w.\-]+(?:[\\/][\w.\-]+)*\.(?:md|txt|csv|png|pdf|html?|docx|pptx|xlsx)(?:\.zst)?"
                           r"(?::\d+(?:-\d+)?)?")
 # "x.pdf p.12", "x.pdf, page 12", "x.pdf#page=12", "x.pdf (p. 12-13)" -> "x.pdf:12"
 PDF_PAGE_RX = re.compile(r"\.pdf(?:#page=|[\s,;(]*(?:pages?|pp?\.|pg\.?)\s*)(\d+)(?:\s*[-\u2013]\s*(\d+))?",

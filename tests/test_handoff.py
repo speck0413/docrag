@@ -458,6 +458,7 @@ def test_remote_batch_partial_results(tmp_path, env, serve):
 
 
 def test_conversion_deadline_with_progress(tmp_path, env, serve):
+    # 15 s: long enough for a cold writer to finish a.md on a slow runner (Windows CI took over 2 s).
     writer = tmp_path / "writer.py"
     writer.write_text("""import sys, time
 from docrag_ingest import cli
@@ -472,10 +473,10 @@ sys.exit(cli.main())
 """)
     empty_store(tmp_path / "md")
     server = serve(write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True,
-                             ingest_command=[sys.executable, str(writer)], extra="conversion_timeout_secs = 2"))
+                             ingest_command=[sys.executable, str(writer)], extra="conversion_timeout_secs = 15"))
     client = write_cfg(tmp_path / "client", url=server.url, allow_upload=True)
     result = docrag(args(make_files(tmp_path)), client, env)
-    assert result.returncode == 1 and "timed out after 2 s" in result.stderr, result.stderr
+    assert result.returncode == 1 and "timed out after 15 s" in result.stderr, result.stderr
     assert "cannot run" not in result.stderr and "conversion_timeout_secs" in result.stderr
     assert result.stdout, result.stderr
     assert json.loads(result.stdout)["results"][0]["path"].endswith("/a.md.zst"), result.stderr
