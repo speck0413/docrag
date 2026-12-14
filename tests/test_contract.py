@@ -2546,11 +2546,12 @@ def test_writer_never_acts_on_a_misreported_missing_file(tmp_path, monkeypatch, 
     def calls(*names):
         return any(f.function in names for f in inspect.stack(0))
 
-    def lie_on(target, when=lambda: True, read=False):
-        """Make the next matching lookup of `target` (os.stat, or Path.read_bytes) say "not found", once."""
+    def lie_on(target, when=lambda: True, read=False, always=False):
+        """Make the next matching lookup of `target` (os.stat, or Path.read_bytes) say "not found": once, or with
+        `always` every time (when the lookup it must hit isn't the first)."""
         def lying(real):
             def lookup(path, *args, **kwargs):
-                if (not lied and isinstance(path, (str, os.PathLike)) and Path(path) == target
+                if ((always or not lied) and isinstance(path, (str, os.PathLike)) and Path(path) == target
                         and kwargs.get("follow_symlinks", True) and when()):
                     lied.append(target)
                     raise FileNotFoundError(errno.ENOENT, "not found", str(path))
@@ -2649,7 +2650,7 @@ def test_writer_never_acts_on_a_misreported_missing_file(tmp_path, monkeypatch, 
             store.ingest_file(md, raw, "x.pdf", b"two", opts, figure(1, reserve))
     elif lie == "unmanifested":  # a file placed by hand is archived before it is replaced, never overwritten
         (v1 / "y.md").write_bytes(b"by hand")
-        lie_on(v1 / "y.md", lambda: calls("current") and any(v1.glob(".ingest-stage.*")))
+        lie_on(v1 / "y.md", lambda: calls("current") and any(v1.glob(".ingest-stage.*")), always=True)
         with pytest.raises(OSError):
             store.ingest_file(md, raw, "y.md", b"new", opts)
         monkeypatch.undo()
