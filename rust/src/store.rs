@@ -1158,7 +1158,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             Regex::new(r"`+").unwrap(),
             // a thematic break, or a setext underline under a paragraph line: either ends the block
             Regex::new(r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$").unwrap(),
-            Regex::new(r"^ {0,3}=+[ \t]*$").unwrap(),
+            Regex::new(r"^ {0,3}(?:=+|-+)[ \t]*$").unwrap(),
         ]
     });
     let mut mask = vec![false; text.len()];
@@ -1223,6 +1223,10 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         if closing.is_some_and(|(_, _, d)| depth < d) {
             closing = None; // leaving a quote also ends its unclosed fence
         }
+        // a thematic break is never a list item; a setext underline is any `-` or `=` run under a paragraph line
+        let thematic = closing.is_none() && rule_rx.is_match(body);
+        let rule = thematic || (closing.is_none() && !blank_before && setext.is_match(body));
+        let item = !rule && list.is_match(body);
         if let Some((ch, n, d)) = closing {
             let rest = body.trim_start_matches(' ');
             let run = rest.chars().take_while(|&c| c == ch).count();
@@ -1249,16 +1253,16 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             in_code = false;
         } else if !blank {
             in_code = false;
-            if list.is_match(body) {
+            if item {
                 in_list = true;
+            } else if thematic && !body.starts_with([' ', '\t']) {
+                in_list = false; // a thematic break at the margin ends the list
             } else if blank_before && !body.starts_with([' ', '\t']) {
                 in_list = false; // an unindented paragraph after a blank line ends the list
             }
         }
         let html = body.trim_start_matches(' ');
         let heading_or_html = heading.is_match(body) || (body.len() - html.len() <= 3 && html.starts_with("<!--"));
-        let item = list.is_match(body);
-        let rule = closing.is_none() && (rule_rx.is_match(body) || (!blank_before && setext.is_match(body)));
         if start <= offset && (blank || heading_or_html || item || rule || depth != depth_before) {
             // Code spans never cross a paragraph: pair backticks within each block (a heading, an HTML line such
             // as a page marker, a list item, or entering or leaving a quote starts a new one; a heading or HTML

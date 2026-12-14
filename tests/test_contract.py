@@ -2880,6 +2880,56 @@ def test_folder_import_never_skips_a_listed_file_silently(tmp_path, monkeypatch)
     assert cli.main(argv) == 0
 
 
+def test_folder_import_never_skips_a_subfolder_whose_type_cannot_be_read(tmp_path, monkeypatch):
+    """Council 28: when a listing can't tell that an entry is a folder, os.walk lists it as a file. The import
+    stops with an error instead of leaving that folder out while the command succeeds."""
+    from docrag_ingest import cli
+
+    src = tmp_path / "input"
+    (src / "sub").mkdir(parents=True)
+    (src / "a.md").write_text("a")
+    (src / "sub" / "b.md").write_text("b")
+    work = write_cfg(tmp_path / "work", md=tmp_path / "md")
+    scandir = os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self._entry, self.name, self.path = entry, entry.name, entry.path
+
+        def is_dir(self, **kwargs):
+            if self.name == "sub":
+                raise OSError(errno.EIO, "I/O error")
+            return self._entry.is_dir(**kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._entry, name)
+
+    class Listing:
+        def __init__(self, path):
+            self._it = scandir(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._it.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return Entry(next(self._it))
+
+    monkeypatch.setattr(os, "scandir", Listing)
+    argv = ["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+            "--tool", "t", "--version", "1", "--no-index"]
+    assert cli.main(argv) != 0
+    monkeypatch.undo()
+    assert not list((tmp_path / "md").rglob("a.md*"))
+    assert cli.main(argv) == 0
+    assert list((tmp_path / "md").rglob("b.md*"))
+
+
 def test_replaced_original_is_retired_only_when_confirmed_gone(tmp_path, monkeypatch):
     """Council 27: a misreported "not found" while removing a replaced original keeps the journal, so the original
     is never left orphaned in raw/ with the journal cleared; the replay removes it."""
@@ -2951,6 +3001,30 @@ def test_code_spans_end_at_thematic_breaks_and_underlines(tmp_path, env):
         assert f"{figure}.png" in line and "[figure:" in line, line
 
 
+def test_short_underlines_end_code_spans_and_spaced_rules_end_lists(tmp_path, env):
+    """Council 28: a `--` setext underline ends a code span like `---` does, and a thematic break with spaces
+    (`- - -`, `* * *`) is never a list item: it ends a list, so an indented example image after it stays code
+    for writer and reader alike."""
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    for color, name in enumerate(("real", "example", "listed")):
+        (src / f"{name}.png").write_bytes(png_bytes(color))
+    (src / "a.md").write_text("Head `tick\n--\n![real](real.png) SHORTSETEXT `\n")
+    (src / "b.md").write_text("Intro\n\n- - -\n    ![example](example.png) SPACEDRULE\n")
+    (src / "c.md").write_text("- item\n* * *\n    ![listed](listed.png) AFTERLIST\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
+                     "--tool", "t", "--version", "1", "--no-index"]) == 0
+    assert [p.parent.name for p in md.rglob("fig_*.png")] == ["a_assets"]
+    found = docrag(["grep", "SHORTSETEXT|SPACEDRULE|AFTERLIST"], work, env).stdout.splitlines()
+    assert "[figure:" in next(line for line in found if "SHORTSETEXT" in line)
+    for word in ("SPACEDRULE", "AFTERLIST"):
+        line = next(line for line in found if word in line)
+        assert "[figure:" not in line, line
+
+
 def test_grep_scans_long_comment_lines_in_linear_time(tmp_path, env):
     """Council 27: tens of thousands of comments and code spans on one line don't make grep quadratic."""
     import time
@@ -2962,6 +3036,33 @@ def test_grep_scans_long_comment_lines_in_linear_time(tmp_path, env):
     started = time.monotonic()
     assert docrag(["grep", "x"], work, env).returncode == 0
     assert time.monotonic() - started < 5
+
+
+def test_two_documents_never_share_a_figure_folder(tmp_path, capsys):
+    """Council 28: `x.MD` and `x.MD.md` would both keep figures in `x.MD_assets/`. The writer refuses that before it
+    installs anything, in one batch or across two runs, so no original is left without a manifest row."""
+    from docrag_ingest import cli
+
+    def add(*files):
+        return cli.main(["--config", str(work / "docrag.toml"), "add", *map(str, files), "--category", "docs",
+                         "--vendor", "v", "--tool", "t", "--version", "1", "--no-index"])
+
+    src, md, raw = tmp_path / "input", tmp_path / "md", tmp_path / "raw"
+    src.mkdir()
+    (src / "one.png").write_bytes(png_bytes(0))
+    (src / "two.png").write_bytes(png_bytes(1))
+    (src / "x.MD").write_text("![One](one.png)\n")
+    (src / "x.MD.md").write_text("![Two](two.png)\n")
+    work = write_cfg(tmp_path / "work", md=md)
+    assert add(src) != 0
+    assert "share the figure folder" in capsys.readouterr().err
+    originals = lambda: [p.name for p in raw.rglob("*") if p.is_file() and not p.name.startswith(".")]  # noqa: E731
+    assert originals() == []
+    assert add(src / "x.MD") == 0
+    assert add(src / "x.MD.md") != 0
+    assert "share the figure folder" in capsys.readouterr().err
+    assert originals() == ["x.MD"]
+    assert not list(md.rglob(".pending*"))
 
 
 def test_pending_figures_of_a_mixed_case_markdown_name_are_refused(tmp_path, env, monkeypatch):

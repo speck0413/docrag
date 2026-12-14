@@ -149,7 +149,7 @@ jobs:
           fi
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
           for doc in README.md BENCHMARK_REPORT.md; do
-            printf '> Benchmark files are in the source tree. See [scripts/](%s/scripts) and [eval/](%s/eval).\n\n' "$source_url" "$source_url" > "$d/$doc"
+            printf '> The question suites and benchmark scripts are in the source tree: see [eval/](%s/eval) and [scripts/](%s/scripts). Result files are kept outside it; see scripts/bench_data.py.\n\n' "$source_url" "$source_url" > "$d/$doc"
             cat "$doc" >> "$d/$doc"
           done
       - name: Compress (Linux tar.zst and tar.gz; Windows zip so Explorer can open it)

@@ -25,7 +25,7 @@ Replace every `{{…}}` in these files:
 | `{{CATEGORY}}`, `{{VENDOR}}`, `{{TOOL}}`, `{{CONTENTS}}`, `{{VERSIONS}}` | one coverage row; copy the row for each tool | `docs`, `acme`, `widget`, `datasheets and manuals`, `v1, v2 (latest)` |
 | `{{VERSION_POLICY}}` | which version to answer from | `Answer from the latest version unless the user names one; field units run v1.` |
 
-Check that nothing is left: `grep -rn '{{' .` prints nothing. To serve several servers, give each its own
+Check that nothing is left: `grep -rn --exclude=README.md '{{' .` prints nothing. To serve several servers, give each its own
 `{{PLUGIN_NAME}}`, and copy `plugins/docrag-server` once per server with its own entry in `marketplace.json`.
 
 ## 2. Publish it

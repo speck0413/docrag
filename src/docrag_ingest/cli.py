@@ -402,17 +402,21 @@ def _collect(paths: list[Path], name: str | None, unzip_dir: Path, errors: list[
             for d, dirs, files in os.walk(p, onerror=errors.append):
                 dirs[:] = sorted(x for x in dirs if not store.is_hidden(x) and not (Path(d) / x).is_symlink())
                 for fn in files:
-                    if not store.is_hidden(fn) and (store.ext_lower(fn) in store.INGEST_EXTS or is_archive(fn)):
-                        f = Path(d) / fn
-                        try:
-                            mode = os.lstat(f).st_mode
-                        except FileNotFoundError:
-                            if store._maybe_present(f):  # listed, then "not found": never skip it silently
-                                raise OSError(errno.EIO, f"Could not read {f} while scanning {p}, so nothing was "
-                                                         "added. Check the storage and retry.") from None
-                            continue  # removed since the listing
-                        if not stat.S_ISREG(mode):
-                            continue  # symlinks and special files are never imported
+                    if store.is_hidden(fn):
+                        continue
+                    f = Path(d) / fn
+                    wanted = store.ext_lower(fn) in store.INGEST_EXTS or is_archive(fn)
+                    try:
+                        mode = os.lstat(f).st_mode
+                    except FileNotFoundError:
+                        if wanted and store._maybe_present(f):  # listed, then "not found": never skip it silently
+                            raise OSError(errno.EIO, f"Could not read {f} while scanning {p}, so nothing was "
+                                                     "added. Check the storage and retry.") from None
+                        continue  # removed since the listing
+                    if stat.S_ISDIR(mode):  # os.walk lists a folder as a file when it can't read its type
+                        raise OSError(errno.EIO, f"Could not tell that {f} is a folder while scanning {p}, so "
+                                                 "nothing was added. Check the storage and retry.")
+                    if wanted and stat.S_ISREG(mode):  # symlinks and special files are never imported
                         found.append((f.relative_to(p).as_posix(), f))
             for rel, f in sorted(found):
                 store.check_utf8(rel)

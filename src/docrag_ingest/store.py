@@ -619,6 +619,14 @@ def markdown_names(names: Iterable[str], rows: Iterable[Meta], *, version: str =
     if (len({path.casefold() for path in result.values()}) != len(result)
             or any(stored_paths.get(path.casefold(), path) != path for path in result.values())):
         raise ValueError("Markdown paths differ only by case. Rename one and retry.")
+    # `x.MD` and `x.MD.md` both keep figures in `x.MD_assets/`: refuse before anything is installed.
+    figures = {}
+    for path in [*stored_paths.values(), *result.values()]:
+        folder = (path.rsplit("/", 1)[0] + "/" if "/" in path else "") + assets_stem(path) + "_assets"
+        other = figures.setdefault(folder.casefold(), path)
+        if other.casefold() != path.casefold():
+            raise ValueError(f"{other} and {path} would share the figure folder {folder}. Rename one of them "
+                             "and retry.")
     return result
 
 

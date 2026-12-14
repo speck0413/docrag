@@ -177,7 +177,9 @@ project. See `docs/DEPLOYMENT.md`.
   1,760 lines of the RP2350 datasheet). The release code changes only rarer Markdown cases: grep over every line of
   every document, all versions, in both benchmark stores gives the same output from `aa070fbe…` and from
   the final 0.4.0 reader built locally (`9a5595ea…`) on all but one of about 557,000 lines: a caption between two
-  RP2350 figures (p.968) that the old reader cited to the wrong figure now names none. The plain-tools and no-tools runs used the same runner and instructions and don't run docrag
+  RP2350 figures (p.968) that the old reader cited to the wrong figure now names none. The council 28 reader
+  (`64235fb8…`) gives the same output as `9a5595ea…` on every image, figure, table, rule and backtick line of
+  both stores (about 101,000 lines, 934 figure citations). The plain-tools and no-tools runs used the same runner and instructions and don't run docrag
   code; they come from the earlier run (`eval/benchmark_v0.4_native_plain.json`,
   `eval/benchmark_v0.4_heldout_plain.json`, and the plain-tools rows of `eval/benchmark_v0.4_hard.json`). The
   skill text is unchanged. Every result file records the
@@ -213,7 +215,9 @@ project. See `docs/DEPLOYMENT.md`.
   suite. The held-out suite was written by the tuning agent but never shown its results. The hard suite was written
   separately, by an agent that didn't see the skill or tool text. The grader was corrected after the held-out answers
   were seen (the rules above), so the held-out check is no longer fully blind.
-- **Partly private.** The B3 questions use private data. Everything else can be rebuilt with the two fixture scripts.
+- **Partly outside the repository.** The B3 questions use the fictional ACME fixtures and the vendors' datasheets.
+  `scripts/bench_data.py` rebuilds every store exactly from the snapshot below, or closely from public downloads
+  and the fixture scripts.
 - **Not hermetic.** Runs used `claude -p` on a signed-in account without `--bare` (`"hermetic": false`). No docrag
   plugin or skill was installed at user level, and every run type used `--strict-mcp-config`.
 - **The answer key is in the repository.** The plain-tools copies live outside the repository and their agents are
@@ -223,8 +227,9 @@ project. See `docs/DEPLOYMENT.md`.
 - **Citation checks are a proxy.** A cited line can contain the value without the answer having read it.
 
 ## Files
-The question suites are in the repository. The result files below are not: they hold generated answers and
-quoted corpus text. They are kept, with every original of both stores, in a private snapshot
+The question suites are in the repository. The result files below are no longer tracked: they hold generated
+answers and quoted corpus text. Earlier copies remain readable in the repository's history (up to commit
+`441a0ce`), which was not rewritten. The current files are kept, with every original of both stores, in a snapshot
 (`docrag-bench-data-20261214.tar.zst`, SHA-256 `8ee967aa…`) that `scripts/bench_data.py` unpacks, verifies and
 rebuilds the stores from; the public originals are also listed with their URLs and hashes in
 `eval/corpus_sources.json` (see "Benchmark data" in `docs/DEVELOPMENT.md`). Available on request.

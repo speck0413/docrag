@@ -298,9 +298,10 @@ _TICKS = re.compile(r"`+")
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _LIST_ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
 _BLOCK = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|<!--|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$))")
-# A thematic break, or a setext underline (`---` or `===` under a paragraph line): either ends the block.
+# A thematic break (never a list item), or a setext underline (any `-` or `=` run under a paragraph line):
+# either ends the block.
 _RULE = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})")
-_SETEXT = re.compile(r" {0,3}=+[ \t]*")
+_SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 
 
 class _Run(NamedTuple):
@@ -458,6 +459,10 @@ def _prose_image_links(text, code=None):
         blank = not body.strip()
         if closing and depth < fence_depth:
             closing = None  # Leaving a quote also ends its unclosed fence.
+        bare = body.rstrip("\r\n")
+        thematic = not closing and bool(_RULE.fullmatch(bare))
+        rule = thematic or (not closing and not blank_before and bool(_SETEXT.fullmatch(bare)))
+        item = not rule and bool(_LIST_ITEM.match(body))
         if closing:
             if depth == fence_depth and closing.fullmatch(body):
                 closing = None
@@ -475,20 +480,20 @@ def _prose_image_links(text, code=None):
             in_code = False
         elif not blank:
             in_code = False
-            if _LIST_ITEM.match(body):
+            if item:
                 in_list = True
+            elif thematic and not body.startswith((" ", "\t")):
+                in_list = False  # a thematic break at the margin ends the list
             elif blank_before and not body.startswith((" ", "\t")):
                 in_list = False  # an unindented paragraph after a blank line ends the list
-        block = _BLOCK.match(body)
-        bare = body.rstrip("\r\n")
-        rule = not closing and bool(_RULE.fullmatch(bare) or (not blank_before and _SETEXT.fullmatch(bare)))
+        block = not rule and _BLOCK.match(body)
         if start <= offset and (blank or block or rule or depth != depth_before):
             # Code spans never cross a paragraph: pair backticks within each block (a heading, an HTML line such
             # as a page marker, a list item, or entering or leaving a quote starts a new one; a heading or HTML
             # line also ends it, as does a thematic break or setext underline).
             yield from prose(start, offset)
             start = offset
-            if blank or rule or (block and not _LIST_ITEM.match(body)):
+            if blank or rule or (block and not item):
                 yield from prose(offset, end)
                 start = end
         depth_before = depth
