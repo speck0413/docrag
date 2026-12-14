@@ -1271,7 +1271,12 @@ pub struct FigureIndex<'a> {
     /// Per line: whether its paragraph holds image syntax this index doesn't fully parse on one line. Such a
     /// paragraph neither lends nor borrows a figure by proximity, so a misreading can only withhold a citation.
     tainted: Vec<bool>,
+    /// Per line: whether a later line of its paragraph holds a character that could close an inline construct.
+    closer_below: Vec<bool>,
 }
+
+/// Characters that end an inline construct a figure link could sit inside as text.
+const CLOSERS: [char; 6] = [']', ')', '"', '\'', '>', '`'];
 
 impl<'a> FigureIndex<'a> {
     pub fn new(doc_path: &'a str, text: &str, lines: &'a [&'a str]) -> Self {
@@ -1301,6 +1306,7 @@ impl<'a> FigureIndex<'a> {
             last_image: Vec::with_capacity(n),
             last_code: Vec::with_capacity(n),
             tainted: vec![false; n],
+            closer_below: vec![false; n],
         };
         let mut code = None;
         for i in 0..n {
@@ -1376,6 +1382,15 @@ impl<'a> FigureIndex<'a> {
             }
         }
         index.tainted[paragraph.min(n)..].fill(unparsed);
+        let mut below = false;
+        for (i, line) in lines.iter().enumerate().rev() {
+            if line.trim().is_empty() {
+                below = false;
+            } else {
+                index.closer_below[i] = below;
+                below |= line.contains(CLOSERS);
+            }
+        }
         let (mut marker, mut image) = (None, None);
         for (i, line) in lines.iter().enumerate() {
             if index.page(i).is_some() {
@@ -1573,15 +1588,18 @@ impl<'a> FigureIndex<'a> {
             return images.swap_remove(i).2;
         }
         if self.tainted[idx] {
-            // In a paragraph with syntax this index may misread, a line's own figure is cited only for text after
-            // it, and only when the line starts with it (after list or quote markers).
+            // In a paragraph with syntax this index may misread, a figure link may itself be text inside another
+            // construct (alt or link text, a title, a destination, a code span, HTML). It cannot be when it starts
+            // its line and nothing after it in the paragraph could close one: only then does it cite text after it.
             let line = self.lines[idx];
             let leads = |s: usize| {
                 line[..s].trim_start_matches(|c: char| c.is_whitespace() || "->*+.)".contains(c) || c.is_ascii_digit())
                     .is_empty()
             };
             return match images.as_slice() {
-                [(s, _, note)] if at > *s && leads(*s) => note.clone(),
+                [(s, e, note)] if at >= *e && leads(*s) && !self.closer_below[idx] && !line[*e..].contains(CLOSERS) => {
+                    note.clone()
+                }
                 _ => None,
             };
         }

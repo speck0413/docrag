@@ -596,6 +596,10 @@ def _execute(args, cfg, md, raw, flush, output):
 
     if args.cmd == "clean-stages":
         _emit({"removed": store.clean_stages(md, raw)})
+        if (md / ".pending.json").exists():
+            print("A publication remains journalled, so readers still refuse the store. Fix the problems reported "
+                  "above and run docrag-ingest clean-stages again.", file=sys.stderr)
+            return 1
         return 0
     store.validate_roots(md, raw)
     index = bool(cfg.get("search", False)) if args.index is None else args.index

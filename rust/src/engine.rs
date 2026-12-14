@@ -553,7 +553,26 @@ pub fn remote_upload(url: &str, body: Value, file: fs::File) -> Result<Value, Re
     if size > 0 {
         request = request.header("Expect", "100-continue");
     }
-    remote_json(request.send(file))
+    let sent = request.send(file);
+    // A connection that never opened sent nothing, so the upload's outcome is known: it didn't happen. (Status 0
+    // marks this refusal from the client side; callers treat it as a plain failure.)
+    if let Err(e @ (ureq::Error::HostNotFound | ureq::Error::ConnectionFailed)) = &sent {
+        return Err(not_sent(url, e));
+    }
+    if let Err(ureq::Error::Io(io)) = &sent {
+        if io.kind() == std::io::ErrorKind::ConnectionRefused {
+            return Err(not_sent(url, io));
+        }
+    }
+    remote_json(sent)
+}
+
+fn not_sent(url: &str, e: &dyn std::fmt::Display) -> RemoteErr {
+    RemoteErr::Rejected(
+        0,
+        format!("Could not connect to {url}, so nothing was uploaded. Check that the server is running and retry. {e}"),
+        Vec::new(),
+    )
 }
 
 #[derive(Default)]

@@ -1443,7 +1443,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                     gone = not stage.exists() and stage.name not in os.listdir(stage.parent)
                 except OSError:
                     gone = False
-                if not gone:
+                if not gone or _maybe_installed(md_root, plan, row, old):
                     waiting.append(plan)
                     print(f"Warning: {row.md_path} remains journalled. {exc} "
                           "Restore access to the missing files and retry clean-stages.", file=sys.stderr)
@@ -1455,10 +1455,9 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                 continue
             if not permanent and not isinstance(exc, _RenameFailed):
                 raise  # Preserve the journal for transient storage failures.
-            if (not isinstance(exc, _RenameFailed) and not (md_root / plan["stage"] / ".doc").exists()
-                    and row.md_path in manifests.get(folder, {})):
-                # The document replaced a listed one in place, then a later step (its checksum, the prior file)
-                # failed. Dropping the plan would leave it published against the old manifest row, so keep it
+            if not isinstance(exc, _RenameFailed) and _maybe_installed(md_root, plan, row, old):
+                # A replacement may already be in place (then its checksum, the prior file or the manifest
+                # failed). Dropping the plan would leave it published against the old manifest row, so keep it
                 # journalled. (A new document's file is listed nowhere, so dropping its plan is safe.)
                 waiting.append(plan)
                 print(f"Warning: {row.md_path} remains journalled because publishing it could not finish. {exc} "
@@ -1547,6 +1546,28 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
         protected.update(md_root / plan["stage"] for plan in waiting)
     if failure:
         raise failure
+
+
+def _maybe_installed(md_root, plan, row, old):
+    """Whether a replacement's new document may already be in place: unless its destination provably still holds
+    something else, a plan must not be dropped as rolled back."""
+    if old is None:
+        return False
+    try:
+        dest = contained(md_root, clean_rel_name(row.md_path))
+        if not dest.exists():
+            return False
+        if row.md_path != old.md_path or not row.md_sha256:
+            return True
+        if _staged_digest(dest, dest.suffix == ".zst") not in ("", row.md_sha256):
+            return False  # the destination holds other text: the old document
+        if old.md_sha256 != row.md_sha256 or not plan.get("figure_set"):
+            return True
+        # Same text: only the figures can tell. They move in by renames, so the new set means installed.
+        assets = dest.parent / (assets_stem(row.md_path) + "_assets")
+        return figure_set(assets) == plan["figure_set"]
+    except (OSError, ValueError):
+        return True
 
 
 class _RenameFailed(OSError):

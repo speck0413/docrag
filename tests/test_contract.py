@@ -2175,7 +2175,7 @@ def test_recovery_keeps_previous_original_on_missing_source(tmp_path, env, monke
         assert (tmp_path / row.raw_path).read_bytes() == b"changed"
 
 
-@pytest.mark.parametrize("fault", ["checksum", "sibling"])
+@pytest.mark.parametrize("fault", ["checksum", "sibling", "plainswap", "manifestread", "stagelost"])
 def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env, monkeypatch, capsys, fault):
     """A permanent error after a document is renamed into place (its plain checksum), or on another version's
     manifest (clearing its latest flag), keeps the whole publication journalled: readers refuse it, and once the
@@ -2194,7 +2194,9 @@ def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env
             return "![fig](<x_assets/fig_001.png>) body", "test"
         return convert
 
+    opts.compress = fault == "plainswap"  # then a compressed document is replaced by plain Markdown
     store.ingest_file(md, raw, "x.pdf", b"one", opts, figure(0))
+    opts.compress = False
     if fault == "sibling":
         opts.version = "2"
     with monkeypatch.context() as patch:
@@ -2204,7 +2206,7 @@ def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env
     pending = md / ".pending.json"
     assert pending.exists()
 
-    if fault == "checksum":
+    if fault != "sibling":
         write = store.atomic_write
 
         def failing(path, *args, **kwargs):
@@ -2226,6 +2228,20 @@ def test_recovery_holds_the_transaction_until_every_write_succeeds(tmp_path, env
     path = f"docs/v/t/v{opts.version}/x.md"
     refused = docrag(["read", path], work, env)
     assert refused.returncode and "needs recovery" in refused.stderr
+    if fault == "manifestread":  # a replay that can't read the manifest can't show the replacement was undone
+        monkeypatch.undo()
+        monkeypatch.setattr(store, "read_manifest", lambda *a: (_ for _ in ()).throw(OSError(errno.EINVAL, "bad")))
+        store.clean_stages(md, raw)
+        assert "journalled" in capsys.readouterr().err and pending.exists()
+    if fault == "stagelost":  # the replacement is in place and its stage is gone: nothing proves a rollback
+        import shutil
+        monkeypatch.undo()
+        shutil.rmtree(md / json.loads(pending.read_bytes())["stage"])
+        from docrag_ingest import cli
+        assert cli.main(["clean-stages", "--md", str(md), "--raw", str(raw), "--archive", str(store.archive_root(raw))]) == 1
+        assert "remains journalled" in capsys.readouterr().err and pending.exists()
+        assert docrag(["read", path], work, env).returncode
+        return
 
     monkeypatch.undo()
     store.clean_stages(md, raw)
@@ -3457,6 +3473,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
         "\\![ESCALIAS](a_assets/fig_001.png)\n\n<http://x![AUTOALIAS](a_assets/fig_001.png)>\n\n"
         "<!-- ![COMMENT](one.png) -->\n\n"
         "![external [link](https://example.org \"title ) ]\")\nWRONGSAME](https://example.org/x) ![r11](eleven.png)\n\n"
+        "![external [link](https://example.org \"title ) ]\")\n![r](two.png) WRONGLEAD](https://example.org/x)\n\n"
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n", newline=newline)  # reference images too; CRLF blank lines end paragraphs
     root, work = tmp_path / "store", cfg(tmp_path)
@@ -3475,7 +3492,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
     for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED",
                  "MISANGLE", "TITLEWORD", "CODEALT", "TICKTITLE", "AMBIGUOUS",
                  "SPANCODE", "SPANB", "TICKSPAN", "WRONGCODE", "WRONGLINK", "WRONGAUTO", "WRONGTITLE", "WRONGANGLE",
-                 "WRONGHTML", "FENCEWORD", "ESCAPED", "AUTOLINKED", "ESCALIAS", "AUTOALIAS", "COMMENT", "WRONGSAME",
+                 "WRONGHTML", "FENCEWORD", "ESCAPED", "AUTOLINKED", "ESCALIAS", "AUTOALIAS", "COMMENT", "WRONGSAME", "WRONGLEAD",
                  "LISTB", "QUOTEB"):  # the last two: text before a figure in a misread paragraph names none
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")

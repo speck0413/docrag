@@ -101,7 +101,7 @@ Verify a representative conversion on your hardware. This custom build is outsid
 the tested CPU wheel matrix.
 
 ## Standalone (one machine, or a shared folder)
-1. Choose the store folder, local or on a network share, for example `/srv/docrag/` holding `md/` and `raw/`.
+1. Choose the store folder, local or on a network share, for example `/srv/docrag/` holding `md/`, `raw/` and `archive/`.
 2. Install `docrag` on every reader's machine.
 3. Follow the writer installation steps above on machines that add documents.
 4. Set `md_dir`, `raw_dir` and `archive_dir` under `[paths]` in `docrag.toml`, plus `allow_upload = true` on the machines that add documents.
@@ -183,6 +183,12 @@ docrag serve --host 0.0.0.0 --port 8321
   If a read-only server keeps reporting “needs recovery”, rerun the interrupted
   add on a writer host or stop all writers and run `docrag-ingest clean-stages`
   there with the same roots. Never remove the journal by hand.
+  `clean-stages` exits 1 while a publication stays journalled, and until then reads and adds
+  across the whole store are refused (fail closed). It names each document and the problem:
+  a path too long or invalid for the filesystem (fix or shorten the folder), a manifest that
+  can't be written (fix its permissions or space), or a staged file that is gone. Fix that,
+  then run `clean-stages` again. If a stage is lost after its replacement was installed, no
+  replay can finish it: restore `md/` and `raw/` from the backup taken before the add.
   The FIFO holds 16 pending uploads. Excess requests receive HTTP 503. Set `max_conversions` between 1 and 256.
 - **Security:** there is no login and no TLS. Put the server behind a reverse proxy (TLS plus auth) or restrict it to a
   private network. Anyone who can reach it can read everything, and with `allow_upload`, add documents.

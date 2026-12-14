@@ -8,7 +8,7 @@ It comes as two programs:
 
 | | language | does |
 |---|---|---|
-| `docrag` | Rust, one file, no dependencies | reads the store: CLI, MCP server, HTTP server |
+| `docrag` | Rust, one file (the Linux glibc build adds `libonnxruntime.so.1` beside it) | reads the store: CLI, MCP server, HTTP server |
 | `docrag-ingest` | Python (Docling) | writes the store: converts documents, keeps originals and versions, builds the search index |
 
 `docrag` never writes the store. Its `ingest` command hands each file to `docrag-ingest`, either on the same

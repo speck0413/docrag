@@ -311,8 +311,8 @@ def test_handoff_contract_and_unknown_outcome(tmp_path, env):
                       ingest_command=[sys.executable, "-c", "print('{}')"])
     assert "Invalid ingest results" in docrag(args(src), local, env).stderr
     remote = write_cfg(tmp_path / "remote", url=f"http://127.0.0.1:{free_port()}", allow_upload=True)
-    err = docrag(args(src), remote, env).stderr
-    assert "outcome unknown" in err and "docrag stat" in err
+    err = docrag(args(src), remote, env).stderr  # refused: nothing was sent, so the outcome is known
+    assert "nothing was uploaded" in err and "outcome unknown" not in err
 
 
 def test_large_streamed_file_and_explicit_empty(tmp_path, env, serve):
