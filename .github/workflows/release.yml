@@ -205,7 +205,7 @@ jobs:
             chmod +x "$RUNNER_TEMP/docmill"
             extra="--docmill $RUNNER_TEMP/docmill"
             # On a real machine this is one of the root steps install.sh lists for IT.
-            sudo apt-get install -y python3.12-venv > /dev/null
+            sudo apt-get update -q > /dev/null && sudo apt-get install -y python3.12-venv > /dev/null
           fi
           ./install.sh --check $extra --service system --port 18321 "$f"
           ./install.sh $extra --service system --port 18321 "$f"
