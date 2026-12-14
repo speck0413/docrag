@@ -167,7 +167,8 @@ if [ "$reader_only" = 0 ] && [ "${mem_kb:-0}" -lt $(( 8 * 1024 * 1024 )) ]; then
 fi
 
 unit="$folder/docrag.service"
-bash_path=$BASH  # the bash running this script
+bash_path=  # a system bash for the unit, not a conda or home-folder one
+for candidate in /usr/bin/bash /bin/bash "$BASH"; do [ -x "$candidate" ] && { bash_path=$candidate; break; }; done
 unit_text() {
   echo "[Unit]"
   echo "Description=docrag documentation server ($folder)"
@@ -223,9 +224,13 @@ if [ -f "$folder/start.sh" ]; then  # a re-run keeps start.sh, so report what it
   port=$(grep -o -- '--port [0-9]*' "$folder/start.sh" | tail -1 | cut -d' ' -f2) || true
   host=${host:-127.0.0.1} port=${port:-8321}
 fi
-if [ "$host" != 127.0.0.1 ] && [ "$host" != localhost ] && command -v firewall-cmd >/dev/null 2>&1; then
-  it+=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
-fi
+case "$host" in 127.0.0.1|localhost|::1) ;; *)
+  if command -v firewall-cmd >/dev/null 2>&1; then
+    it+=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
+  elif command -v ufw >/dev/null 2>&1; then
+    it+=("sudo ufw allow $port/tcp")
+  fi ;;
+esac
 if [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 400 MB from pypi.org and files.pythonhosted.org. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
 elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
@@ -293,6 +298,11 @@ keep "$folder/start.sh" 0750 <<EOF
 # The service runs this. Edit freely (address, port, extra flags); install.sh keeps it.
 # Restart the service afterwards to apply changes.
 set -eu
+here=\$(cd "\$(dirname "\$(readlink -f "\$0")")" && pwd -P)
+if [ "\$here" != "$folder" ]; then
+  echo "start.sh: this belongs to the install in $folder, not \$here (a copy?). Run install.sh for \$here instead." >&2
+  exit 1
+fi
 . "$folder/env.sh"
 cd "$folder"
 exec "$folder/bin/docrag" serve --host $host --port $port
@@ -304,7 +314,7 @@ converter = \"docmill\"
 docmill_binary = \"$docmill\""
 keep "$folder/docrag.toml" 0640 <<EOF
 # docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.
-allow_upload = $upload       # true: anyone who can reach the server may add documents (no logins)
+$(printf '%-29s' "allow_upload = $upload")# true: anyone who can reach the server may add documents (no logins)
 search = false               # true once you have built an index: bin/docrag-ingest index
 max_conversions = 4          # about 4 GB of RAM each
 $ingest
@@ -317,12 +327,14 @@ EOF
 
 if [ "$reader_only" = 0 ] && [ -n "$python" ]; then
   venv="$folder/venv"
-  rm -rf "$folder/venv.old"
-  if [ -e "$venv" ] && ! "$venv/bin/python" -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
-    mv "$venv" "$folder/venv.old"  # kept until the new writer installs, then removed
+  if [ -d "$folder/venv.old" ]; then  # an earlier run stopped part-way: keep whichever writer is complete
+    if [ -x "$venv/bin/docrag-ingest" ]; then rm -rf "$folder/venv.old"; else rm -rf "$venv"; mv "$folder/venv.old" "$venv"; fi
+  fi
+  if [ -e "$venv" ]; then
+    mv "$venv" "$folder/venv.old"  # the working writer, kept until the new one installs
     trap 'rm -rf "$venv"; mv "$folder/venv.old" "$venv"; echo "install.sh: the writer install failed; the previous writer is back in place." >&2' ERR
   fi
-  [ -x "$venv/bin/python" ] || "$python" -m venv "$venv"
+  "$python" -m venv "$venv"
   export PIP_CACHE_DIR="$folder/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1 TMPDIR="$folder/tmp"
   if [ -n "$docmill" ]; then
     echo "Installing the writer for docmill into $venv, without Docling or torch..."
@@ -352,13 +364,21 @@ PY
   fi
   cat > "$folder/bin/docrag-ingest" <<EOF
 #!/usr/bin/env bash
-# Runs the writer with the same environment as the service. Without env.sh it would not know its store.
+# Runs the writer with the same environment as the service. A configuration passed in (docrag ingest --config,
+# or DOCRAG_CONFIG) is kept; otherwise env.sh names this install's own. Without env.sh it would not know its store.
 set -eu
+here=\$(cd "\$(dirname "\$(readlink -f "\$0")")/.." && pwd -P)
+if [ "\$here" != "$folder" ]; then
+  echo "docrag-ingest: this writer belongs to the install in $folder, not \$here (a copy?). Run install.sh for \$here instead." >&2
+  exit 1
+fi
 if [ ! -r "$folder/env.sh" ]; then
   echo "docrag-ingest: $folder/env.sh is missing, so the writer can't tell which store is its own. Run install.sh again to restore it." >&2
   exit 1
 fi
+given=\${DOCRAG_CONFIG:-}
 . "$folder/env.sh"
+[ -z "\$given" ] || export DOCRAG_CONFIG="\$given"
 [ -n "\${DOCRAG_CONFIG:-}" ] || { echo "docrag-ingest: set DOCRAG_CONFIG in $folder/env.sh." >&2; exit 1; }
 exec "$folder/venv/bin/docrag-ingest" "\$@"
 EOF
@@ -392,7 +412,7 @@ report
 [ "$service" = user ] && ctl="systemctl --user" || ctl="sudo systemctl"
 echo
 echo "Next:"
-[ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT. Run ./install.sh $folder again once it is done."
+[ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT."
 if [ "$reader_only" = 0 ]; then
   echo "  - Add a first document; this marks the store as yours:"
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
@@ -404,6 +424,6 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
-case "$host" in 0.0.0.0|::) local_host=127.0.0.1 ;; *) local_host=$host ;; esac
+case "$host" in 0.0.0.0) local_host=127.0.0.1 ;; ::) local_host='[::1]' ;; *:*) local_host="[$host]" ;; *) local_host=$host ;; esac
 echo "    Check it:  curl http://$local_host:$port/v1/health"
 echo "  To change the address, port or environment, edit $folder/start.sh or env.sh and run: $ctl restart docrag.service"

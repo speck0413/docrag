@@ -221,6 +221,10 @@ jobs:
           note="$home/note.md"; [ ${#extra[@]} -eq 0 ] || note="$home/note.html"  # HTML goes through docmill
           printf '# Note\nUVLO_THRESHOLD 2.7 V\n' | "${as[@]}" tee "$note" > /dev/null
           "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1
+          # An upgrade with real packages: re-run the installer, then the writer must still work.
+          "${as[@]}" ./install.sh "$f"
+          [ ! -e "$f/venv.old" ]
+          "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1.1
           # Without env.sh the writer must refuse, not fall back to some other docrag.toml.
           "${as[@]}" mv "$f/env.sh" "$f/env.sh.away"
           if "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 2; then

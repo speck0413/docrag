@@ -108,7 +108,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   docrag has no logins, so anyone who can reach it could then add documents. Local `bin/docrag-ingest add`
   works either way.
 - **docmill instead of Docling (experimental):** `--docmill /path/to/docmill` installs the writer without Docling or torch
-  (about 400 MB instead of 3 GB, and no model downloads) and sets `converter = "docmill"` in `docrag.toml`.
+  (about 400 MB instead of 3 GB, and no Docling model downloads; building a search index still fetches
+  the small embedding model from huggingface.co once) and sets `converter = "docmill"` in `docrag.toml`.
   docrag does not ship docmill; supply the executable yourself. It is not yet the production default: that
   waits for whole-corpus benchmark scores within 1% of Docling.
 - **Options:** `--reader-only` installs only the reader (no Python, no uploads) for a store a writer keeps

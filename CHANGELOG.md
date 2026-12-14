@@ -22,7 +22,9 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   keeps files private (umask 027), and never takes over another folder's `docrag.service`. It refuses root and
   copied installs, gives IT the system unit's text instead of a file to copy, treats a failed user-service
   registration as a failure, and restores the previous writer if an upgrade fails. The writer wrapper refuses to
-  run without `env.sh`.
+  run without `env.sh`, keeps a configuration passed to it (so `docrag --config … ingest` limits hold), and
+  refuses to run from a copied install, as does `start.sh`. Every writer upgrade builds a fresh venv and
+  keeps the working one until it succeeds.
 
 ## 0.4.0
 

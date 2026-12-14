@@ -39,6 +39,9 @@ def run(b: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedPr
                 (tools / name).write_text("#!/bin/sh\nexit 0\n")
                 (tools / name).chmod(0o755)
         env = {**env, "PATH": f"{tools}{os.pathsep}{env.get('PATH', '')}"}
+    home = b.parent / "home"  # never the developer's own config or user units
+    home.mkdir(exist_ok=True)
+    env = {**env, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
     return subprocess.run([BASH, str(b / "install.sh"), *args], env=env, capture_output=True, text=True,
                           timeout=120, stdin=subprocess.DEVNULL)
 
@@ -341,3 +344,72 @@ def test_a_failed_writer_upgrade_puts_the_previous_writer_back(tmp_path: Path, e
     r = run(b, [str(folder)], {**env, "PATH": path})
     assert r.returncode != 0 and "previous writer is back" in r.stderr, r.stdout + r.stderr
     assert (folder / "venv" / "previous").read_text() == "the old writer" and not (folder / "venv.old").exists()
+
+
+FAKE_PYTHON = r"""#!/bin/sh
+# A stand-in for python3.12 and the venv it makes: version checks pass, venv copies this file,
+# pip writes a docrag-ingest that reports its configuration (or fails when FAKE_PIP_FAIL is set).
+case "$1" in
+  -c) exit 0 ;;
+  -I) cat > /dev/null; exit 0 ;;
+  -m) case "$2" in
+        venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0 ;;
+        pip) [ -z "${FAKE_PIP_FAIL:-}" ] || { echo "pip: no network" >&2; exit 1; }
+             printf '#!/bin/sh\necho "config=$DOCRAG_CONFIG args=$*"\n' > "$(dirname "$0")/docrag-ingest"
+             chmod +x "$(dirname "$0")/docrag-ingest"; exit 0 ;;
+      esac ;;
+esac
+exit 0
+"""
+
+
+def writer_install(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path, dict[str, str]]:
+    b = bundle(tmp_path)
+    tools = tmp_path / "python-bin"
+    tools.mkdir()
+    (tools / "python3.12").write_text(FAKE_PYTHON)
+    (tools / "python3.12").chmod(0o755)
+    path_env = {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"}
+    path_env.pop("DOCRAG_CONFIG", None)
+    folder = tmp_path / "docrag"
+    r = run(b, ["--service", "system", str(folder)], path_env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return b, folder, path_env
+
+
+def test_the_writer_keeps_a_given_config_and_refuses_to_run_from_a_copy(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    wrapper = folder / "bin" / "docrag-ingest"
+    out = subprocess.run([str(wrapper), "add", "x"], env=path_env, capture_output=True, text=True).stdout
+    assert f"config={folder}/docrag.toml args=add x" in out
+    other = tmp_path / "other.toml"  # docrag --config other.toml ingest passes it this way; its limits must hold
+    out = subprocess.run([str(wrapper), "add", "x"], env={**path_env, "DOCRAG_CONFIG": str(other)},
+                         capture_output=True, text=True).stdout
+    assert f"config={other} " in out
+
+    copy = tmp_path / "copy"
+    shutil.copytree(folder, copy, symlinks=True)
+    (copy / "env.sh").unlink()
+    for script in (copy / "bin" / "docrag-ingest", copy / "start.sh"):
+        r = subprocess.run([BASH, str(script), "add", "x"], env=path_env, capture_output=True, text=True)
+        assert r.returncode == 1 and "belongs to the install in" in r.stderr and "config=" not in r.stdout
+
+
+def test_any_failed_writer_upgrade_restores_the_working_writer(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})
+    assert r.returncode != 0 and "previous writer is back" in r.stderr
+    assert marker.read_text() == "the installed writer" and not (folder / "venv.old").exists()
+
+    # A run killed part-way through the swap: the next run keeps the complete writer, never deletes it.
+    (folder / "venv").rename(folder / "venv.old")
+    (folder / "venv" / "bin").mkdir(parents=True)
+    r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})
+    assert r.returncode != 0 and marker.read_text() == "the installed writer"
+
+    r = run(b, [str(folder)], path_env)  # a good upgrade replaces it and leaves nothing behind
+    assert r.returncode == 0, r.stderr
+    assert not marker.exists() and not (folder / "venv.old").exists()
+    assert (folder / "venv" / "bin" / "docrag-ingest").is_file()
