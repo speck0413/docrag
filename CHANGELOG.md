@@ -1,0 +1,180 @@
+# Changelog
+
+## 0.4.0
+
+Unreleased
+
+Stop every 0.3.0 writer before upgrading. Never delete a live lock, even if an older
+writer suggests it. Back up the store and upgrade both programs together. See
+docs/STORE_FORMAT.md for the new format marker, category-specific originals,
+persistent locks and recovery. Existing 0.3.0 stores remain readable.
+Before writing, set `md_dir`, `raw_dir` and `archive_dir` in the selected local store
+or pass `--md`, `--raw` and `--archive`. Point each path at its existing directory.
+Rename sources that contain commas, colons or whitespace.
+
+0.4.0 changes Markdown output. Figure links now use percent-encoded destinations in
+angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the PDF: …]`
+(or `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
+(BENCHMARK_REPORT.md) ran on a corpus converted with this release.
+
+### Server plugins
+- `templates/server-marketplace` (also in each bundle) is a fill-in-the-blanks Claude Code marketplace for one
+  server: its name, URL, default scope, coverage table, version policy and when to use it. Installing it gives
+  agents a skill and an MCP server for that server with no per-user config.
+
+### Reading and importing at scale
+
+- Use path arguments on grep, find, search, ls and sources. These replace the category,
+  vendor, tool and source read flags. v0.3.0's `--subdir` is now a path argument.
+  For example, `docrag grep -e Pitch -e Package /docs,notes::/internal` searches two trees.
+  With `-e`, give every pattern its own `-e` and use positional arguments for paths. Find takes one positional query. A whole `*` matches
+  one path segment. MCP and HTTP use a comma-separated `paths` string.
+- Choose ingest categories with the global `categories` list. Feedback and internal keep
+  their priorities. Read defaults use `paths` under `[paths]` or each `[[sources]]`.
+  Missing defaults warn and are dropped, falling back to the whole store if necessary.
+  A mistyped path shows available choices. Remote sources require an explicit remote type
+  and URL. Mark a separate local write destination with `[paths]` `writer = true`.
+- Results show scope, skipped supplemental sources and version selection. Use `--unscoped`
+  to ignore defaults, `--with-supplemental` to include supplemental stores, or `name::/path`
+  to select one. Search discovery includes supplemental indexes. Listings, find, grep and
+  search default to latest versions. Broad searches over 50,000 documents show counts
+  and a narrowing tip. Change `warn_unscoped_docs` or set it to zero to disable the note.
+- Targeted manifest reads, an LRU cache, directory pruning, parallel grep and memory-mapped
+  parallel search reduce work on large stores. Batch imports share publication and indexing work.
+- Archive defaults rise to 1,000,000 entries and 64 GiB expanded per archive. Set
+  `max_archive_files` and `max_unpacked_gb` to lower them. Ratio checks and a free-space
+  preflight apply before extraction. HTTP upload errors no longer emit empty result lists.
+  Streaming uploads, conversion deadlines and partial results help diagnose interrupted batches.
+  `docrag serve --port 0` prints the port it actually bound.
+  Recovery publishes a journalled document only if its staged Markdown and figures are the ones the plan recorded;
+  a damaged stage, including a compressed one cut short, stays journalled for the operator, and so do documents whose
+  manifest can't be written, until `docrag-ingest clean-stages` succeeds: the whole publication, including other
+  versions' latest flags and a replaced document's checksum, stays journalled until every write has succeeded.
+  Recovery never acts on a single "not found": a missing journal or manifest must be confirmed by a
+  listing, and a document is committed only over exactly its staged figures. The same holds for batch
+  snapshots (folders, archives, SharePoint), the version folders that latest flags are reset in, and the
+  writer's check of the journal before it removes a stage, stage cleanup's check of a live writer's lock,
+  `clean-stages`' final journal check and the SharePoint delta checkpoint.
+- Code spans, HTML comments and autolinks are read left to right, first one wins: a `<!--` inside an inline
+  code span, or a backtick inside an earlier comment, no longer hides a later image on its line; latest-only
+  `ls` hides a superseded `x.MD_assets/` folder.
+- Inline code spans end at thematic breaks (including spaced ones such as `- - -`) and setext underlines
+  (including `--`), so a backtick above one can't hide an image below it. A thematic break is never a list
+  item. A thematic break or code fence left of the list item's content column ends the list, and a fence at that
+  column, or on the marker's own line (`10. ~~~`), is a fence inside the item (ordered markers use ASCII
+  digits only, and a tab after a marker never crashes grep), so an indented example image after
+  it stays code, as does one right after a closing code fence. grep stays linear on lines with many
+  comments.
+- A folder import or OneDrive sync stops with an error when a listed file can't be read, or a listed entry
+  turns out to be a folder whose type couldn't be read, instead of skipping it. If installing originals or writing
+  the journal fails (a full disk), the originals just installed are taken back, unless the journal was written
+  and names them, so none is left without a row. An I/O error right after a document's rename keeps its
+  figures in place for the replay; a plan rolled back before it removes its unused new original, once the journal no longer names it; the
+  original is first listed in `md/.unused-originals.json`, so a crash in between doesn't leave it behind. A later document that would nest under a stored one
+  (`a.md.zst/b.md` after `a.md`) is refused with a plain sentence. Two documents that would share a figure folder
+  (`x.MD` and `x.MD.md`) are refused before anything is installed; a batch whose
+  document names would nest (`a.md` beside `a.md.zst/b.md`) is refused before anything is created; a
+  replaced original is removed from `raw/` only once confirmed gone, otherwise the journal keeps it.
+- A change between plain and compressed Markdown removes the old copy before dropping its row; concurrent
+  first adds to a new store recheck ownership under the owner lock instead of failing.
+  Recovery drops a plan only when nothing of it can be in place (see STORE_FORMAT.md); a lost stage after
+  publication began, or a rollback that itself fails, stays journalled for a restore from backup. `clean-stages` exits 1 while
+  anything stays journalled.
+- A client upload to a server that refuses the connection says nothing was uploaded, instead of
+  "Upload outcome unknown". A header picture no longer takes a body figure's place.
+
+### New sources and original files
+
+- Import Markdown files with their linked images, and pull a GitHub repository or chosen subfolders with
+  `docrag-ingest add --from-github OWNER/REPO [--ref R] [--path SUB ...]` (`github_base_url`,
+  `github_token_env` for private repositories and Enterprise). The file count is checked before anything is
+  downloaded, and sizes only for the files that will be imported.
+  Imported figures are numbered by link position, so supplying a missing image later keeps every other number.
+  A published imported figure never changes silently: changing one needs `--replace`, which first archives the
+  old figures (restoring a deleted figure counts as a change), and an import missing some of a document's images
+  is refused. Grep cites only a document's own figures outside code, picking the one nearest the match. Back up the whole store: imported
+  figures can't be rebuilt from `raw/`. A Markdown file added on its own brings no images; add its folder instead.
+- Grep page and figure citations: a stray backtick no longer hides later page markers and figures (code spans end at
+  their paragraph or quote, as in CommonMark, and escaped backticks are text), and quoted, wrapped and empty image
+  links, alt text with brackets, page-marker lines and `.MD` files cite the right figure or none. Reference-style
+  images (`![alt][label]`) are left as they are, with a warning. Image syntax docrag doesn't parse (deeper bracket
+  nesting, shortcut references, alt text across lines, and titles or `<…>` destinations that run onto the next
+  line) never borrows a neighbouring figure's citation; inline code inside alt text or a title is text (even when the
+  span wraps), as is a `]` in a link or autolink nested in alt text, and a heading,
+  list item, blockquote or thematic break ends any image syntax left open. Figures equally near above and below a
+  match name none, and so does a paragraph holding image syntax that isn't a complete one-line image. A code span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
+- PDF figures: a picture that spans two pages is placed once, on its first page, and no longer displaces the
+  next picture, and a literal `<!-- image -->` in a document no longer takes a picture's place; a header picture (Docling's furniture layer) is listed under Figures on its own page.
+- Markdown import follows CommonMark for escaped images (`\![…](…)`) and images inside autolinks or HTML comments:
+  all are text, for the writer and for grep's citations.
+- Imported Markdown images keep their title as searchable text in parentheses after the rewritten link.
+  Documents already imported keep their old text until imported again.
+- Warnings from an archive (such as a skipped link) no longer replace its documents' own warnings, and an input with
+  no supported files says so.
+- Agents can fetch an original file, or render one PDF page as a PNG, with `docrag original <doc> [--page N] --out FILE`
+  (also on MCP and HTTP). This is off by default: grant it per category, vendor or tool with `allow_originals`.
+- Grep hits in PDFs show their page number.
+- Experimental converter choice: `converter = "docmill"` or `--converter docmill` uses the Rust docmill binary
+  (`docmill_binary` or `DOCRAG_DOCMILL`). Docling stays the default.
+  docmill is a separate project and docrag does not ship it.
+  Operators must build or obtain the **full** binary from the docmill project.
+  The docmill converter is experimental and unsupported for production in 0.4.0.
+  docmill's own `docmill__*` metadata is dropped, and words its OCR reads inside a figure are listed under it.
+- The benchmark adds plain tools on the original files, a held-out suite and a hard multi-step suite with
+  planted contradictions (BENCHMARK_REPORT.md).
+
+### Upgrade notes
+
+- `docrag image` now prints two tab-separated columns per figure in local and remote mode.
+  Cite the first column (store path) and open the second (local file).
+
+- A hard kill, including a forced exit after a conversion timeout, can leave temporary
+  `.stage-*` originals under `raw/`. A later add does not remove these files.
+  These copies consume disk space proportional to the size of the interrupted batch.
+  Stop all writers on every host and run `docrag-ingest clean-stages` with the same store configuration.
+
+- An unmarked legacy store serves reads only. For the one-time ownership migration, stop writers,
+  verify the separate Markdown, raw and archive roots, and run `docrag-ingest add` locally once
+  with an unchanged original and its original metadata and relative name. Restart the server
+  to enable uploads. See [deployment](docs/DEPLOYMENT.md#server).
+- Set a non-empty `md_dir` for each local `[[sources]]` entry. Use versions without commas for new ingests.
+
+- Create a new store with `docrag-ingest add` before starting `serve`. The server requires an existing store.
+- Version folders preserve the original spelling as in 0.3.0. Filters and retries treat `1`, `V1` and `v1` as equivalent.
+- `read` and `stat` exit with code 1 for missing paths and still print the remaining results.
+- Use `--reconvert` to regenerate Markdown and figures for an unchanged original.
+
+- Move global keys such as `allow_upload` and `search` above `[paths]`. Both programs
+  accept the deprecated 0.3.0 placement with a warning. Remove duplicate settings.
+- Relative store paths now resolve from the config folder. Check paths before upgrading.
+- Rebuild older search indexes with `docrag-ingest index`. Signatures now include converted text, and index
+  format 2 drops chunks that hold only page markers; the reader refuses format-1 indexes and says to rebuild.
+- `docrag-ingest` supports Python 3.11 to 3.13 (CPU PyTorch has no 3.14 wheel yet).
+- Replacement copies a shared 0.3.0 original into `archive/` and leaves it in `raw/` for
+  other categories. Existing manifested device names such as `aux.md` remain readable
+  where supported. Use portable names for new ingests.
+- Store roots must be disjoint. Replacing unmanifested Markdown needs explicit consent
+  and saves a read-only copy under `archive/.unmanifested/`.
+- Ingest rejects incomplete conversions and path collisions, preserves read permissions
+  and verifies archive copies before replacement.
+- Batch uploads refresh each affected index once. If indexing fails after storage,
+  the result includes a warning and a repair command.
+- Federated reads, find, search and grep distinguish different conversions of the same original.
+- Install the bundled wheel with constraints.txt. Linux x86-64 uses CPU PyTorch.
+  The static Linux reader needs a search-capable remote server for semantic search.
+- New `linux-x86_64-glibc` bundle with local semantic search, built on Rocky Linux 9 for glibc 2.34 or later.
+  It ships Microsoft's ONNX Runtime 1.31.0 as `libonnxruntime.so.1`, to keep beside `docrag`.
+  docs/DEPLOYMENT.md has a Rocky Linux 9 install.
+- A remote client sends a folder that compresses past the writer's 1000:1 guard (a repetitive log) stored, as raw
+  zstd blocks, so it ingests remotely as it does locally.
+- ONNX Runtime's usage telemetry to Microsoft is turned off: both programs set `ORT_DISABLE_TELEMETRY=1` unless it is
+  already set.
+- Verify downloads against SHA256SUMS. BENCHMARK_REPORT.md has the v0.4.0 benchmark (n=3, Haiku and Sonnet).
+
+## 0.3.0
+
+This release split the Rust reader from the Python ingestion tool. It introduced
+per-version manifests, replacement with archived originals, archive uploads and
+a conversion queue. Readers gained federated queries, an MCP server and a Claude
+Code plugin. The writer added OneDrive and SharePoint imports. Platform bundles
+shipped under the MIT license.

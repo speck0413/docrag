@@ -10,10 +10,13 @@ them with citations back to the original page. They also get figures as PNGs, ve
 ## Architecture (one diagram: docs/architecture.png)
 | part | owns | never |
 |---|---|---|
-| `docrag` (Rust, `rust/src/`) | every read: CLI, MCP (`docrag mcp`), HTTP server (`docrag serve`), federation of several stores, the query side of search; `docrag ingest` only *hands files over* | writes `md/`, `raw/`, `archive/` or the index |
+| `docrag` (Rust, `rust/src/`) | every read: CLI, MCP (`docrag mcp`), HTTP server (`docrag serve`), federation of several stores, the query side of search; `docrag ingest` only *hands files over* | writes `md/` (except timeout cleanup below), `raw/`, `archive/` or the index |
 | `docrag-ingest` (Python, `src/docrag_ingest/`) | every write: Docling conversion, originals, manifests, versions and latest, replace and archive, archive unpacking, search index, SharePoint/OneDrive | serves readers, or speaks HTTP or MCP |
 | the store on disk | the contract, in `docs/STORE_FORMAT.md` | n/a |
 
+- **Timeout cleanup exception.** After the timed-out writer exits, Rust may delete only the
+  unpublished stage folder that the writer registered for that run under `md/`. The writer
+  withdraws registration before journalling. Rust must never delete a pending publication.
 - **The only link between the two programs** is the `docrag-ingest add` command line:
   - stdout `{"results":[...]}`.
   - Exit codes: 0 ok, 3 exists with different content, 1 error.
@@ -32,7 +35,9 @@ them with citations back to the original page. They also get figures as PNGs, ve
 - Versions, latest per document, priorities (feedback 3 > internal 2 > other 1), and archiving replaced originals.
 - Read tools for agents (CLI, MCP, HTTP) that give the same answers locally and remotely.
 - Optional semantic search over the same Markdown.
-- Pulling from SharePoint/OneDrive into the store.
+- Pulling from SharePoint/OneDrive and importing GitHub repositories at a specific commit.
+- Reading originals with `original` only for category/vendor/tool entries in `allow_originals` (empty by default).
+- Experimental conversion with an operator-supplied docmill binary. Docling remains the default.
 - Easy deployment: one download per platform, one config file.
 
 ## Out of scope (do not add)
@@ -57,11 +62,13 @@ them with citations back to the original page. They also get figures as PNGs, ve
    - Every behaviour change gets a test.
 5. **Safety on write:**
    - Originals are byte-identical and read-only.
-   - Writes run under `md/.ingest.lock` with atomic renames.
-   - Archives reject `..` and absolute paths, and refuse more than 8 GB or 20,000 files.
+   - Publication runs under `md/.ingest.lock` with atomic renames. Keep persistent OS lock files and replay `.pending.json` before writing.
+   - Archives reject `..` and absolute paths, and enforce configurable `max_unpacked_gb` (64 GiB) and
+     `max_archive_files` (1,000,000 entries), plus compression ratio limits. Before extraction,
+     check free staging space for declared expanded bytes plus 10% (at least 64 MiB extra).
 6. **Errors are plain sentences** that say what to do next (for example "pass --replace to replace it").
-7. **Versions move together:** `Cargo.toml`, `pyproject.toml`, `src/docrag_ingest/__init__.py` and
-   `plugin/.claude-plugin/plugin.json`.
+7. **Versions move together:** `Cargo.toml`, `pyproject.toml`, `src/docrag_ingest/__init__.py`,
+   `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`.
 8. **Git:** never commit to `main` directly when a branch is in use. Never commit corpora (`corpus*/`) or results
    with secrets.
 
@@ -79,8 +86,15 @@ them with citations back to the original page. They also get figures as PNGs, ve
 uv sync --extra dev --extra search && cargo build --release && uv run pytest tests -q
 ```
 - **Releases:** push a tag `vX.Y.Z`. CI tests, then publishes one bundle per platform:
-  - Contents: binary, Python wheel, docs, plugin, example config, license.
-  - Linux is a static MUSL build without the local ONNX search model.
+  - Contents: binary, Python wheel, docs, plugin, example config, license. Smoke-test extracted bundles and publish `SHA256SUMS`.
+  - Linux (`.tar.zst` and `.tar.gz`) comes twice: `linux-x86_64`, a static MUSL build without the local ONNX
+    search model, and `linux-x86_64-glibc`, built on Rocky Linux 9 with search and Microsoft's ONNX Runtime
+    library beside the binary (glibc 2.34 or later).
+  - Windows uses `.zip`. CI tests both Rust feature sets. Build before pytest so it exercises that binary.
+- **Before a release, run the review council:** `scripts/council.py --base <last tag>`.
+  - **Members:** four independent reviewers, Claude on code, ops and release, plus GPT-6.3-Astra in Codex. Each works on its own snapshot of the working tree.
+  - **Output:** a merged `council/<time>/verdict.md` (gitignored).
+  - **Rule:** don't tag a release that the verdict calls NOT READY for production.
 
 ## Roadmap (agreed direction, not yet built)
 - **One program:** merge back into a single `docrag` once conversion can run in Rust (docling.rs). Config picks

@@ -1,0 +1,10 @@
+# Client config for {{SERVER_NAME}}. The plugin's MCP server reads it; you can also use it on the command line:
+#   docrag --config <this file> grep -i "term"
+allow_upload = {{ALLOW_UPLOAD}}   # true: offer `docrag ingest` to this server (the server decides whether it accepts)
+
+[[sources]]
+name = "{{SOURCE_NAME}}"
+type = "remote"
+url = "{{SERVER_URL}}"
+# Default read scope: the category/vendor/tool folders this plugin is about. Agents can still widen a search.
+paths = [{{SCOPE_PATHS}}]

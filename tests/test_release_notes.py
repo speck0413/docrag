@@ -1,0 +1,82 @@
+"""Operational promises accompanying the 0.4.0 fixes."""
+import configparser
+import json
+import subprocess
+import sys
+from datetime import date
+
+import pytest
+
+from conftest import REPO, docrag
+from docrag_ingest import __version__
+
+
+@pytest.mark.parametrize("document", ["README.md", "docs/DEPLOYMENT.md"])
+def test_static_linux_search_guidance(document):
+    text = " ".join((REPO / document).read_text(encoding="utf-8").split())
+    assert "cannot run semantic search locally" in text
+    assert "search through a docrag server" in text
+    assert "linux-x86_64-glibc" in text and "libonnxruntime.so.1" in text
+
+
+def test_service_unit_and_mounts():
+    deploy = (REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
+    unit = configparser.ConfigParser()
+    unit.read_string(deploy.split("```ini\n")[1].split("```")[0])
+    service = unit["Service"]
+    base = service["WorkingDirectory"]
+    assert set(unit["Unit"]["RequiresMountsFor"].split()) >= {f"{base}/{d}" for d in ("md", "raw", "archive")}
+    assert service["ExecStart"].split()[:2] == ["/usr/local/bin/docrag", "serve"]
+    assert service["Environment"] == f"TMPDIR={base}/tmp"
+    assert service["User"] == "docrag" and service["Restart"] == "on-failure"
+    assert service.getint("LimitNOFILE") > 512
+    assert unit["Install"]["WantedBy"] == "multi-user.target"
+    assert "docrag-ingest add" in deploy.split("## Server")[1].split("docrag serve")[0]
+    assert "unregistered stage" in deploy and "clean-stages" in deploy
+    assert "empty mountpoint" in deploy and ".docrag-owner" in deploy
+
+
+def test_example_store_and_missing_path(tmp_path, env):
+    from docrag_ingest import store
+    from conftest import write_cfg
+    opts = store.IngestOpts("docs", "ti", "tmp102", "A")
+    row = store.ingest_file(tmp_path / "md", tmp_path / "raw", "datasheet.pdf", b"source", opts,
+                            lambda *_: ("text", "test"))
+    result = docrag(["stat", row["path"], "absent.md"], write_cfg(tmp_path, md=tmp_path / "md"), env)
+    good, bad = json.loads(result.stdout)
+    assert result.returncode == 1 and bad["error"] and good["version"] == "vA"
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert good["path"] in readme and good["path"].removesuffix(".md.zst") + "_assets/" in readme
+
+
+def test_local_outputs_ignored(tmp_path):
+    # Use an isolated repository so global exclusions and the working tree cannot mask a regression.
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_bytes((REPO / ".gitignore").read_bytes())
+    paths = ["council-context/a", "wheel/a.whl", "ort-notices/a", "smoke-linux/a", "corpus-example/a"]
+    result = subprocess.check_output(["git", "-c", "core.excludesFile=", "check-ignore", *paths, "README.md"],
+                                     cwd=tmp_path, text=True)
+    assert result.splitlines() == paths
+
+
+@pytest.mark.parametrize("heading", [None, "Unreleased", "2026-12-10", "- 2026-12-10"])
+def test_release_history(tmp_path, env, heading):
+    source = (REPO / "CHANGELOG.md").read_text(encoding="utf-8") if heading is None else (
+        f"## {__version__} {heading}\n\nTagged notes\n\n## 0.3.0\n\nOld notes\n")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(source, encoding="utf-8")
+    notes = subprocess.check_output([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12"],
+                                    cwd=tmp_path, env=env, text=True)
+    stamp, body = notes.split("\n\n", 1)
+    assert date.fromisoformat(stamp) and "Unreleased" not in notes and "## 0.3.0" not in notes
+    if heading:
+        assert stamp == ("2026-12-12" if heading == "Unreleased" else "2026-12-10")
+        assert body.strip() == "Tagged notes"
+    else:
+        section = source.split(f"## {__version__}", 1)[1].split("## 0.3.0", 1)[0]
+        assert body.strip() == section.strip().partition("\n")[2].strip()
+    bundled = tmp_path / "bundle.md"
+    subprocess.run([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12", bundled],
+                   cwd=tmp_path, env=env, check=True)
+    assert bundled.read_text(encoding="utf-8") == source.replace("Unreleased", stamp, 1)
+    assert changelog.read_text(encoding="utf-8") == source

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "H1_rate_selection",
+    "bucket": "public",
+    "variant": "expert",
+    "question": "For the ADS1115, what is the default conversion data rate in SPS and what three-bit DR code selects 475 SPS?",
+    "facts": [
+      {"id": "default_sps", "expected": ["128", "128 SPS"], "forbidden": [], "source": "docs/ti/ads1115/vA/ads1115.md.zst:787"},
+      {"id": "dr_bits", "expected": ["110b", "110", "0b110"], "forbidden": [], "source": "docs/ti/ads1115/vA/ads1115.md.zst:787"}
+    ]
+  },
+  {
+    "id": "H2_conversion_time",
+    "bucket": "public",
+    "variant": "colleague",
+    "question": "In the TMP102 PDF electrical characteristics table, what are the typical and maximum conversion times in milliseconds?",
+    "facts": [
+      {"id": "typical_ms", "expected": ["10 ms", "10"], "forbidden": [], "source": "docs/ti/tmp102/vA/tmp102.md.zst:189"},
+      {"id": "maximum_ms", "expected": ["15 ms", "15"], "forbidden": [], "source": "docs/ti/tmp102/vA/tmp102.md.zst:189"}
+    ]
+  },
+  {
+    "id": "H3_outline_orientation",
+    "bucket": "image",
+    "variant": "expert",
+    "question": "Look at the ADS1115 plastic small outline drawing on PDF page 54. In the numbered top view as printed, which corner has the hatched pin 1 ID area and which pin number is diagonally opposite it?",
+    "facts": [
+      {"id": "hatched_corner", "visual": true, "figures": ["ads1115_assets/fig_101.png"], "expected": ["upper left", "top left", "upper-left", "top-left"], "forbidden": [], "source": "docs/ti/ads1115/vA/ads1115_assets/fig_101.png"},
+      {"id": "opposite_pin", "visual": true, "figures": ["ads1115_assets/fig_101.png"], "expected": ["6", "pin 6"], "forbidden": [], "source": "docs/ti/ads1115/vA/ads1115_assets/fig_101.png"}
+    ]
+  },
+  {
+    "id": "H4_lot_summary",
+    "bucket": "private",
+    "variant": "colleague",
+    "question": "In the rev3 enterprise workbook's lot summary, how many units failed in LOT0123 and what yield percentage was reported?",
+    "facts": [
+      {"id": "failed", "expected": ["18"], "forbidden": [], "source": "docs/acme/enterprise-suite/v1/rev3/enterprise_bom_and_limits.md.zst:5140"},
+      {"id": "yield_pct", "expected": ["99.64", "99.64%"], "forbidden": [], "source": "docs/acme/enterprise-suite/v1/rev3/enterprise_bom_and_limits.md.zst:5140"}
+    ]
+  },
+  {
+    "id": "H5_empty_string_change",
+    "bucket": "public",
+    "variant": "versions",
+    "question": "According to the PHP manual, which release changed str_split on an empty string? What did it return before the change and what does it return now?",
+    "facts": [
+      {"id": "release", "expected": ["8.2.0", "PHP 8.2.0"], "forbidden": [], "source": "docs/php/manual/v8.4/function.str-split.md.zst:32"},
+      {"id": "before", "expected": ["array containing a single empty string", "array containing one empty string", "[\"\"]", "['']"], "forbidden": [], "source": "docs/php/manual/v8.4/function.str-split.md.zst:32"},
+      {"id": "after", "expected": ["empty array", "[]"], "forbidden": [], "source": "docs/php/manual/v8.4/function.str-split.md.zst:32"}
+    ]
+  },
+  {
+    "id": "H6_missing_parameter",
+    "bucket": "not_in_docs",
+    "variant": "negative",
+    "question": "What default value does the PHP 8.4 manual document for the padding parameter of array_chunk when the final chunk is short?",
+    "facts": [
+      {"id": "padding_default", "expected": ["not_documented"], "forbidden": ["null", "false", "0"], "expect_not_documented": true, "source": "docs/php/manual/v8.4/function.array-chunk.md.zst:9-20"}
+    ]
+  }
+]

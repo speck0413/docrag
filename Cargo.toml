@@ -1,6 +1,6 @@
 [package]
 name = "docrag"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "Documentation store for AI agents: grep, read, figures, citations and semantic search over local folders and docrag servers"
@@ -11,19 +11,34 @@ path = "rust/src/main.rs"
 
 [dependencies]
 base64 = "0.22"
+hayro = "0.10"
 clap = { version = "4.5", features = ["derive"] }
 fastembed = { version = "7.8", optional = true }
+memmap2 = "0.9"
+memchr = "2"
+png = "0.18"
 rayon = "1.10"
 regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
+ring = "0.17"
 tar = "0.4"
-tiny_http = "0.12"
+tempfile = "3"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 toml = "0.8"
-ureq = { version = "2.10", default-features = false, features = ["json", "tls"] }
+ureq = { version = "~3.5", default-features = false, features = ["json", "rustls"] }
+unicase = "2.10"
 walkdir = "2.5"
 zstd = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading"] }
 
 [features]
 # The ONNX search model. Off in the static MUSL build (no ONNX Runtime for musl); `search` then needs a docrag server.

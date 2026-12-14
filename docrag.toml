@@ -1,31 +1,57 @@
 # docrag.toml: read by `docrag` (Rust client/server) and `docrag-ingest` (Python pipeline).
 # No logins: who can read or write is decided by folder permissions, or by who can reach the server.
+# Global keys (such as allow_upload and search) go above [paths]; move them there in a 0.3.0 config.
 
-# --- Standalone: everything on this computer, store on a local disk or network share ---
-[paths]
-md_dir = "corpus/md"          # Markdown, figures, manifests (and the search index)
-raw_dir = "corpus/raw"        # originals, byte for byte (default: next to md_dir)
-
+# Global write allowlist, shown with an extra owner-defined category.
+# categories = ["docs", "src", "internal", "feedback", "firmware"]
+# warn_unscoped_docs = 50000  # 0 disables the large-search note
+# converter = "docling"       # or "docmill" (experimental)
+# Supply docmill yourself. The full build supports drawings and embedded DoclingDocument JSON.
+# docrag does not ship the executable.
+# docmill_binary = "bin/docmill"  # relative to this file, overridden by DOCRAG_DOCMILL
+# allow_originals = ["docs/acme/widget"]  # exact category/vendor/tool grants, default []
+# github_base_url = "https://github.com"  # or an Enterprise HTTPS base
+# github_token_env = "GITHUB_TOKEN"       # environment variable name only
 allow_upload = false          # true: offer `docrag ingest` (runs docrag-ingest on this machine)
 search = false                # true: semantic search (`docrag-ingest index` builds the index)
+# Streaming uploads get 60 seconds plus one second per MiB (1 MiB/s).
 # max_upload_mb = 1024        # largest file or archive `docrag ingest` sends / the server accepts
+# max_archive_files = 1000000 # entries per archive or packed folder
+# max_unpacked_gb = 64        # expanded file data per archive or packed folder, in GiB
 # max_conversions = 4          # server: conversions at once; further uploads wait in a queue
+# conversion_timeout_secs = 3600  # server: positive deadline per upload, including all archive members
 # ingest_command = ["docrag-ingest"]   # how to run the Python pipeline, if not on PATH
+
+# Relative md_dir, raw_dir and archive_dir paths are based on the folder containing this config.
+# --- Standalone: everything on this computer, store on a local disk or network share ---
+[paths]
+# Optional read defaults for a single local or remote store
+# paths = ["/firmware", "/specs/ti"]
+md_dir = "corpus/md"          # Markdown, figures, manifests (and the search index)
+raw_dir = "corpus/raw"        # originals, byte for byte
+archive_dir = "corpus/archive" # replaced originals. All three paths are required for writes.
 
 # --- Server: the same file on the server, then `docrag serve --host 0.0.0.0 --port 8321` ---
 # allow_upload = true lets clients upload with `docrag ingest`; search = true serves search.
 
-# --- Client of a server: replace [paths] above with ---
+# --- Client of a server: remove [paths] and set these global keys above any tables ---
 # mode = "remote"
 # server_url = "http://docs-server:8321"
-# allow_upload = true         # offer `docrag ingest` (the server decides whether it accepts)
+# Set allow_upload above to true to offer `docrag ingest` (the server decides whether it accepts)
 
-# --- Several stores at once (results are merged, duplicates by original hash shown once) ---
+# --- Several stores at once (find, grep and search deduplicate only matching original and Markdown hashes at the same path) ---
+# Choose one of [paths] md_dir, remote mode/server_url, or [[sources]]. To combine
+# them, set writer = true beside md_dir in [paths] for local writes and serve.
+# Reads use [[sources]] first, then server_url, then [paths]. Remote sources require
+# type = "remote" and url. Only local sources take md_dir, raw_dir and archive_dir.
 # [[sources]]
 # name = "team"
 # type = "remote"
 # url = "http://docs-server:8321"
+# paths = ["/docs/acme/widget"]
 #
 # [[sources]]
 # name = "mine"
 # md_dir = "/mnt/share/docs/md"
+# supplemental = true
+# paths = ["/internal", "/feedback"]

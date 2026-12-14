@@ -1,0 +1,324 @@
+"""Release gates use the same metadata as installed clients."""
+import json
+import os
+import subprocess
+import tomllib
+
+import yaml
+
+from conftest import REPO, RUST, INGEST
+
+
+def test_release_versions(tmp_path, env):
+    from docrag_ingest import __version__
+
+    assert tomllib.loads((REPO / "Cargo.toml").read_text())["package"]["version"] == __version__
+    assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"] == __version__
+    assert json.loads((REPO / "plugin/.claude-plugin/plugin.json").read_text())["version"] == __version__
+    assert json.loads((REPO / ".claude-plugin/marketplace.json").read_text())["plugins"][0]["version"] == __version__
+    for cmd in ([RUST], INGEST):
+        assert subprocess.check_output([*cmd, "--version"], cwd=tmp_path, env=env, text=True).split()[-1] == __version__
+    if os.getenv("GITHUB_REF_TYPE") == "tag":
+        assert os.environ["GITHUB_REF_NAME"] == "v" + __version__
+
+
+def test_static_server_cannot_advertise_onnx(tmp_path, env):
+    static = os.getenv("CI_STATIC") == "true"
+    from conftest import Server, add, write_cfg
+    src = tmp_path / "x.md"
+    src.write_text("abc")
+    assert add(tmp_path, [src], tmp_path, env, extra=["--index"]).returncode == 0
+    idx = next((tmp_path / "md").rglob(".docrag-index"))
+    meta = json.loads((idx / "meta.json").read_bytes())
+    meta.update(model="bge-small-en-v1.5" if static else "unavailable", dim=384)
+    import hashlib
+    vectors = bytes(384 * 4)
+    meta["vectors_sha256"] = hashlib.sha256(vectors).hexdigest()
+    (idx / "vectors.f32").write_bytes(vectors)
+    (idx / "meta.json").write_text(json.dumps(meta))
+    server = Server(write_cfg(tmp_path, md=tmp_path / "md", search=True), dict(env, DOCRAG_EMBED_MODEL=meta["model"]))
+    try:
+        assert server.get("/v1/health")[1]["search"] is False
+        status, result = server.post("/v1/search", {"query": "abc"})
+        assert status >= 400 and result["error"] and "hits" not in result
+    finally:
+        server.stop()
+
+
+def test_lockfiles_constraints_and_release_workflow():
+    from docrag_ingest import __version__
+
+    from packaging.requirements import Requirement
+
+    assert __version__ == "0.4.0"
+    for file, name in (("Cargo.lock", "docrag"), ("uv.lock", "docrag-ingest")):
+        packages = tomllib.loads((REPO / file).read_text(encoding="utf-8"))["package"]
+        assert [p["version"] for p in packages if p["name"] == name] == [__version__]
+    pins = (REPO / "constraints.txt").read_text().splitlines()
+    locked = {f'{p["name"]}=={p["version"]}' for p in packages}
+    assert all(pin.split(" ;")[0] in locked for pin in pins)
+    for name in ("torch", "torchvision"):
+        cpu = next(p for p in packages if p["name"] == name and p["version"].endswith("+cpu"))
+        assert cpu["source"]["registry"].endswith("/whl/cpu")
+        versions = [str(req.specifier) for req in map(Requirement, pins)
+                    if req.name == name and req.marker.evaluate({"sys_platform": "linux"})]
+        assert versions == ["==" + cpu["version"]]
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())
+    for machine in ("x86_64", "aarch64"):
+        platform = {"sys_platform": "linux", "platform_machine": machine}
+        for name in ("torch", "torchvision"):
+            req = next(r for r in map(Requirement, project["project"]["dependencies"]) if r.name == name)
+            assert req.marker.evaluate(platform)
+            assert any(p["name"] == name and p["version"].endswith("+cpu") and p["version"] in req.specifier
+                       for p in packages)
+    for path in ("README.md", "docs/DEPLOYMENT.md", ".github/workflows/release.yml"):
+        text = (REPO / path).read_text(encoding="utf-8")
+        assert text.index("whl/cpu torch torchvision") < text.index("pip install -c constraints.txt python/*.whl")
+
+
+def test_release_guidance_and_eval_privacy():
+    import re
+
+    from docrag_ingest import __version__
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "BENCHMARK_REPORT.md" in readme
+    assert __version__ in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
+    for file in (REPO / "eval").glob("*.json"):
+        assert not re.search(r"(?i)(?:/(?:home|users)/|[a-z]:[\\/]+users[\\/]+)", file.read_text(encoding="utf-8"))
+
+
+def test_published_upgrade_options(tmp_path, env):
+    import sys
+    from docrag_ingest import __version__
+    from conftest import docrag, ingest
+
+    (tmp_path / "CHANGELOG.md").write_bytes((REPO / "CHANGELOG.md").read_bytes())
+    notes = subprocess.check_output([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12"],
+                                    cwd=tmp_path, env=env, text=True)
+    help_text = docrag(["grep", "--help"], tmp_path, env).stdout
+    for option in ("--unscoped", "--with-supplemental", "-e"):
+        assert option in notes and option in help_text
+    assert "PATHS" in help_text
+    for key in ("max_archive_files", "max_unpacked_gb", "warn_unscoped_docs"):
+        assert key in notes
+    assert "clean-stages" in notes and ".stage-*" in notes
+    assert ingest(["clean-stages", "--help"], tmp_path, env).returncode == 0
+
+
+def test_scale_generator(tmp_path, env):
+    import sys
+    from conftest import docrag
+
+    folder = tmp_path / "scale"
+    subprocess.run([sys.executable, REPO / "scripts/gen_scale_store.py", folder, "2", "--categories", "3",
+                    "--vendors", "2"], cwd=tmp_path, env=env, check=True)
+    rows = json.loads(docrag(["sources", "--json"], folder, env).stdout)
+    assert [row["docs"] for row in rows] == [2, 2, 2]
+    hit = docrag(["search", "voltage", "/cat02"], folder, env)
+    assert not hit.returncode and "cat02/v/t/v1/vendor" in hit.stdout and "cat01" not in hit.stdout
+
+
+def test_shipped_config_disables_search_and_upload(tmp_path, env):
+    from conftest import docrag
+
+    config = (REPO / "docrag.toml").read_bytes()
+    (tmp_path / "docrag.toml").write_bytes(config)
+    (tmp_path / tomllib.loads(config.decode())["paths"]["md_dir"]).mkdir(parents=True)
+    source = tmp_path / "manual.md"
+    source.write_text("test")
+    result = docrag(["ingest", str(source), "--vendor", "a", "--tool", "b", "--version", "1"], tmp_path, env)
+    assert result.returncode == 1 and "allow_upload" in result.stderr
+    result = docrag(["search", "test"], tmp_path, env)
+    assert result.returncode == 1 and "search" in result.stderr.lower()
+
+
+def test_bundle_gates_and_fixture():
+    import re
+    import pypdfium2
+
+    jobs = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]
+    assert set(jobs["bundle"]["needs"]) == {"tests", "production-pdf"}
+    assert jobs["release"]["needs"] == "bundle"
+    assert "if" not in jobs["release"]  # every run checks the checksums and notes; only a tag publishes
+    checks, publish = [step for step in jobs["release"]["steps"] if "name" in step]
+    assert "sha256sum -c SHA256SUMS" in checks["run"] and "if" not in checks
+    assert publish["if"] == "github.ref_type == 'tag'" and "gh release create" in publish["run"]
+    tag_check = next(step for step in jobs["tests"]["steps"] if "Cargo.toml" in step.get("name", ""))
+    assert tag_check["if"] == "github.ref_type == 'tag'" and 'v$version' in tag_check["run"]
+    steps = jobs["tests"]["steps"]
+    assert any(step.get("with", {}).get("components") == "clippy" for step in steps)
+    lint, = [step["run"] for step in steps if step.get("run", "").startswith("cargo clippy")]
+    assert "--all-targets" in lint and "matrix.static && '--no-default-features'" in lint
+    assert lint.endswith("-- -D warnings")
+    matrix = jobs["tests"]["strategy"]["matrix"]
+    assert set(matrix["python"]) == {"3.11", "3.12", "3.13"} and set(matrix["static"]) == {True, False}
+    assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"] == ">=3.11,<3.14"
+    targets = jobs["bundle"]["strategy"]["matrix"]["include"]
+    assert {t["platform"]: (t["os"], t["features"]) for t in targets} == {
+        "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-latest", "--no-default-features"),
+        "linux-x86_64-glibc": ("ubuntu-latest", "")}
+    glibc, = [t for t in targets if "container" in t]
+    # Built on the oldest supported glibc, from a pinned image, against a checksummed ONNX Runtime shared library.
+    assert re.fullmatch(r"docker\.io/rockylinux/rockylinux:9@sha256:[0-9a-f]{64}", glibc["container"])
+    assert jobs["bundle"]["container"] == "${{ matrix.container }}"
+    ort, = [s["run"] for s in jobs["bundle"]["steps"] if "ORT_LIB_LOCATION=" in s.get("run", "")]
+    assert "sha256sum -c" in ort and "onnxruntime-linux-x64-1.31.0.tgz" in ort and "rpath,$ORIGIN" in ort
+    for job in jobs.values():
+        for step in job["steps"]:
+            if "uses" in step:
+                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"])
+                if step["uses"].startswith("dtolnay/rust-toolchain@"):
+                    assert step["with"]["toolchain"] == "1.93.1"
+    commands = {job: "\n".join(step.get("run", "") for step in data["steps"]) for job, data in jobs.items()}
+    for job in ("tests", "bundle"):
+        assert commands[job].index("cargo build") < commands[job].index("pytest tests -q")
+    pdf_job = commands["production-pdf"]
+    assert pdf_job.index("cargo build") < pdf_job.index("pytest tests/production_pdf.py")
+    assert commands["bundle"].index("bundle_notices.py") < commands["bundle"].index("scripts/smoke_bundle.py")
+    assert 'scripts/release_notes.py "$ver" "$tag_date" "$d/CHANGELOG.md"' in commands["bundle"]
+    assert commands["release"].index("scripts/release_notes.py") < commands["release"].index("--notes-file notes.md")
+    pdf = pypdfium2.PdfDocument(REPO / "tests/fixtures/stations.pdf")
+    try:
+        assert len(pdf) and pdf[0].get_width() > 0
+    finally:
+        pdf.close()
+
+
+def test_production_guidance():
+    deploy = (REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
+    client = tomllib.loads(deploy.split("named `notes-upload.toml`")[1].split("```toml")[1].split("```")[0])
+    assert client == {"mode": "remote", "server_url": "http://docs-server:8321", "allow_upload": True}
+    assert "docrag --config notes-upload.toml ingest" in deploy
+    for phrase in ("Sites.Selected", "offline_access", ".sharepoint_tokens-", "0600"):
+        assert phrase in deploy
+
+
+def test_native_bundle_checks(monkeypatch, tmp_path):
+    import runpy
+
+    notice = runpy.run_path(str(REPO / "scripts/bundle_notices.py"))
+    # The collector needs an Apache dependency even in this isolated fixture.
+    with_apache = "example v1|Apache-2.0"
+    pkg = tmp_path / "registry/src/registry/example-1"
+    pkg.mkdir(parents=True)
+    metadata = json.dumps({"packages": [{"name": "example", "version": "1", "manifest_path": str(pkg / "Cargo.toml")}]})
+    monkeypatch.setattr(subprocess, "check_output", lambda cmd, **kw: with_apache if cmd[1] == "tree" else metadata)
+    (pkg / "LICENSE").write_text("Apache License END OF TERMS AND CONDITIONS")
+    linux = notice["collect"]("x86_64-unknown-linux-musl", [])
+    assert "Rich Felker" in linux and "Permission is hereby granted" in linux
+    assert "Rich Felker" not in notice["collect"]("x86_64-pc-windows-msvc", [])
+
+
+def test_release_target_notices(tmp_path, monkeypatch):
+    import runpy
+    import zipfile
+
+    monkeypatch.chdir(REPO)
+    collect = runpy.run_path(str(REPO / "scripts/bundle_notices.py"))["collect"]
+    # Only the separately downloaded native wheel is a fixture. Cargo reads
+    # the actual locked packages and their license files for both bundles.
+    wheel = tmp_path / "onnxruntime-1.31.0-fixture.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name in ("LICENSE", "ThirdPartyNotices.txt"):
+            archive.writestr("onnxruntime/" + name, "native fixture")
+    for target, flags in (("x86_64-unknown-linux-musl", ["--no-default-features"]),
+                          ("x86_64-pc-windows-msvc", [])):
+        notices = collect(target, flags, wheel)
+        assert ("native fixture" in notices) == (not flags)
+        section = notices.split("=== alloc-stdlib v0.2.4 (BSD-3-Clause) ===")[1].split("===")[0]
+        assert "2016 Dropbox, Inc." in section and "THIS SOFTWARE IS PROVIDED" in section
+
+
+def test_bundle_smoke_runs_offline(tmp_path, env, monkeypatch):
+    import runpy
+    import shutil
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_SHA", "fixture")
+    monkeypatch.setenv("DOCRAG_CONFIG", "unrelated.toml")
+    monkeypatch.setenv("DOCRAG_EMBED_MODEL", "hash")
+    shutil.copy2(RUST, tmp_path / RUST.name)
+    # A glibc build with search loads ONNX Runtime from beside the binary, as in its bundle.
+    ort = RUST.with_name("libonnxruntime.so.1")
+    if ort.is_file():
+        shutil.copy2(ort, tmp_path / ort.name)
+    native = os.name == "nt" or ort.is_file()
+    for document in ("README.md", "BENCHMARK_REPORT.md"):
+        (tmp_path / document).write_text("/tree/fixture/scripts) /tree/fixture/eval)")
+    (tmp_path / "THIRD_PARTY_NOTICES.txt").write_text(
+        "zstd/LICENSE musl libc (MIT) Rich Felker ONNX Runtime 1.31.0 / ThirdPartyNotices.txt oniguruma/COPYING")
+    config = (REPO / "docrag.toml").read_text(encoding="utf-8")
+    (tmp_path / "docrag.toml").write_text(f"ingest_command = {json.dumps(INGEST)}\n" + config, encoding="utf-8")
+    commands = []
+    check_output = subprocess.check_output
+
+    def execute(args, **kwargs):
+        if args[0] == tmp_path / RUST.name:
+            assert "DOCRAG_CONFIG" not in os.environ
+            assert os.getenv("DOCRAG_EMBED_MODEL") == (None if native else "hash")
+            # Check the smoke script's model selection, then use the hermetic test environment.
+            commands.append(args[1])
+            kwargs["env"] = env
+        return check_output(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "check_output", execute)
+    runpy.run_path(str(REPO / "scripts/smoke_bundle.py"))
+    assert {"ingest", "read", "stat", "grep", "find", "search"} <= set(commands)
+
+
+def test_release_operating_limits():
+    import re
+
+    deploy = (REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
+    assert deploy.index("useradd --system --user-group") < deploy.index("install -d -o docrag")
+    server = deploy.split("## Server\n")[1].split("\n## ")[0]
+    minimal, hardening = server.split("### Hardening")
+    assert "docrag serve" in minimal.split("### Minimal")[1]
+    assert "TMPDIR" in hardening and "max_conversions" in hardening
+    for path in ("docs/DEPLOYMENT.md", "docs/USER_GUIDE.md", "docrag.toml"):
+        text = (REPO / path).read_text(encoding="utf-8")
+        assert re.search(r"\bconversion_timeout_secs\s*=\s*3600\b", text)
+
+
+def test_bundle_ignores_keep_fixtures_visible(tmp_path, env):
+    (tmp_path / ".gitignore").write_bytes((REPO / ".gitignore").read_bytes())
+    git = ["git", "-c", "core.excludesFile=" + os.devnull]
+    subprocess.run([*git, "init", "-q"], cwd=tmp_path, env=env, check=True)
+    bundles = ["docrag." + suffix for suffix in ("zip", "tar.gz", "tar.zst")]
+    fixtures = ["tests/fixtures/" + name for name in bundles]
+    ignored = subprocess.check_output([*git, "check-ignore", *bundles, *fixtures], cwd=tmp_path, env=env, text=True)
+    assert ignored.splitlines() == bundles
+
+
+def test_deployment_examples_use_distinct_inputs():
+    import re
+
+    guide = (REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
+    examples = re.findall(r"(?:add|ingest) (\S+\.pdf) --vendor acme --tool widget --version ([\w.]+)", guide)
+    assert len(examples) >= 3
+    assert len({os.path.basename(name) for name, _ in examples}) == len({v for _, v in examples}) == len(examples)
+
+
+def test_service_account_imports_use_private_tmpdir():
+    commands = []
+    for doc in (REPO / "docs").rglob("*.md"):
+        for line in doc.read_text(encoding="utf-8").replace("\\\n", " ").splitlines():
+            if "sudo -u docrag " in line and "docrag-ingest" in line and " add " in line:
+                commands.append(line)
+    assert commands
+    for command in commands:
+        assert "TMPDIR=/srv/docrag/tmp" in command.split("sudo -u docrag ", 1)[1].split("docrag-ingest", 1)[0]
+
+
+def test_missing_windows_notice_wheel(tmp_path, monkeypatch):
+    import runpy
+    import pytest
+
+    collect = runpy.run_path(str(REPO / "scripts/bundle_notices.py"))["collect"]
+    metadata = json.dumps({"packages": [{"name": "ort-sys", "version": "1", "manifest_path": str(tmp_path / "Cargo.toml")}]})
+    monkeypatch.setattr(subprocess, "check_output", lambda cmd, **kw: "ort-sys v1|MIT" if cmd[1] == "tree" else metadata)
+    workflow = (REPO / ".github/workflows/release.yml").read_text()
+    command = next(line.strip() for line in workflow.splitlines() if "pip download" in line and "ort-notices" in line)
+    with pytest.raises(SystemExit) as exc:
+        collect("x86_64-pc-windows-msvc", [])
+    assert command in str(exc.value)
