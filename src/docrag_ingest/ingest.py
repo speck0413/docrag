@@ -296,8 +296,8 @@ _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 _QUOTE = re.compile(r"(?: {0,3}>[ \t]?)*")
 _TICKS = re.compile(r"`+")
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
-_LIST_ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
-_MARKER = re.compile(r"( *)([-+*]|\d{1,9}[.)])([ \t]*)")
+_LIST_ITEM = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)")  # ASCII digits only, as in CommonMark
+_MARKER = re.compile(r"( *)([-+*]|[0-9]{1,9}[.)])([ \t]*)")
 
 
 def _indent(line: str) -> int:
@@ -313,16 +313,22 @@ def _indent(line: str) -> int:
     return col
 
 
-def _content_column(item: str) -> int:
-    """Where a list item's content starts: `- x` 2, `1. x` 3, `-   x` 4 (more than 4 spaces, or none, count as 1)."""
+def _content_start(item: str) -> tuple[int, int]:
+    """Where a list item's content starts, as (column, index in the line): `- x` 2, `1. x` 3, `-   x` 4, `-\tx` 4
+    (more than 4 columns of gap, or none, count as 1). A tab widens the column but is one character."""
     line = item.rstrip("\r\n")
     lead, marker, gap = _MARKER.match(line).groups()
     start = col = len(lead) + len(marker)
     for ch in gap:
         col += 1 if ch == " " else 4 - col % 4
-    rest = line[len(lead) + len(marker) + len(gap):]
-    return start + (col - start if rest and 1 <= col - start <= 4 else 1)
-_BLOCK = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|<!--|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$))")
+    if line[start + len(gap):] and 1 <= col - start <= 4:
+        return col, start + len(gap)
+    return start + 1, start + min(len(gap), 1)
+
+
+def _content_column(item: str) -> int:
+    return _content_start(item)[0]
+_BLOCK = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|<!--|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$))")
 # A thematic break (never a list item), or a setext underline (any `-` or `=` run under a paragraph line):
 # either ends the block.
 _RULE = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})")
@@ -492,7 +498,7 @@ def _prose_image_links(text, code=None):
         # inside a list item, fences are read from its content column; one can also start on the item's own line
         # (`10. ~~~`), read from that item's column
         inner = body[list_col:] if list_col and body[:list_col] == " " * list_col else body
-        marker_fence = item and _FENCE.match(body.rstrip("\r\n")[_content_column(body):])
+        marker_fence = item and _FENCE.match(body.rstrip("\r\n")[_content_start(body)[1]:])
         if closing:
             if depth == fence_depth and closing.fullmatch(
                     body[fence_strip:] if body[:fence_strip] == " " * fence_strip else body):
@@ -509,7 +515,7 @@ def _prose_image_links(text, code=None):
                 list_col = _content_column(body)
             yield from prose(start, offset)
             fence_depth, fence_strip = depth, list_col if opening is marker_fence else len(body) - len(inner)
-            if _indent(body) < list_col:
+            if opening is not marker_fence and _indent(body) < list_col:
                 list_col = 0  # a fence left of the list item's content ends the list
             closing = re.compile(rf" {{0,3}}{opening[1][0]}{{{len(opening[1])},}}[ \t\r\n]*")
             start = end

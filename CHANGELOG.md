@@ -61,7 +61,8 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 - Inline code spans end at thematic breaks (including spaced ones such as `- - -`) and setext underlines
   (including `--`), so a backtick above one can't hide an image below it. A thematic break is never a list
   item. A thematic break or code fence left of the list item's content column ends the list, and a fence at that
-  column, or on the marker's own line (`10. ~~~`), is a fence inside the item, so an indented example image after
+  column, or on the marker's own line (`10. ~~~`), is a fence inside the item (ordered markers use ASCII
+  digits only, and a tab after a marker never crashes grep), so an indented example image after
   it stays code, as does one right after a closing code fence. grep stays linear on lines with many
   comments.
 - A folder import or OneDrive sync stops with an error when a listed file can't be read, or a listed entry

@@ -1160,8 +1160,9 @@ fn indent(line: &str) -> usize {
     col
 }
 
-/// Where a list item's content starts: `- x` 2, `1. x` 3, `-   x` 4 (more than 4 spaces, or none, count as 1).
-fn content_column(item: &str) -> usize {
+/// Where a list item's content starts, as (column, byte offset): `- x` 2, `1. x` 3, `-   x` 4, `-\tx` 4 (more
+/// than 4 columns of gap, or none, count as 1). A tab widens the column but is one byte.
+fn content_start(item: &str) -> (usize, usize) {
     let lead = item.len() - item.trim_start_matches(' ').len();
     let after = &item[lead..];
     let marker = if after.starts_with(['-', '+', '*']) {
@@ -1181,8 +1182,11 @@ fn content_column(item: &str) -> usize {
         }
         gap += 1;
     }
-    let rest = !item[start + gap..].trim().is_empty();
-    start + if rest && (1..=4).contains(&(col - start)) { col - start } else { 1 }
+    if !item[start + gap..].is_empty() && (1..=4).contains(&(col - start)) {
+        (col, start + gap)
+    } else {
+        (start + 1, start + gap.min(1))
+    }
 }
 
 pub fn code_mask(text: &str) -> Vec<bool> {
@@ -1191,7 +1195,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         [
             Regex::new(r"^(?: {0,3}>[ \t]?)*").unwrap(),
             Regex::new(r"^ {0,3}(`{3,}|~{3,})").unwrap(),
-            Regex::new(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)").unwrap(),
+            Regex::new(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)").unwrap(), // ASCII digits, as in CommonMark
             Regex::new(r"^ {0,3}#{1,6}(?:[ \t]|$)").unwrap(),
             Regex::new(r"`+").unwrap(),
             // a thematic break, or a setext underline under a paragraph line: either ends the block
@@ -1282,8 +1286,8 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         };
         // a fence opens here, read from the open item's column, or on the item's own line (`10. ~~~`) from its column
         let opened = fence_at(inner).map(|f| (f, body.len() - inner.len(), false)).or_else(|| {
-            let col = if item { content_column(body) } else { 0 };
-            (item && col <= body.len()).then(|| fence_at(&body[col..]).map(|f| (f, col, true))).flatten()
+            let (col, at) = if item { content_start(body) } else { (0, 0) };
+            item.then(|| fence_at(&body[at..]).map(|f| (f, col, true))).flatten()
         });
         if let Some((ch, n, d, col)) = closing {
             let fenced = from(col);
@@ -1308,7 +1312,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             prose(&mut mask, start, offset);
             mask[offset..end].fill(true);
             closing = Some((ch, n, depth, col));
-            if indent(body) < list_col {
+            if !on_marker && indent(body) < list_col {
                 list_col = 0; // a fence left of the list item's content ends the list
             }
             start = end;
@@ -1316,7 +1320,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
         } else if !blank {
             in_code = false;
             if item {
-                list_col = content_column(body);
+                list_col = content_start(body).0;
             } else if thematic && indent(body) < list_col {
                 list_col = 0; // a thematic break left of the list item's content ends the list
             } else if blank_before && !body.starts_with([' ', '\t']) {

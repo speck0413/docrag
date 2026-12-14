@@ -1548,7 +1548,7 @@ def _commit(md: Path, raw: Path, payload, originals, manifests=None, confirmed=N
                 publish_original(Path(prepared), Path(path))
             originals.clear()
             atomic_write(md / ".pending.json", journal())
-        except Exception:
+        except BaseException:  # an interrupt too: no journal names these originals yet
             _take_back(md / ".pending.json", installed)
             raise
         recover(md, raw, archive_verified=True, manifests=manifests, payload=payload, confirmed=confirmed)

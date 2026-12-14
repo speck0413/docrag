@@ -3067,17 +3067,38 @@ def test_examples_after_a_nearly_flush_rule_or_a_closing_fence_stay_code(tmp_pat
     (src / "h.md").write_text("-   item\n\n    ```\n    ![one](one.png) WIDEFENCE\n    ```\n")
     # council 33: a fence can open on the list marker's own line
     (src / "i.md").write_text("10. ~~~\n    ![one](one.png) MARKERFENCE\n    ~~~\n")
+    # council 34: a tab after the marker is one character but several columns; the item goes on after the fence
+    (src / "j.md").write_text("-\t~~~\n    ![one](one.png) TABFENCE\n    ~~~\n")
+    (src / "k.md").write_text("10. ~~~\ncode\n~~~\n\n![real](real.png) AFTERITEMFENCE\n")
     work = write_cfg(tmp_path / "work", md=md)
     assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
                      "--tool", "t", "--version", "1", "--no-index"]) == 0
-    assert [p.parent.name for p in md.rglob("fig_*.png")] == ["c_assets"]
-    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE|ITEMFENCE|MARKERFENCE"], work,
+    assert sorted(p.parent.name for p in md.rglob("fig_*.png")) == ["c_assets", "k_assets"]
+    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE|ITEMFENCE|MARKERFENCE|TABFENCE|AFTERITEMFENCE"],
+                   work,
                    env).stdout.splitlines()
-    assert "[figure:" in next(line for line in found if "INLIST" in line)
+    for word in ("INLIST", "AFTERITEMFENCE"):
+        assert "[figure:" in next(line for line in found if word in line)
     for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE", "ORDERED", "TENRULE", "WIDE", "ITEMFENCE", "WIDEFENCE",
-                 "MARKERFENCE"):
+                 "MARKERFENCE", "TABFENCE"):
         line = next(line for line in found if word in line)
         assert "[figure:" not in line, line
+
+
+def test_lists_in_any_script_never_crash_the_reader(tmp_path, env):
+    """Council 34: a tab or a multi-byte character after a list marker, and non-ASCII digits (`١.`, not a list
+    marker in CommonMark), never make grep or MCP fail: list columns are kept apart from byte offsets."""
+    folder = tmp_path / "md/docs/v/t/v1"
+    folder.mkdir(parents=True)
+    (folder / "x.md").write_text("-\t中文 <!-- c --> ALPHA\n\n١. text BETA\n\n- 中文\n  ~~~\n  GAMMA\n  ~~~\n"
+                                 "\n1.\t١٢ DELTA\n", encoding="utf-8")
+    work = write_cfg(tmp_path / "work", md=tmp_path / "md")
+    found = docrag(["grep", "ALPHA|BETA|GAMMA|DELTA"], work, env)
+    assert found.returncode == 0, found.stderr
+    assert all(word in found.stdout for word in ("ALPHA", "BETA", "GAMMA", "DELTA"))
+    reply = docrag(["mcp"], work, env, stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "grep", "arguments": {"patterns": ["ALPHA"]}}}) + "\n")
+    assert reply.returncode == 0 and "ALPHA" in reply.stdout, reply.stderr
 
 
 def test_grep_scans_long_comment_lines_in_linear_time(tmp_path, env):
@@ -3145,9 +3166,10 @@ def test_a_journal_written_despite_an_error_keeps_its_originals(tmp_path, monkey
         assert (raw / m.raw_path[4:]).is_file()
 
 
-def test_a_batch_that_fails_while_installing_originals_leaves_none(tmp_path, monkeypatch):
+@pytest.mark.parametrize("error", [OSError(errno.EIO, "I/O error"), KeyboardInterrupt()])
+def test_a_batch_that_fails_while_installing_originals_leaves_none(tmp_path, monkeypatch, error):
     """Council 30: an error installing the second original of a batch takes back the first, so a failed batch
-    leaves no original without a row and a retry stores exactly one per document."""
+    leaves no original without a row and a retry stores exactly one per document. Council 34: an interrupt too."""
     from docrag_ingest import cli, store
 
     src, md = tmp_path / "input", tmp_path / "md"
@@ -3162,11 +3184,14 @@ def test_a_batch_that_fails_while_installing_originals_leaves_none(tmp_path, mon
     def failing(tmp, path):
         calls.append(path)
         if len(calls) == 2:
-            raise OSError(errno.EIO, "I/O error")
+            raise error
         publish(tmp, path)
 
     monkeypatch.setattr(store, "publish_original", failing)
-    assert cli.main(argv) != 0
+    try:
+        assert cli.main(argv) != 0
+    except KeyboardInterrupt:
+        pass
     monkeypatch.undo()
     originals = lambda: sorted(p.name for p in (tmp_path / "raw").rglob("*")  # noqa: E731
                                if p.is_file() and not p.name.startswith("."))
