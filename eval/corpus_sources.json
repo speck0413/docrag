@@ -1,0 +1,66 @@
+{
+ "about": "Public originals of the benchmark's main store (corpus_v4), as benchmarked. scripts/bench_data.py fetch --download gets them and checks these hashes; the fictional ACME fixtures come from the generator scripts. Vendors revise these files, so use a snapshot for exact data.",
+ "public": [
+  {
+   "category": "docs",
+   "vendor": "rpi",
+   "tool": "rp2040",
+   "version": "v1",
+   "name": "rp2040-datasheet.pdf",
+   "sha256": "a4c31537d6052d2b83a12c0d550b1e0a172ca12a342d3dee40d8d03416028b4d",
+   "url": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf",
+   "license": "Raspberry Pi Ltd datasheet (CC BY-ND 4.0)"
+  },
+  {
+   "category": "docs",
+   "vendor": "rpi",
+   "tool": "rp2350",
+   "version": "v1",
+   "name": "rp2350-datasheet.pdf",
+   "sha256": "b048edd5bed92643912697e04c70f3e482c9b7db88375863d21faf1cae09c537",
+   "url": "https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf",
+   "license": "Raspberry Pi Ltd datasheet (CC BY-ND 4.0)"
+  },
+  {
+   "category": "docs",
+   "vendor": "ti",
+   "tool": "ads1115",
+   "version": "vA",
+   "name": "ads1115.pdf",
+   "sha256": "eefff4d412ce2dcd7e659f47238edc9b2fa02e5971f2625af730502033701834",
+   "url": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
+   "license": "Texas Instruments datasheet; download from TI, do not redistribute"
+  },
+  {
+   "category": "docs",
+   "vendor": "ti",
+   "tool": "tmp102",
+   "version": "vA",
+   "name": "tmp102.pdf",
+   "sha256": "c9da6620ef95f75ce94372f670a84d168e05922dd32cebfaa6517083f15ebfaf",
+   "url": "https://www.ti.com/lit/ds/symlink/tmp102.pdf",
+   "license": "Texas Instruments datasheet; download from TI, do not redistribute"
+  },
+  {
+   "category": "docs",
+   "vendor": "ti",
+   "tool": "tps22916",
+   "version": "vD",
+   "name": "tps22916.pdf",
+   "sha256": "a4d81b70556d5564aaee9baf455b7651375a94c629448f3f7e7ced2f5c41b33f",
+   "url": "https://www.ti.com/lit/ds/symlink/tps22916.pdf",
+   "license": "Texas Instruments datasheet; download from TI, do not redistribute"
+  },
+  {
+   "category": "docs",
+   "vendor": "php",
+   "tool": "manual",
+   "version": "v8.4",
+   "url": "https://www.php.net/distributions/manual/php_manual_en.tar.gz",
+   "members": "php-chunked-xhtml",
+   "count": 11919,
+   "files_digest": "c2cd3b83abb01a67c90db75ac4ab13a4d5ad2505e60c11ebc60fcd0abed450b8",
+   "license": "PHP Documentation Group (CC BY 3.0)"
+  }
+ ]
+}

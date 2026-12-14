@@ -49,6 +49,28 @@ them alone gives no evidence that a packaged binary runs. Check the extracted
 bundle smoke tests on each platform before release.
 
 ## Benchmark
+
+### Benchmark data
+The stores and results are not in the repository: the vendors' files aren't ours to redistribute, and results
+quote them. `scripts/bench_data.py` keeps them reproducible:
+```bash
+# after a benchmark run: pack both stores' originals (byte for byte), their ingest order and the results
+uv run python scripts/bench_data.py snapshot ~/bench-snapshots --hard /elsewhere/v4_hard
+# on any machine: unpack a snapshot (checked against SHA256SUMS and every original's hash) ...
+uv run python scripts/bench_data.py fetch /elsewhere/bench-data --from ~/bench-snapshots/docrag-bench-data-<date>.tar.zst
+# ... or download the public originals listed in eval/corpus_sources.json instead (stops if a vendor revised one)
+uv run python scripts/bench_data.py fetch /elsewhere/bench-data --download
+# rebuild the main and hard stores, their plain and originals copies, and print the BENCH_* settings (about an hour)
+uv run python scripts/bench_data.py build /elsewhere/bench-data /elsewhere/bench-stores
+# put a snapshot's result files back into eval/ (for BENCH_REGRADE or the report)
+uv run python scripts/bench_data.py restore-results ~/bench-snapshots/docrag-bench-data-<date>.tar.zst
+```
+- A snapshot rebuilds the benchmarked stores exactly; `build` compares the rebuilt manifests with it and says so.
+  With `--download`, the fictional ACME fixtures come from their generators and the result is close, not exact.
+- Keep snapshots private (they hold the vendors' files), with their `SHA256SUMS` line. Take a new one after
+  every published run, and before deleting a store.
+
+### Running it
 ```bash
 # the v0.4.0 run, all four arms: no tools; plain tools on the original files; plain tools on an uncompressed copy
 # of the Markdown; docrag serving the store itself (BENCH_STORE_MD, default corpus_v4/md)

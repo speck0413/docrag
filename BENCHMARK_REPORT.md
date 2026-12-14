@@ -224,8 +224,10 @@ project. See `docs/DEPLOYMENT.md`.
 
 ## Files
 The question suites are in the repository. The result files below are not: they hold generated answers and
-quoted corpus text, so they stay with the maintainer (written to `eval/`, which ignores them) and are
-available on request.
+quoted corpus text. They are kept, with every original of both stores, in a private snapshot
+(`docrag-bench-data-20261214.tar.zst`, SHA-256 `8ee967aa…`) that `scripts/bench_data.py` unpacks, verifies and
+rebuilds the stores from; the public originals are also listed with their URLs and hashes in
+`eval/corpus_sources.json` (see "Benchmark data" in `docs/DEVELOPMENT.md`). Available on request.
 - **Main suite:**
   - `eval/benchmark_v0.4.json` (docrag);
   - `eval/benchmark_v0.4_native_plain.json` (no tools, and plain tools on the Markdown and the originals).
