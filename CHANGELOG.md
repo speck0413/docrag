@@ -14,7 +14,7 @@ Rename sources that contain commas, colons or whitespace.
 
 0.4.0 changes Markdown output. Figure links now use percent-encoded destinations in
 angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the PDF: …]`
-lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
+(or `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
 (BENCHMARK_REPORT.md) ran on a corpus converted with this release.
 
 ### Reading and importing at scale
@@ -64,6 +64,7 @@ lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 ben
   docmill is a separate project and docrag does not ship it.
   Operators must build or obtain the **full** binary from the docmill project.
   The docmill converter is experimental and unsupported for production in 0.4.0.
+  docmill's own `docmill__*` metadata is dropped, and words its OCR reads inside a figure are listed under it.
 - The benchmark adds plain tools on the original files, a held-out suite and a hard multi-step suite with
   planted contradictions (BENCHMARK_REPORT.md).
 

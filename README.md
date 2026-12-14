@@ -37,7 +37,7 @@ Both modes use the same `docrag.toml` ([example](docrag.toml)).
 
 0.4.0 changes Markdown output. Figure links now use percent-encoded destinations in
 angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the PDF: …]`
-lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
+(or `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
 (BENCHMARK_REPORT.md) ran on a corpus converted with this release.
 
 ## Install

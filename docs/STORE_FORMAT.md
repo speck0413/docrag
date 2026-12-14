@@ -195,7 +195,8 @@ Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
   ending in `_assets` are reserved for figures. Move legacy documents out of such folders before replacing figures.
 - Figure destinations use percent-encoded UTF-8 (slashes preserved), with an angle-bracket Markdown destination.
   Escape backslashes and square brackets in captions. Readers also accept plain 0.3.0 destinations.
-  A PDF link may be followed by `> [text in figure, from the PDF: label · label]`.
+  A PDF link may be followed by `> [text in figure, from the PDF: label · label]`. A figure without a text layer
+  may instead be followed by `> [text in figure, read by OCR: word · word]` when the converter's OCR read words in it.
   Use labels for discovery only. Inspect the PNG to verify associations, connections and values.
 - Existing manifest paths remain authoritative. Legacy `raw/vendor/tool/version-hash/name` originals may be
   shared, so replacement archives a copy and leaves the shared file in place. No bulk migration is required.

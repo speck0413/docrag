@@ -114,3 +114,39 @@ def test_remote_converter_override_rejected(tmp_path, env):
     write_cfg(tmp_path, url="http://127.0.0.1:1", allow_upload=True)
     r = docrag(["ingest", "a.html", *ARGS, "--converter", "docmill"], tmp_path, env)
     assert r.returncode and "remote server" in r.stderr
+
+
+def test_docmill_ocr_words_and_private_meta(tmp_path, monkeypatch):
+    """docmill's `docmill__*` metadata must not leak into the Markdown (docling-core printed `[2]` and `True`), and
+    words OCR read inside a figure without a text layer are listed under it."""
+    import json
+
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, ImageRef
+    from PIL import Image
+
+    doc = DoclingDocument(name="scan")
+    pic = doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 100), "white"), dpi=72))
+    for word in ("SCAN 47", "3.25  mA"):
+        doc.add_text(label=DocItemLabel.TEXT, text=word, parent=pic)
+    doc.add_text(label=DocItemLabel.TEXT, text="[Page 1 has no text layer]")
+    data = json.loads(doc.model_dump_json())
+    data["pictures"][0]["meta"] = {"docmill__label_rows": [2]}
+    data["texts"][2]["meta"] = {"docmill__no_text_layer": True}
+    program = tmp_path / "fake.py"
+    program.write_text(f"""import sys
+from pathlib import Path
+(Path(sys.argv[-1]) / (Path(sys.argv[2]).stem + '.json')).write_text({json.dumps(data)!r})
+""")
+    if os.name == "nt":
+        exe = tmp_path / "fake.cmd"
+        exe.write_text(f'@"{sys.executable}" "{program}" %*')
+    else:
+        exe = program
+        exe.write_text(f"#!{sys.executable}\n" + exe.read_text())
+        exe.chmod(0o700)
+    monkeypatch.setenv("DOCRAG_DOCMILL", str(exe))
+    src = tmp_path / "scan.html"
+    src.write_text("original")
+    text, _ = pipeline.convert_document(src, tmp_path, "scan.md", converter="docmill")
+    assert "> [text in figure, read by OCR: SCAN 47 · 3.25 mA]" in text
+    assert "[2]" not in text and "True" not in text and "[Page 1 has no text layer]" in text

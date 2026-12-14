@@ -9,6 +9,7 @@ Output Markdown carries:
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import os
 import subprocess
 import re
@@ -63,6 +64,17 @@ def fill_placeholders(md: str, blocks: list[str]) -> str:
     return text
 
 
+def _ocr_text(doc: Any, pic: Any) -> str:
+    """Words a converter recognized inside a figure that has no text layer (a scanned drawing), kept as the
+    picture's text children. Docling's Markdown leaves them out, so they are listed like `_figure_text`."""
+    words = []
+    for ref in getattr(pic, "children", None) or []:
+        text = getattr(ref.resolve(doc), "text", "")
+        if text and text.strip():
+            words.append(" ".join(text.split()))
+    return " · ".join(words)
+
+
 def _figure_text(pdf: Any, pic: Any, cache: dict, stack: ExitStack) -> str:
     """Words the PDF itself prints inside a figure (pin numbers, part values, axis labels) from the text layer,
     so they can be grepped. Docling leaves them out of the Markdown. Empty for raster figures and non-PDFs."""
@@ -104,7 +116,24 @@ def _docmill(src: Path, binary: str) -> Any:
         graph = Path(output) / (src.stem + ".json")
         if not graph.is_file():
             raise ValueError("docmill produced no JSON. Check the installed version.")
-        return DoclingDocument.model_validate_json(graph.read_bytes())
+        data = json.loads(graph.read_bytes())
+        _drop_docmill_meta(data)
+        return DoclingDocument.model_validate(data)
+
+
+def _drop_docmill_meta(node: Any) -> None:
+    """docling-core prints unknown item metadata into the Markdown (docmill's `docmill__label_rows` became a stray
+    `[2]` line), so drop docmill's own keys before export."""
+    if isinstance(node, dict):
+        meta = node.get("meta")
+        if isinstance(meta, dict):
+            for key in [k for k in meta if k.startswith("docmill__")]:
+                del meta[key]
+        for value in node.values():
+            _drop_docmill_meta(value)
+    elif isinstance(node, list):
+        for value in node:
+            _drop_docmill_meta(value)
 
 
 def _docling(src: Path, ocr: bool) -> Any:
@@ -195,6 +224,8 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
         block = f"![{tag}](<{quote(stem)}_assets/{name}>)"
         if words := _figure_text(pdf, pic, cache, stack):
             block += f"\n> [text in figure, from the PDF: {words}]"
+        elif words := _ocr_text(doc, pic):
+            block += f"\n> [text in figure, read by OCR: {words}]"
         if caption_url and caption_model:
             from .vision import caption_figure
 
