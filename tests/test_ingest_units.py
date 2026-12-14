@@ -1449,6 +1449,36 @@ def test_export_fills_placeholders_with_body_pictures(tmp_path):
     assert Image.open(tmp_path / "x_assets/fig_002.png").getpixel((1, 1)) == (0, 0, 255)
 
 
+def test_export_places_a_picture_spanning_pages_once(tmp_path):
+    """A picture with provenance on pages 1 and 2 fills its slot on page 1 only; the picture that belongs on page 2
+    keeps its own place there (council 17)."""
+    from contextlib import ExitStack
+
+    from docling_core.types.doc import BoundingBox, DoclingDocument, ImageRef, ProvenanceItem, Size
+    from PIL import Image
+
+    from docrag_ingest import ingest as pipeline
+
+    def on(page):
+        return ProvenanceItem(page_no=page, charspan=(0, 0), bbox=BoundingBox(l=0, t=50, r=50, b=0))
+
+    doc = DoclingDocument(name="span")
+    for page in (1, 2):
+        doc.add_page(page_no=page, size=Size(width=100, height=100))
+    doc.add_text(label="text", text="RED START", prov=on(1))
+    red = doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 200), "red"), dpi=72), prov=on(1))
+    red.prov.append(on(2))
+    doc.add_text(label="text", text="BLUE START", prov=on(2))
+    doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 200), "blue"), dpi=72), prov=on(2))
+    doc.add_text(label="text", text="BLUE END", prov=on(2))
+    with ExitStack() as stack:
+        text = pipeline._export(doc, tmp_path, "x.md", None, stack, "", "")
+    first, _, second = text.partition("<!-- page: 2 -->")
+    assert "x_assets/fig_001.png" in first and "fig_001" not in second
+    assert "x_assets/fig_002.png" in second.partition("BLUE START")[2].partition("BLUE END")[0]
+    assert "## Figures" not in text
+
+
 def test_image_link_parsing_scales_linearly(tmp_path):
     """Malformed image links can't make the writer backtrack: unfinished links with long whitespace runs (council 14)
     and repeated `![x](<` openers (council 15) each parse 64,000 repetitions in well under the old quadratic time."""

@@ -3368,6 +3368,13 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
         "![ext](http://e.org/x \"title\n---\n![se](five.png) SETEXT\n\n"
         "![unfinished\n- ![real](six.png) LISTITEM\n\n"
         "![one](one.png)\nAMBIGUOUS\n![two](two.png)\n\n"
+        # council 17: a code span that wraps is still inline; a ] in a nested link or an autolink closes nothing
+        "![a `x\n]` SPANCODE](https://example.org/x)\n![r1](one.png) R1\n\n"
+        "![a `x\ny\n]` SPANB](https://example.org/x)\n![r2](two.png) R2\n\n"
+        "![ext](http://e.org/x \"t `a\nb` TICKSPAN\")\n![r3](three.png) R3\n\n"
+        "![external `sample\nmore` WRONGCODE](https://example.org/x)\n![r4](four.png) R4\n\n"
+        "![external [link](https://example.org/])\nWRONGLINK](https://example.org/x)\n![r5](five.png) R5\n\n"
+        "![external <https://example.org/]>\nWRONGAUTO](https://example.org/x)\n![r6](six.png) R6\n\n"
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n", newline=newline)  # reference images too; CRLF blank lines end paragraphs
     root, work = tmp_path / "store", cfg(tmp_path)
@@ -3376,7 +3383,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
     assets = root / "md/docs/acme/widget/v1.0/a_assets"
     assert len(list(assets.iterdir())) == 11  # one per distinct picture
     warnings = json.loads(result.stdout)["results"][0]["warnings"]
-    assert sum("alt text runs across lines" in w for w in warnings) == 5  # multi, three, paren, MISNEST, CLOSED
+    assert sum("alt text runs across lines" in w for w in warnings) == 6  # multi, three, paren, MISNEST, CLOSED, WRONGCODE
     assert any("![multi line MULTI](…)" in w for w in warnings)
 
     def hit(word):
@@ -3384,14 +3391,16 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env, newline):
         return line
 
     for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED",
-                 "MISANGLE", "TITLEWORD", "CODEALT", "TICKTITLE", "AMBIGUOUS"):
+                 "MISANGLE", "TITLEWORD", "CODEALT", "TICKTITLE", "AMBIGUOUS",
+                 "SPANCODE", "SPANB", "TICKSPAN", "WRONGCODE", "WRONGLINK", "WRONGAUTO"):
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
     assert " | real]" in hit("REAL")
     assert " | valid]" in hit("AFTERVALID")
     for word, caption in (("FA", "fa"), ("FB", "fb"), ("FIG2", "fig2"), ("AFTEROPEN", "after"), ("AFTERHEAD", "head"),
                           ("ACTUAL", "actual"), ("TTLINE", "tt"), ("LISTB", "li"), ("QUOTEB", "qb"), ("SETEXT", "se"),
-                          ("LISTITEM", "real")):
+                          ("LISTITEM", "real"), ("R1", "r1"), ("R2", "r2"), ("R3", "r3"), ("R4", "r4"),
+                          ("R5", "r5"), ("R6", "r6")):
         assert f" | {caption}]" in hit(word), word
     for word in ("MANY", "REFS"):
         started = time.monotonic()

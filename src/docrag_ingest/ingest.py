@@ -243,8 +243,16 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
     block_of = {pic.self_ref: block for pic, (_, block) in zip(doc.pictures, blocks)}
     placed: set[str] = set()
 
+    # Body pictures in tree order, each under the page the exporter places it on: its first provenance page (a
+    # picture spanning pages must not fill a slot on its later pages). One walk of the tree serves every page.
+    by_page: dict[int | None, list[str]] = {None: []}
+    for item, _ in doc.iterate_items():
+        if item.self_ref in block_of:
+            by_page[None].append(item.self_ref)
+            by_page.setdefault(_page_of(item), []).append(item.self_ref)
+
     def in_order(page_no=None):
-        refs = [item.self_ref for item, _ in doc.iterate_items(page_no=page_no) if item.self_ref in block_of]
+        refs = by_page.get(page_no, [])
         placed.update(refs)
         return [block_of.get(ref, "") for ref in refs]
 

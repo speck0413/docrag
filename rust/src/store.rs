@@ -982,6 +982,8 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
 #[derive(Clone, Copy)]
 enum Construct {
     Alt(u32),
+    /// The destination of a link nested in alt text at this depth, with its parenthesis depth.
+    Inner { alt: u32, parens: u32 },
     Destination { depth: u32, started: bool },
     Angle,
     Title(u8),
@@ -991,7 +993,8 @@ enum Construct {
 /// once, the destination: an `<…>` form or parentheses by depth, then an optional title in quotes, whose
 /// parentheses don't count. Ok(end) is where the construct ends on this line (an alt text not followed by `(` is no
 /// inline image and ends there); Err(state) means it runs on to the next line. Bytes in inline code (`code`) are
-/// text: a bracket or quote there delimits nothing.
+/// text: a bracket or quote there delimits nothing. So is a `]` in a nested link's destination or in an autolink.
+/// Where the syntax is unclear the construct is kept open: that can only withhold a citation, never lend one.
 fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bool]) -> Result<usize, Construct> {
     let b = line.as_bytes();
     while pos < b.len() {
@@ -1008,12 +1011,27 @@ fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bo
                 b'[' => *depth += 1,
                 b']' => {
                     *depth -= 1;
+                    let opens = b.get(pos + 1) == Some(&b'(');
                     if *depth == 0 {
-                        if b.get(pos + 1) != Some(&b'(') {
+                        if !opens {
                             return Ok(pos + 1);
                         }
                         pos += 1;
                         state = Construct::Destination { depth: 1, started: false };
+                    } else if opens {
+                        pos += 1;
+                        state = Construct::Inner { alt: *depth, parens: 1 };
+                    }
+                }
+                b'<' => pos = autolink_end(b, pos).unwrap_or(pos),
+                _ => {}
+            },
+            Construct::Inner { alt, parens } => match c {
+                b'(' => *parens += 1,
+                b')' => {
+                    *parens -= 1;
+                    if *parens == 0 {
+                        state = Construct::Alt(*alt);
                     }
                 }
                 _ => {}
@@ -1048,7 +1066,17 @@ fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bo
     Err(state)
 }
 
-/// An ATX heading (`# …`): a block of its own, so no image construct runs into or out of it.
+/// The index of the `>` closing an autolink (`<scheme:…>`, no spaces) that opens at `at`.
+fn autolink_end(b: &[u8], at: usize) -> Option<usize> {
+    let rest = b.get(at + 1..)?;
+    let scheme = rest.iter().take_while(|c| c.is_ascii_alphanumeric() || b"+.-".contains(c)).count();
+    if !(2..=32).contains(&scheme) || !rest[0].is_ascii_alphabetic() || rest.get(scheme) != Some(&b':') {
+        return None;
+    }
+    let len = rest[scheme..].iter().position(|&c| c == b'>' || c == b'<' || c <= b' ')?;
+    (rest[scheme + len] == b'>').then_some(at + 1 + scheme + len)
+}
+
 /// Whether `line` starts a block that interrupts a paragraph, so no inline construct runs into it: an ATX heading, a
 /// thematic break or setext underline, a list item, or the first line of a blockquote (`quoted` says the line above
 /// was one). A line that may be a lazy continuation is not counted: missing a citation is safe, borrowing one is not.
@@ -1068,6 +1096,7 @@ fn starts_block(line: &str, quoted: bool) -> bool {
     is_heading(line) || breaks || bullet || ordered || (text.starts_with('>') && !quoted)
 }
 
+/// An ATX heading (`# …`): a block of its own, so no image construct runs into or out of it.
 fn is_heading(line: &str) -> bool {
     let text = line.trim_start_matches(' ');
     let rest = text.trim_start_matches('#');
@@ -1265,14 +1294,17 @@ impl<'a> FigureIndex<'a> {
         // it any construct left open (the writer pairs links per block).
         let mut running: Option<Construct> = None;
         let (mut held, mut open_from) = (vec![0; n], vec![None; n]);
-        let mut quoted = false;
+        let (mut quoted, mut block_code) = (false, false);
         for (i, line) in lines.iter().enumerate() {
             let code = index.code.get(index.starts[i]..).unwrap_or_default();
-            // A code block ends the paragraph; a line that merely starts with an inline code span does not.
-            let block_code = index.line_is_code(i)
-                && (index.starts[i].checked_sub(1).is_some_and(|nl| index.code[nl])
-                    || line.len() - line.trim_start_matches(' ').len() >= 4
-                    || ["```", "~~~"].iter().any(|f| line.trim_start_matches(' ').starts_with(f)));
+            // A code block (from its fence or indented start, on while the code runs across line breaks) ends the
+            // paragraph. A line inside an inline code span, even one that wraps from the line above, does not.
+            let wrapped = index.starts[i].checked_sub(1).is_some_and(|nl| index.code[nl]);
+            let text = line.trim_start_matches(' ');
+            block_code = index.line_is_code(i)
+                && ((block_code && wrapped)
+                    || ["```", "~~~"].iter().any(|f| text.starts_with(f))
+                    || (line.len() - text.len() >= 4 && !wrapped));
             if line.trim().is_empty() || block_code {
                 running = None;
                 quoted = false;
@@ -1749,9 +1781,12 @@ pub fn grep_body(re: &Regex, m: &Meta, content: &str, o: &GrepOpts) -> Option<Gr
         .collect();
     let matched = hits.iter().filter(|&&hit| hit).count();
     if matched > 0 && !o.files_only && !o.count_only {
-        // Only Markdown has figures and code to tell apart: other text needs no index (it can be large).
+        // Only Markdown has figures and code to tell apart: other text needs no index (it can be large), and
+        // neither does Markdown with no image syntax and no page marker, whose answer the index can't change.
         let lower = rel.to_ascii_lowercase();
-        let figures = (lower.ends_with(".md") || lower.ends_with(".md.zst")).then(|| FigureIndex::new(rel, content, &lines));
+        let markdown = lower.ends_with(".md") || lower.ends_with(".md.zst");
+        let figures = (markdown && (content.contains("![") || content.contains("<!--")))
+            .then(|| FigureIndex::new(rel, content, &lines));
         let mut next = 0;
         let mut page = None;
         let mut scanned = 0;
