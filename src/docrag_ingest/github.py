@@ -61,8 +61,9 @@ def checkout(root: Path, args, cfg: dict, warnings: list[str]):
     git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"refs/tags/{ref}" if tag else ref)
     commit = git("rev-parse", "FETCH_HEAD^{commit}")
     version = ref if tag else args.doc_version or git("rev-parse", "--short", commit)
-    entries = git("--literal-pathspecs", "ls-tree", "-rlz", commit, "--", *paths).split("\0")[:-1]
-    total = skipped = 0
+    # Without -l: in a blob-less clone, asking for sizes downloads every blob. Count and filter first.
+    entries = git("--literal-pathspecs", "ls-tree", "-rz", commit, "--", *paths).split("\0")[:-1]
+    skipped = 0
     files = []
     blobs = []
     used, folders, clashes = {}, set(), []
@@ -70,10 +71,7 @@ def checkout(root: Path, args, cfg: dict, warnings: list[str]):
         raise ValueError("Too many GitHub files. Narrow --path and retry.")
     for entry in entries:
         info, name = entry.split("\t", 1)
-        mode, _, oid, size = info.split()
-        total += 0 if size == "-" else int(size)
-        if total > cfg.get("max_unpacked_gb", 64) << 30 or (size != "-" and int(size) > cfg.get("max_upload_mb", 1024) << 20):
-            raise ValueError("GitHub selection exceeds size limits. Narrow --path and retry.")
+        mode, _, oid = info.split()
         if mode not in ("100644", "100755") or store.ext_lower(name) not in store.INGEST_EXTS + store.IMAGE_EXTS or any(
                 store.is_hidden(p) for p in name.split("/")):
             skipped += 1
@@ -94,12 +92,13 @@ def checkout(root: Path, args, cfg: dict, warnings: list[str]):
         used[key] = name
         folders.update(parents)
         dest = root / rel
-        blobs.append((oid, int(size), dest))
+        blobs.append((oid, dest))
         if store.ext_lower(rel) in store.INGEST_EXTS:
             files.append((rel, dest))
     if skipped:
         warnings.append(f"Skipped {skipped} unsupported, hidden or non-portable GitHub entries.")
     warnings.extend(clashes)
+    blobs = _sized(git_cmd, root, env, blobs, cfg)
     # Read exactly the objects we sized. A checkout can apply filters and
     # line-ending conversions even with the user's Git configuration disabled.
     error = "Cannot read a GitHub file. Check the repository and retry."
@@ -133,3 +132,28 @@ def removed(rows, files, prefix, paths):
 
 def provenance(prefix, commit, rel):
     return dict(source_url=f"{prefix}{commit}/{quote(rel)}", source_version=commit)
+
+
+def _sized(git_cmd, root, env, blobs, cfg):
+    """Sizes of the selected blobs, one at a time: in a blob-less clone each check downloads that blob, so stop at
+    the first one that breaks a limit instead of fetching the whole selection first."""
+    limit_one, limit_all = cfg.get("max_upload_mb", 1024) << 20, cfg.get("max_unpacked_gb", 64) << 30
+    sized, total = [], 0
+    with subprocess.Popen([*git_cmd, "cat-file", "--batch-check"], cwd=root, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            for oid, dest in blobs:
+                proc.stdin.write(f"{oid}\n".encode())
+                proc.stdin.flush()
+                answer = proc.stdout.readline().split()
+                if len(answer) != 3 or answer[0] != oid.encode() or answer[1] != b"blob":
+                    raise ValueError("Cannot read a GitHub file. Check the repository and retry.")
+                size = int(answer[2])
+                total += size
+                if size > limit_one or total > limit_all:
+                    raise ValueError("GitHub selection exceeds size limits. Narrow --path and retry.")
+                sized.append((oid, size, dest))
+        finally:
+            proc.stdin.close()
+            proc.kill()
+    return sized

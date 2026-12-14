@@ -176,3 +176,35 @@ done
     rows = json.loads(proc.stdout)["results"]
     assert sorted(r["path"].rsplit("/", 1)[1] for r in rows) == ["Guide.md.zst", "c.md.zst"]
     assert "Skipped GitHub entry docs/guide.md because its name clashes with docs/Guide.md." in proc.stdout
+
+
+def test_github_limits_are_checked_before_downloading(monkeypatch, tmp_path):
+    """In a blob-less clone, asking for sizes downloads blobs: the entry count is checked without sizes, and sizes
+    are asked only for the files that will be imported."""
+    from types import SimpleNamespace
+    from docrag_ingest import github
+    import pytest
+
+    remote = tmp_path / "host/org/manual.git"
+    remote.mkdir(parents=True)
+    clean = {k: v for k, v in __import__("os").environ.items() if not k.startswith("GIT_")}
+    clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
+    files = "".join(f"M 100644 inline docs/{i}.md\ndata 6\nfile{i}\n" for i in range(5))
+    big = "x" * (2 << 20)
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main"], cwd=remote, env=clean, check=True)
+    subprocess.run(["git", "config", "uploadpack.allowFilter", "true"], cwd=remote, env=clean, check=True)
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=remote, env=clean, check=True, text=True, input=(
+        "commit refs/heads/main\ncommitter F <f@example.invalid> 1000000000 +0000\ndata 3\none\n" + files
+        + f"M 100644 inline big/huge.md\ndata {len(big)}\n{big}\nM 100644 inline big/skip.bin\ndata 3\nbin\n\ndone\n"))
+    seen = []
+    real_run, real_popen = subprocess.run, subprocess.Popen
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: (seen.append(cmd), real_run(cmd, **kw))[1])
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: (seen.append(cmd), real_popen(cmd, **kw))[1])
+    cfg = {"github_base_url": remote.parents[1].as_uri(), "max_archive_files": 3}
+    with pytest.raises(ValueError, match="Too many GitHub files"):
+        github.checkout(tmp_path / "a", SimpleNamespace(from_github="org/manual", path=["docs"], ref=None, doc_version="1"), cfg, [])
+    assert not any("cat-file" in c or "-rlz" in c for c in seen)  # refused before any size was asked for
+    seen.clear()
+    cfg = {"github_base_url": remote.parents[1].as_uri(), "max_upload_mb": 1}
+    with pytest.raises(ValueError, match="exceeds size limits"):
+        github.checkout(tmp_path / "b", SimpleNamespace(from_github="org/manual", path=["big"], ref=None, doc_version="1"), cfg, [])
