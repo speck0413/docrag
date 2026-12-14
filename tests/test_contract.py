@@ -3058,13 +3058,18 @@ def test_examples_after_a_nearly_flush_rule_or_a_closing_fence_stay_code(tmp_pat
     (src / "b.md").write_text("```\ncode\n```\n    ![two](two.png) AFTERFENCE\n"
                               "- item\n~~~\ncode\n~~~\n    ![two](two.png) LISTFENCE\n")
     (src / "c.md").write_text("- item\n\n  * * *\n\n![real](real.png) INLIST\n")
+    # council 31: the list item's own content column decides, not a fixed two spaces
+    (src / "d.md").write_text("1. item\n  ~~~\nx\n  ~~~\n    ![one](one.png) ORDERED\n")
+    (src / "e.md").write_text("10. item\n   ***\n    ![one](one.png) TENRULE\n")
+    (src / "f.md").write_text("-   item\n   ~~~\nx\n   ~~~\n    ![one](one.png) WIDE\n")
     work = write_cfg(tmp_path / "work", md=md)
     assert cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor", "v",
                      "--tool", "t", "--version", "1", "--no-index"]) == 0
     assert [p.parent.name for p in md.rglob("fig_*.png")] == ["c_assets"]
-    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST"], work, env).stdout.splitlines()
+    found = docrag(["grep", "LISTRULE|AFTERFENCE|LISTFENCE|INLIST|ORDERED|TENRULE|WIDE"], work,
+                   env).stdout.splitlines()
     assert "[figure:" in next(line for line in found if "INLIST" in line)
-    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE"):
+    for word in ("LISTRULE", "AFTERFENCE", "LISTFENCE", "ORDERED", "TENRULE", "WIDE"):
         line = next(line for line in found if word in line)
         assert "[figure:" not in line, line
 
@@ -3162,6 +3167,53 @@ def test_a_batch_that_fails_while_installing_originals_leaves_none(tmp_path, mon
     assert originals() == []
     assert cli.main(argv) == 0
     assert originals() == ["a.md", "b.md"]
+
+
+@pytest.mark.parametrize("when", ["after", "before"])
+def test_a_fault_around_the_document_rename_leaves_a_readable_store(tmp_path, env, monkeypatch, when):
+    """Council 31: an I/O error right after the document's rename (which committed) leaves the published figures
+    in place so the next write finishes the plan; one right before it (nothing committed) rolls back and removes
+    the plan's new original. Either way the store stays readable and holds one original per row, for a first
+    import and for a replacement."""
+    from docrag_ingest import cli
+
+    src, md = tmp_path / "input", tmp_path / "md"
+    src.mkdir()
+    work = write_cfg(tmp_path / "work", md=md)
+
+    def put(text, color, *extra):
+        (src / "x.md").write_text(f"{text}\n\n![Fig](p.png)\n")
+        (src / "p.png").write_bytes(png_bytes(color))
+        return cli.main(["--config", str(work / "docrag.toml"), "add", str(src), "--category", "docs", "--vendor",
+                         "v", "--tool", "t", "--version", "1", "--no-index", *extra])
+
+    def faulty(fail):
+        replace = os.replace
+
+        def wrapped(a, b, *args, **kwargs):
+            name = Path(a).name
+            if fail[0] and when == "after" and name == ".doc":
+                fail[0] = False
+                replace(a, b, *args, **kwargs)
+                raise OSError(errno.EIO, "I/O error after the rename")
+            if fail[0] and when == "before" and name.endswith("_assets") and Path(b).name.endswith("_assets"):
+                fail[0] = False
+                raise OSError(errno.EIO, "I/O error before the rename")
+            return replace(a, b, *args, **kwargs)
+        return wrapped
+
+    originals = lambda: sorted(p.parent.name.split("-")[0] for p in (tmp_path / "raw").rglob("x.md"))  # noqa: E731
+    for step, (text, color, extra) in enumerate((("first", 0, ()), ("second", 1, ("--replace",)))):
+        monkeypatch.setattr(os, "replace", faulty([True]))
+        assert put(text, color, *extra) != 0
+        monkeypatch.undo()
+        if when == "before":
+            assert originals() == ["v1"] * step  # the failed plan's own original is gone
+        assert put(text, color, *extra) == 0
+        listing = docrag(["ls", "docs/v/t/v1"], work, env)
+        assert listing.returncode == 0, listing.stderr
+        assert text in docrag(["read", "docs/v/t/v1/x.md"], work, env).stdout
+        assert originals() == ["v1"]
 
 
 def test_two_documents_never_share_a_figure_folder(tmp_path, capsys):

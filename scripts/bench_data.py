@@ -213,9 +213,10 @@ def snapshot(args) -> None:
         for rel, path in main_files.items():
             (stage / "stores/main" / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, stage / "stores/main" / rel)
-        removed = []
+        removed, digests = [], {"main": {rel: sha256(path) for rel, path in main_files.items()}}
         if hard:  # the hard store is a copy of main plus its fixtures: carry only what differs
             hard_files = store_files(hard, originals)
+            digests["hard"] = {rel: sha256(path) for rel, path in hard_files.items()}
             removed = sorted(set(main_files) - set(hard_files))
             removed += sorted(e["raw_path"] for e in entries if e["store"] == "main"
                               and not (hard / e["raw_path"]).is_file())
@@ -227,7 +228,8 @@ def snapshot(args) -> None:
         (stage / "results").mkdir()
         for r in results:
             shutil.copyfile(r, stage / "results" / r.name)
-        index = {"format": 1, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stores": {"hard_removed": removed}, "entries": entries}
+        index = {"format": 1, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "stores": {"hard_removed": removed, "sha256": digests},
+                 "entries": entries}
         (stage / INDEX).write_text(json.dumps(index, indent=1) + "\n")
         name = f"docrag-bench-data-{time.strftime('%Y%m%d', time.gmtime())}.tar.zst"
         write_tar_zst(stage, out / name)
@@ -376,6 +378,16 @@ def build(args) -> None:
     from docrag_ingest import store as docstore
 
     differences = []
+    if "stores" in index:  # every restored file must be the snapshot's, byte for byte
+        for name, s in (("main", main), ("hard", hard)):
+            want = dict(index["stores"]["sha256"].get(name, index["stores"]["sha256"]["main"]))
+            want.update({e["raw_path"]: e["sha256"] for e in entries if e["store"] == "main" or name == "hard"})
+            for rel in index["stores"]["hard_removed"] if name == "hard" else []:
+                want.pop(rel, None)
+            got = {p.relative_to(s).as_posix(): sha256(p) for p in s.rglob("*") if p.is_file()}
+            bad = sorted(rel for rel in set(want) | set(got) if want.get(rel) != got.get(rel))
+            if bad:
+                differences.append(f"{name}: {len(bad)} files differ from the snapshot, such as {bad[0]}")
     for name, s in (("main", main), ("hard", hard)):
         want = {(e["md_path"], e["sha256"], e["latest"]) for e in entries
                 if "md_path" in e and (e["store"] == "main" or name == "hard")}
@@ -383,8 +395,10 @@ def build(args) -> None:
         if want and want != got:
             differences.append(f"{name}: {len(want - got)} rows missing or different, {len(got - want)} extra")
     for d in differences:
-        print(f"Warning: the rebuilt {d} compared with the snapshot.")
-    exact = "stores" in index and not differences
+        print(f"Warning: the rebuilt {d}.")
+    if "stores" in index and differences:
+        sys.exit("The restored stores don't match the snapshot. Fetch the snapshot again into a new folder and retry.")
+    exact = "stores" in index
     print(("The stores match the benchmarked data." if exact else
            "The stores are rebuilt with this checkout's converter, so they are close to the benchmarked data but "
            "not identical (figure names and Markdown can differ); scores can differ.")

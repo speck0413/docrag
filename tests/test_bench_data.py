@@ -67,6 +67,9 @@ def test_snapshot_fetch_build_and_restore(tmp_path: Path) -> None:
         files = lambda root: {p.relative_to(root).as_posix(): p.read_bytes()  # noqa: E731
                               for p in root.rglob("*") if p.is_file()}
         assert files(built) == files(source)
+    (data / "stores/main/md/docs/acme/pins/v1/pins_assets/fig_001.png").unlink()
+    damaged = run("build", str(data), str(tmp_path / "stores2"), cwd=tmp_path)
+    assert damaged.returncode != 0 and "don't match the snapshot" in damaged.stderr, damaged.stdout
     missing = run("fetch", str(tmp_path / "data3"), "--from", str(tmp_path / "nope.tar.zst"), cwd=tmp_path)
     assert missing.returncode != 0 and "not found" in missing.stderr and "Traceback" not in missing.stderr
 

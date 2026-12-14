@@ -1510,13 +1510,16 @@ def _take_back(pending: Path, installed: list[Path]) -> None:
             return
     except OSError:
         return
-    for path in installed:
+    for path in installed:  # try every one: the caller re-raises the error that started this
         try:
             if os.name == "nt" and _exists(path):
                 path.chmod(0o600)
-            path.unlink()
-        except FileNotFoundError as exc:
-            _confirmed_missing(path, exc)
+            try:
+                path.unlink()
+            except FileNotFoundError as exc:
+                _confirmed_missing(path, exc)
+        except OSError as exc:
+            print(f"Warning: Cannot remove the unused original {path}. Remove it manually. {exc}", file=sys.stderr)
 
 
 def _commit(md: Path, raw: Path, payload, originals, manifests=None, confirmed=None) -> None:
@@ -1589,6 +1592,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
     dirty = set()
     latest = {}
     retired = []
+    dropped = []  # rows of plans rolled back here: their new originals were never published
     stages = []
     waiting = []
     hold_all = False  # a manifest could not be written: keep the whole transaction journalled
@@ -1615,6 +1619,7 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                 # Its own rollback succeeded, and the stage confirms it (a share can misreport a lookup, so the
                 # rollback's own checks are not enough): nothing of this plan is in place.
                 stages.append(md_root / plan["stage"])
+                dropped.append(row)
                 if permanent:
                     print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
                           "Restore missing files or shorten the path and ingest the document again.", file=sys.stderr)
@@ -1629,12 +1634,14 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                 # dropping the plan is a complete rollback.
                 print(f"Warning: Skipped {row.md_path} in the pending journal. {exc} "
                       "Restore missing files or shorten the path and ingest the document again.", file=sys.stderr)
+                dropped.append(row)
                 if archive_verified:
                     failure = exc
                 continue
             if isinstance(cause, FileNotFoundError) and _stage_gone(md_root, plan) and _unpublished(md_root, plan, row, old):
                 print(f"Warning: Rolled back the pending plan for {row.md_path} because its stage is gone. "
                       "Restore the source and ingest the document again.", file=sys.stderr)
+                dropped.append(row)
                 if archive_verified:
                     failure = exc
                 continue
@@ -1701,6 +1708,22 @@ def recover(md_root: Path, raw_root: Path, *, archive_verified: bool = False,
                             raise
                         print(f"Warning: Cannot retire {old.raw_path} for {old.md_path}. "
                               f"Check the archive and remove the unused original manually. {exc}", file=sys.stderr)
+    if dropped and not hold_all:
+        # A rolled-back plan's original is removed unless a row or a still-journalled plan uses it.
+        try:
+            referenced = {Path(m.raw_path) for m in load_all_manifests(md_root, cached=manifests).values()}
+        except (ValueError, OSError) as error:
+            print(f"Cannot verify all references, so unused originals stay in raw/. Check the manifests. {error}",
+                  file=sys.stderr)
+        else:
+            referenced |= {Path(p["row"]["raw_path"]) for p in waiting}
+            for row in dropped:
+                if row.raw_path and Path(row.raw_path) not in referenced:
+                    try:
+                        _remove_unpublished_raw(raw_root, row)
+                    except OSError as exc:
+                        print(f"Warning: Cannot remove the unused original {row.raw_path}. Remove it manually. "
+                              f"{exc}", file=sys.stderr)
     if hold_all:
         waiting, stages = list(plans), []
     atomic_write(md_root / ".publication", secrets.token_hex(16).encode())
@@ -1879,6 +1902,12 @@ def _apply_plan(md_root, raw_root, plan, row, old, archive_verified, rows):
                     raise OSError(errno.EIO, f"The figures installed at {assets} are not the staged ones")
             os.replace(stage / ".doc", dest)
         except OSError as exc:
+            try:
+                committed = not _exists(stage / ".doc")  # a rename can succeed and still raise
+            except OSError:
+                committed = True  # unknown: leave everything in place; the replay checks and finishes it
+            if committed:
+                raise
             if plan["figures"] and (backup.exists() or not plan["had_assets"]):
                 if assets.exists() and not new.exists():
                     assets.rename(new)
@@ -1971,6 +2000,20 @@ def prepare_archive(stack: ExitStack, raw_root: Path, old: Meta) -> tuple[Path, 
     elif not original.is_file():
         raise FileNotFoundError(errno.ENOENT, "Missing original. Restore it from backup before replacing.", original)
     return stack.enter_context(staged_write(dest, source, old.raw_sha256)), dest
+
+
+def _remove_unpublished_raw(raw_root: Path, row: Meta) -> None:
+    """Delete the original of a plan that never published (nothing to archive: no row ever named it)."""
+    rel = clean_rel_name(row.raw_path[4:])
+    if not rel.startswith(f"{row.category}/{row.vendor}/{row.tool}/{row.version}-{row.raw_sha256[:12]}/"):
+        return
+    original = contained(raw_root, rel)
+    if os.name == "nt" and _exists(original):
+        original.chmod(0o600)
+    try:
+        original.unlink()
+    except FileNotFoundError as exc:
+        _confirmed_missing(original, exc)
 
 
 def retire_raw(raw_root: Path, old: Meta) -> None:

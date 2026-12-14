@@ -297,6 +297,31 @@ _QUOTE = re.compile(r"(?: {0,3}>[ \t]?)*")
 _TICKS = re.compile(r"`+")
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _LIST_ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
+_MARKER = re.compile(r"( *)([-+*]|\d{1,9}[.)])([ \t]*)")
+
+
+def _indent(line: str) -> int:
+    """Leading columns, a tab counting to the next multiple of 4."""
+    col = 0
+    for ch in line:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - col % 4
+        else:
+            break
+    return col
+
+
+def _content_column(item: str) -> int:
+    """Where a list item's content starts: `- x` 2, `1. x` 3, `-   x` 4 (more than 4 spaces, or none, count as 1)."""
+    line = item.rstrip("\r\n")
+    lead, marker, gap = _MARKER.match(line).groups()
+    start = col = len(lead) + len(marker)
+    for ch in gap:
+        col += 1 if ch == " " else 4 - col % 4
+    rest = line[len(lead) + len(marker) + len(gap):]
+    return start + (col - start if rest and 1 <= col - start <= 4 else 1)
 _BLOCK = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|<!--|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$))")
 # A thematic break (never a list item), or a setext underline (any `-` or `=` run under a paragraph line):
 # either ends the block.
@@ -449,7 +474,7 @@ def _prose_image_links(text, code=None):
     closing = None
     # An indented line is code only after a blank line (or another code line) outside a list: indented text after
     # a paragraph is a continuation, and indented text in a list belongs to the item (CommonMark).
-    blank_before, in_list, in_code = True, False, False
+    blank_before, list_col, in_code = True, 0, False  # list_col: the open list item's content column, or 0
     depth_before = 0
     for line in _lines(text):
         prefix = _QUOTE.match(line)
@@ -470,26 +495,26 @@ def _prose_image_links(text, code=None):
                 fence_end = True
             start = end
             blank = False
-        elif not blank and body.startswith(("    ", "\t")) and (in_code or (blank_before and not in_list)):
+        elif not blank and body.startswith(("    ", "\t")) and (in_code or (blank_before and not list_col)):
             yield from prose(start, offset)
             start = end
             in_code = True
         elif opening := _FENCE.match(body):
             yield from prose(start, offset)
             fence_depth = depth
-            if not body.startswith(("  ", "\t")):
-                in_list = False  # a fence left of any list item's content ends the list
+            if _indent(body) < list_col:
+                list_col = 0  # a fence left of the list item's content ends the list
             closing = re.compile(rf" {{0,3}}{opening[1][0]}{{{len(opening[1])},}}[ \t\r\n]*")
             start = end
             in_code = False
         elif not blank:
             in_code = False
             if item:
-                in_list = True
-            elif thematic and not body.startswith(("  ", "\t")):
-                in_list = False  # a thematic break left of any list item's content ends the list
+                list_col = _content_column(body)
+            elif thematic and _indent(body) < list_col:
+                list_col = 0  # a thematic break left of the list item's content ends the list
             elif blank_before and not body.startswith((" ", "\t")):
-                in_list = False  # an unindented paragraph after a blank line ends the list
+                list_col = 0  # an unindented paragraph after a blank line ends the list
         block = not rule and _BLOCK.match(body)
         if start <= offset and (blank or block or rule or depth != depth_before):
             # Code spans never cross a paragraph: pair backticks within each block (a heading, an HTML line such

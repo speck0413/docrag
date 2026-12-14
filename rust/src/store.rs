@@ -1147,6 +1147,44 @@ fn own_assets(doc_path: &str) -> String {
 
 /// Which bytes of a Markdown document are code, by the writer's rules in ingest.py `_image_links`: fenced and
 /// indented code blocks, and inline code spans (which may run across lines). Links whose `!` is code are text.
+/// Leading columns, a tab counting to the next multiple of 4.
+fn indent(line: &str) -> usize {
+    let mut col = 0;
+    for ch in line.chars() {
+        match ch {
+            ' ' => col += 1,
+            '\t' => col += 4 - col % 4,
+            _ => break,
+        }
+    }
+    col
+}
+
+/// Where a list item's content starts: `- x` 2, `1. x` 3, `-   x` 4 (more than 4 spaces, or none, count as 1).
+fn content_column(item: &str) -> usize {
+    let lead = item.len() - item.trim_start_matches(' ').len();
+    let after = &item[lead..];
+    let marker = if after.starts_with(['-', '+', '*']) {
+        1
+    } else {
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        digits + 1
+    };
+    let start = lead + marker;
+    let mut col = start;
+    let mut gap = 0;
+    for ch in item[start..].chars() {
+        match ch {
+            ' ' => col += 1,
+            '\t' => col += 4 - col % 4,
+            _ => break,
+        }
+        gap += 1;
+    }
+    let rest = !item[start + gap..].trim().is_empty();
+    start + if rest && (1..=4).contains(&(col - start)) { col - start } else { 1 }
+}
+
 pub fn code_mask(text: &str) -> Vec<bool> {
     static RX: std::sync::OnceLock<[Regex; 7]> = std::sync::OnceLock::new();
     let [quote, fence, list, heading, ticks, rule_rx, setext] = RX.get_or_init(|| {
@@ -1211,7 +1249,8 @@ pub fn code_mask(text: &str) -> Vec<bool> {
     };
     let (mut start, mut offset) = (0, 0);
     let mut closing: Option<(char, usize, usize)> = None; // fence character, minimum length, quote depth
-    let (mut blank_before, mut in_list, mut in_code) = (true, false, false);
+    // list_col: the open list item's content column, or 0
+    let (mut blank_before, mut list_col, mut in_code) = (true, 0usize, false);
     let mut depth_before = 0;
     for piece in text.split_inclusive('\n') {
         let end = offset + piece.len();
@@ -1238,7 +1277,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             mask[offset..end].fill(true);
             start = end;
             blank = false;
-        } else if !blank && (body.starts_with("    ") || body.starts_with('\t')) && (in_code || (blank_before && !in_list)) {
+        } else if !blank && (body.starts_with("    ") || body.starts_with('\t')) && (in_code || (blank_before && list_col == 0)) {
             prose(&mut mask, start, offset);
             mask[offset..end].fill(true);
             start = end;
@@ -1251,19 +1290,19 @@ pub fn code_mask(text: &str) -> Vec<bool> {
             prose(&mut mask, start, offset);
             mask[offset..end].fill(true);
             closing = Some((open.as_str().chars().next().unwrap(), open.as_str().len(), depth));
-            if !body.starts_with("  ") && !body.starts_with('\t') {
-                in_list = false; // a fence left of any list item's content ends the list
+            if indent(body) < list_col {
+                list_col = 0; // a fence left of the list item's content ends the list
             }
             start = end;
             in_code = false;
         } else if !blank {
             in_code = false;
             if item {
-                in_list = true;
-            } else if thematic && !body.starts_with("  ") && !body.starts_with('\t') {
-                in_list = false; // a thematic break left of any list item's content ends the list
+                list_col = content_column(body);
+            } else if thematic && indent(body) < list_col {
+                list_col = 0; // a thematic break left of the list item's content ends the list
             } else if blank_before && !body.starts_with([' ', '\t']) {
-                in_list = false; // an unindented paragraph after a blank line ends the list
+                list_col = 0; // an unindented paragraph after a blank line ends the list
             }
         }
         let html = body.trim_start_matches(' ');

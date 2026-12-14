@@ -60,13 +60,14 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   `ls` hides a superseded `x.MD_assets/` folder.
 - Inline code spans end at thematic breaks (including spaced ones such as `- - -`) and setext underlines
   (including `--`), so a backtick above one can't hide an image below it. A thematic break is never a list
-  item. A thematic break or code fence indented at most one space ends a list, so an indented example image after
+  item. A thematic break or code fence left of the list item's content column ends the list, so an indented example image after
   it stays code, as does one right after a closing code fence. grep stays linear on lines with many
   comments.
 - A folder import or OneDrive sync stops with an error when a listed file can't be read, or a listed entry
   turns out to be a folder whose type couldn't be read, instead of skipping it. If installing originals or writing
   the journal fails (a full disk), the originals just installed are taken back, unless the journal was written
-  and names them, so none is left without a row. A later document that would nest under a stored one
+  and names them, so none is left without a row. An I/O error right after a document's rename keeps its
+  figures in place for the replay; a plan rolled back before it removes its unused new original. A later document that would nest under a stored one
   (`a.md.zst/b.md` after `a.md`) is refused with a plain sentence. Two documents that would share a figure folder
   (`x.MD` and `x.MD.md`) are refused before anything is installed; a batch whose
   document names would nest (`a.md` beside `a.md.zst/b.md`) is refused before anything is created; a
