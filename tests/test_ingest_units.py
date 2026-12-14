@@ -956,6 +956,34 @@ def test_zip_skips_links(tmp_path, env):
     assert row["warnings"] == ["Skipped symbolic link shortcut.md in docs.zip."]
 
 
+def test_batch_and_document_warnings_are_both_kept(tmp_path, env):
+    """A skipped link in the archive and a missing image in its Markdown are both reported (council 16)."""
+    import stat
+    import zipfile
+    archive = tmp_path / "docs.zip"
+    link = zipfile.ZipInfo("shortcut.md")
+    link.create_system = 3
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(link, "target.md")
+        z.writestr("target.md", "![gone](gone.png)\n")
+    result = add(tmp_path, [archive], tmp_path, env)
+    assert result.returncode == 0
+    row, = json.loads(result.stdout)["results"]
+    assert row["warnings"][0] == "Skipped symbolic link shortcut.md in docs.zip."
+    assert any("Missing image" in w and "gone.png" in w for w in row["warnings"][1:])
+
+
+def test_input_without_supported_files_says_so(tmp_path, env):
+    folder = tmp_path / "in"
+    folder.mkdir()
+    (folder / "notes.xyz").write_text("x")
+    result = add(tmp_path, [folder], tmp_path, env)
+    assert result.returncode == 0
+    row, = json.loads(result.stdout)["results"]
+    assert row["status"] == "skipped" and "Found no supported files to add" in row["warnings"][0]
+
+
 def test_missing_index_path_precedes_ownership(tmp_path, env):
     from conftest import ingest
     store.ingest_file(tmp_path / "md", tmp_path / "raw", "a.md", b"x", store.IngestOpts("docs", "v", "t", "1"))
@@ -1403,11 +1431,21 @@ def test_export_fills_placeholders_with_body_pictures(tmp_path):
         doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 200), color), dpi=72), prov=prov,
                         content_layer=layer)
     doc.add_text(label="text", text="Body paragraph", prov=prov)
+    # A second page, and a picture with no page at all
+    doc.add_page(page_no=2, size=Size(width=100, height=100))
+    doc.add_text(label="text", text="Second page", prov=ProvenanceItem(page_no=2, charspan=(0, 0),
+                                                                        bbox=BoundingBox(l=0, t=50, r=50, b=0)))
+    doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (200, 200), "green"), dpi=72),
+                    content_layer=ContentLayer.FURNITURE)
     with ExitStack() as stack:
         text = pipeline._export(doc, tmp_path, "x.md", None, stack, "", "")
-    body, _, extra = text.partition("## Figures")
+    first, _, second = text.partition("<!-- page: 2 -->")
+    unpaged, _, first = first.partition("<!-- page: 1 -->")
+    body, _, extra = first.partition("## Figures")
     assert "x_assets/fig_002.png" in body and "fig_001" not in body  # the blue body picture in place
-    assert "x_assets/fig_001.png" in extra  # the header picture kept, under Figures
+    # the header picture kept under Figures on its own page, not after the last page (which would cite p.2)
+    assert "x_assets/fig_001.png" in extra and "fig_00" not in second
+    assert "x_assets/fig_003.png" in unpaged  # no page: before the first marker, claiming none
     assert Image.open(tmp_path / "x_assets/fig_002.png").getpixel((1, 1)) == (0, 0, 255)
 
 

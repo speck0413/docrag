@@ -699,6 +699,9 @@ def _execute(args, cfg, md, raw, flush, output):
                     publish(None)
                 if errors:
                     raise ValueError("Folder scan incomplete. Check permissions and retry. " + " | ".join(map(str, errors)))
+                if not files and not warnings:
+                    warnings.append("Found no supported files to add. Supported types: "
+                                    + ", ".join(f".{e}" for e in store.INGEST_EXTS) + " and their archives.")
             except KeyboardInterrupt:
                 published = sum(r["status"] == "ingested" for r in results)
                 print(f"Add interrupted. Published {published} of {len(files)} files. "
@@ -725,8 +728,8 @@ def _execute(args, cfg, md, raw, flush, output):
                 if index:
                     refresh_indexes(md, results)
                 if warnings:
-                    if results:
-                        results[0]["warnings"] = warnings
+                    if results:  # batch warnings first, then the document's own
+                        results[0]["warnings"] = warnings + results[0].get("warnings", [])
                     else:
                         results.append({"status": "skipped", "warnings": warnings})
                 _emit({"results": results}, output)

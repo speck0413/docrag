@@ -59,8 +59,14 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
   their paragraph or quote, as in CommonMark, and escaped backticks are text), and quoted, wrapped and empty image
   links, alt text with brackets, page-marker lines and `.MD` files cite the right figure or none. Reference-style
   images (`![alt][label]`) are left as they are, with a warning. Image syntax docrag doesn't parse (deeper bracket
-  nesting, shortcut references, alt text across lines, with the rest of its paragraph) never borrows a neighbouring figure's citation, and a code
-  span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
+  nesting, shortcut references, alt text across lines, and titles or `<…>` destinations that run onto the next
+  line) never borrows a neighbouring figure's citation; inline code inside alt text or a title is text, and a heading,
+  list item, blockquote or thematic break ends any image syntax left open. Figures equally near above and below a
+  match name none. A code span closes at a backtick even after a backslash (`` `C:\` ``), as in CommonMark.
+- Imported Markdown images keep their title as searchable text in parentheses after the rewritten link.
+  Documents already imported keep their old text until imported again.
+- Warnings from an archive (such as a skipped link) no longer replace its documents' own warnings, and an input with
+  no supported files says so.
 - Agents can fetch an original file, or render one PDF page as a PNG, with `docrag original <doc> [--page N] --out FILE`
   (also on MCP and HTTP). This is off by default: grant it per category, vendor or tool with `allow_originals`.
 - Grep hits in PDFs show their page number.

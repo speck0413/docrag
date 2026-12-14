@@ -159,9 +159,9 @@ conversions on the next ingest to establish their checksums.
 - Readers cite a figure beside a match only for a link to the document's own
   `{stem}_assets/fig_NNN.png` outside code (fences, indented blocks and inline code, by the
   writer's rules). A match inside a figure link cites it, and a line with exactly one figure link cites
-  that one. A line with no link takes the only figure link within three lines, looking no further than
+  that one. A line with no link takes the nearest figure link within three lines, looking no further than
   code, a page marker, a line with several links or image syntax that spans lines; it names none rather
-  than guess. A link to any other image is never offered as a figure citation.
+  than guess, including when equally near figures lie above and below. A link to any other image is never offered as a figure citation.
 
 ## Writing safely
 
@@ -280,6 +280,8 @@ input images. The original Markdown bytes are preserved. Figures are numbered
 by position: `fig_NNN` is the NNN-th distinct local raster link in the text
 (links in code are not counted), whether or not its image was supplied, so a
 later import that supplies a missing image keeps every other figure's number.
+A rewritten link carries no title; a title the link had follows it as plain
+text in parentheses, with ``\ ` * _ [ ] < > ! ( )`` backslash-escaped, so it stays searchable.
 A writer refuses an import that would leave a document with figures missing
 some of its linked images (a partial reimport, or a replacement by a lone
 file or an incomplete folder). A published imported figure never changes silently: an

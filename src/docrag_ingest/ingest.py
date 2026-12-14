@@ -259,10 +259,18 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
         view = doc.model_copy(update={"body": bodies[p]}).filter(page_nrs={p}) if bodies else doc
         md = view.export_to_markdown(image_mode=ImageRefMode.PLACEHOLDER, image_placeholder=PLACEHOLDER, page_no=p)
         parts.append(f"<!-- page: {p} -->\n\n" + fill_placeholders(md, in_order(p)).strip("\n"))
-    unplaced = [block_of[r] for r in block_of if r not in placed and block_of[r]]
+    # A picture outside the body tree (a header picture in the furniture layer) goes at the end of its own page, so
+    # the page markers attribute it correctly; one with no page goes before the first marker, claiming none.
+    unplaced: dict[int, list[str]] = {}
+    for pic, (page, block) in zip(doc.pictures, blocks):
+        if block and pic.self_ref not in placed:
+            unplaced.setdefault(page if page in pages else 0, []).append(block)
+    for at, p in enumerate(pages):
+        if p in unplaced:
+            parts[at] = fill_placeholders(parts[at], unplaced[p])
     text = "\n\n".join(parts) + "\n"
-    if unplaced:
-        text = fill_placeholders(text, unplaced)
+    if 0 in unplaced:
+        text = fill_placeholders("", unplaced[0]).lstrip("\n") + "\n" + text
     return text
 
 
@@ -271,7 +279,7 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
 # Whitespace runs are possessive and a run inside the destination must be followed by more of it, so a link left
 # unfinished (`![x](` and many spaces) fails in linear time instead of trying every split of the spaces.
 _IMAGE = re.compile(
-    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*+(?:<([^<>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]++(?=[^\s)])|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s++(?:"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*+\)"""
+    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*+(?:<([^<>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]++(?=[^\s)])|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s++("(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*+\)"""
 )
 
 _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
@@ -515,7 +523,13 @@ def _linked_images(snapshot, src, root, warnings):
 
         def rewrite(match):
             value = images.get(match[2] or match[3])
-            return f"![{match[1]}](<{quote(folder)}/{value[1]}>)" if value else match[0]
+            if not value:
+                return match[0]
+            link = f"![{match[1]}](<{quote(folder)}/{value[1]}>)"
+            if title := " ".join(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", (match[4] or "")[1:-1]).split()):
+                # The title stays searchable as text the reader can't mistake for link syntax.
+                link += " (" + re.sub(r"([\\`*_\[\]<>!()])", r"\\\1", title) + ")"
+            return link
 
         parts = []
         start = 0

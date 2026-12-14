@@ -990,11 +990,16 @@ enum Construct {
 /// Follow an image construct from `pos` as CommonMark pairs it: brackets in the alt text, then, if `(` follows at
 /// once, the destination: an `<…>` form or parentheses by depth, then an optional title in quotes, whose
 /// parentheses don't count. Ok(end) is where the construct ends on this line (an alt text not followed by `(` is no
-/// inline image and ends there); Err(state) means it runs on to the next line.
-fn follow_construct(line: &str, mut pos: usize, mut state: Construct) -> Result<usize, Construct> {
+/// inline image and ends there); Err(state) means it runs on to the next line. Bytes in inline code (`code`) are
+/// text: a bracket or quote there delimits nothing.
+fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bool]) -> Result<usize, Construct> {
     let b = line.as_bytes();
     while pos < b.len() {
         let c = b[pos];
+        if code.get(pos).copied().unwrap_or(false) {
+            pos += 1;
+            continue;
+        }
         // a line break before this line counts as the whitespace a title needs
         let after_space = pos == 0 || b[pos - 1].is_ascii_whitespace();
         match &mut state {
@@ -1044,6 +1049,25 @@ fn follow_construct(line: &str, mut pos: usize, mut state: Construct) -> Result<
 }
 
 /// An ATX heading (`# …`): a block of its own, so no image construct runs into or out of it.
+/// Whether `line` starts a block that interrupts a paragraph, so no inline construct runs into it: an ATX heading, a
+/// thematic break or setext underline, a list item, or the first line of a blockquote (`quoted` says the line above
+/// was one). A line that may be a lazy continuation is not counted: missing a citation is safe, borrowing one is not.
+fn starts_block(line: &str, quoted: bool) -> bool {
+    let text = line.trim_start_matches(' ');
+    if line.len() - text.len() > 3 {
+        return false;
+    }
+    let rule = text.trim_end();
+    let first = rule.chars().next().unwrap_or(' ');
+    let breaks = "-*_=".contains(first)
+        && rule.chars().all(|c| c == first || (first != '=' && (c == ' ' || c == '\t')))
+        && (first == '=' || first == '-' || rule.chars().filter(|&c| c == first).count() >= 3);
+    let item = |rest: &str| rest.starts_with([' ', '\t']) && !rest.trim().is_empty();
+    let bullet = text.strip_prefix(['-', '*', '+']).is_some_and(item);
+    let ordered = text.strip_prefix("1.").or_else(|| text.strip_prefix("1)")).is_some_and(item);
+    is_heading(line) || breaks || bullet || ordered || (text.starts_with('>') && !quoted)
+}
+
 fn is_heading(line: &str) -> bool {
     let text = line.trim_start_matches(' ');
     let rest = text.trim_start_matches('#');
@@ -1240,43 +1264,55 @@ impl<'a> FigureIndex<'a> {
         // Image constructs that run across lines, in one pass. A blank line or code ends the paragraph, and with
         // it any construct left open (the writer pairs links per block).
         let mut running: Option<Construct> = None;
+        let (mut held, mut open_from) = (vec![0; n], vec![None; n]);
+        let mut quoted = false;
         for (i, line) in lines.iter().enumerate() {
-            if line.trim().is_empty() || index.line_is_code(i) {
+            let code = index.code.get(index.starts[i]..).unwrap_or_default();
+            // A code block ends the paragraph; a line that merely starts with an inline code span does not.
+            let block_code = index.line_is_code(i)
+                && (index.starts[i].checked_sub(1).is_some_and(|nl| index.code[nl])
+                    || line.len() - line.trim_start_matches(' ').len() >= 4
+                    || ["```", "~~~"].iter().any(|f| line.trim_start_matches(' ').starts_with(f)));
+            if line.trim().is_empty() || block_code {
                 running = None;
+                quoted = false;
                 continue;
             }
-            let heading = is_heading(line);
-            if heading {
+            if starts_block(line, quoted) {
                 running = None;
             }
+            quoted = line.trim_start_matches(' ').starts_with('>');
+            let heading = is_heading(line);
             let mut pos = 0;
             if let Some(state) = running.take() {
-                match follow_construct(line, 0, state) {
+                match follow_construct(line, 0, state, code) {
                     Ok(end) => pos = end,
                     Err(state) => {
-                        index.held[i] = line.len();
+                        held[i] = line.len();
                         running = Some(state);
                         continue;
                     }
                 }
-                index.held[i] = pos;
+                held[i] = pos;
             }
             while let Some(found) = line[pos..].find("![") {
                 let at = pos + found;
-                if index.code.get(index.starts[i] + at).copied().unwrap_or(true) {
+                if code.get(at).copied().unwrap_or(true) {
                     pos = at + 2;
                     continue;
                 }
-                match follow_construct(line, at + 2, Construct::Alt(1)) {
+                match follow_construct(line, at + 2, Construct::Alt(1), code) {
                     Ok(end) => pos = end,
                     Err(state) => {
-                        index.open_from[i] = Some(at);
+                        open_from[i] = Some(at);
                         running = (!heading).then_some(state);
                         break;
                     }
                 }
             }
         }
+        index.held = held;
+        index.open_from = open_from;
         let (mut marker, mut image) = (None, None);
         for (i, line) in lines.iter().enumerate() {
             if index.page(i).is_some() {
@@ -1471,8 +1507,10 @@ impl<'a> FigureIndex<'a> {
                 }
             }
         }
+        // Equally near figures above and below name none.
         let (mut up, mut down) = (true, true);
         for distance in 1..=3 {
+            let mut near = Vec::new();
             for (open, line) in [(&mut up, idx.checked_sub(distance)), (&mut down, Some(idx + distance))] {
                 if !*open {
                     continue;
@@ -1481,13 +1519,15 @@ impl<'a> FigureIndex<'a> {
                     None => *open = false,
                     Some(k) => {
                         if let Some(found) = decide(k) {
-                            if found.is_some() {
-                                return found;
-                            }
                             *open = false;
+                            near.extend(found);
                         }
                     }
                 }
+            }
+            if !near.is_empty() {
+                near.dedup();
+                return if near.len() == 1 { near.pop() } else { None };
             }
         }
         None

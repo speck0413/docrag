@@ -120,9 +120,12 @@ runs in the release job with `contents: write`.
 
 - Refresh the bundled pins with `uv export --frozen --no-hashes --no-emit-project --extra search --extra captions --no-header --no-annotate > constraints.txt`.
   Add a `## X.Y.Z` entry to CHANGELOG.md and check both lockfiles.
+- Merge the release branch to `main` before or with the tag: `/plugin marketplace add` installs the plugin from
+  `main`, so `main` must carry the released plugin and docs.
 - Push a tag `vX.Y.Z`. CI (`.github/workflows/release.yml`) runs the tests, then builds one bundle per platform
   and attaches it to a GitHub release:
-  - Linux: static MUSL `.tar.zst` and `.tar.gz`, built with `--no-default-features` (no ONNX search model).
+  - Linux: static MUSL `.tar.zst` and `.tar.gz`, built with `--no-default-features` (no ONNX search model), and
+    `linux-x86_64-glibc`, built in Rocky Linux 9 with search and Microsoft's ONNX Runtime beside the binary.
   - Windows: a `.zip`.
 - Pull requests test both Rust feature sets with locked dependencies and generated DOCX and native PDF fixtures.
   CI installs each extracted wheel and exercises the packaged binary. Tagged releases include `SHA256SUMS`.

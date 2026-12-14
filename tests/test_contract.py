@@ -3358,13 +3358,22 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
         "![a](<x(y.png>) ANGPAREN\n![fig2](ten.png) FIG2\n\n"  # a ( inside <…>
         "![ext](http://example.org/x \"See (\")\n![after](eleven.png) AFTEROPEN\n\n"  # a ( inside a title
         "![unfinished\n# Heading\n![head](one.png) AFTERHEAD\n\n"  # a heading ends the open alt text
+        # council 16: inline code is text inside alt text and titles; block starts end an open construct;
+        # figures equally near above and below name none
+        "![external `]`\nCODEALT](https://example.org/x)\n![actual](one.png) ACTUAL\n\n"
+        "![ext](https://example.org/x \"t\n`code`\nTICKTITLE\")\n![tt](two.png) TTLINE\n\n"
+        "![ext](http://e.org/x \"title\n- item\" ![li](three.png) LISTB\n\n"
+        "![ext](http://e.org/x \"title\n> quote\" ![qb](four.png) QUOTEB\n\n"
+        "![ext](http://e.org/x \"title\n---\n![se](five.png) SETEXT\n\n"
+        "![unfinished\n- ![real](six.png) LISTITEM\n\n"
+        "![one](one.png)\nAMBIGUOUS\n![two](two.png)\n\n"
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n")  # reference images too
     root, work = tmp_path / "store", cfg(tmp_path)
     result = add(root, [src], work, env)
     assert result.returncode == 0
     assets = root / "md/docs/acme/widget/v1.0/a_assets"
-    assert len(list(assets.iterdir())) == 8
+    assert len(list(assets.iterdir())) == 11  # one per distinct picture
     warnings = json.loads(result.stdout)["results"][0]["warnings"]
     assert sum("alt text runs across lines" in w for w in warnings) == 5  # multi, three, paren, MISNEST, CLOSED
     assert any("![multi line MULTI](…)" in w for w in warnings)
@@ -3374,12 +3383,14 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
         return line
 
     for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED",
-                 "MISANGLE", "TITLEWORD"):
+                 "MISANGLE", "TITLEWORD", "CODEALT", "TICKTITLE", "AMBIGUOUS"):
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
     assert " | real]" in hit("REAL")
     assert " | valid]" in hit("AFTERVALID")
-    for word, caption in (("FA", "fa"), ("FB", "fb"), ("FIG2", "fig2"), ("AFTEROPEN", "after"), ("AFTERHEAD", "head")):
+    for word, caption in (("FA", "fa"), ("FB", "fb"), ("FIG2", "fig2"), ("AFTEROPEN", "after"), ("AFTERHEAD", "head"),
+                          ("ACTUAL", "actual"), ("TTLINE", "tt"), ("LISTB", "li"), ("QUOTEB", "qb"), ("SETEXT", "se"),
+                          ("LISTITEM", "real")):
         assert f" | {caption}]" in hit(word), word
     for word in ("MANY", "REFS"):
         started = time.monotonic()
@@ -3409,3 +3420,24 @@ def test_writer_splits_lines_only_at_newlines(tmp_path, env):
     imported = (root / "md/docs/acme/widget/v1.0/a_assets/fig_001.png").exists()
     line, = [l for l in docrag(["grep", "FFCAPTION"], work, env).stdout.splitlines() if "FFCAPTION" in l]
     assert not imported and "[figure: " not in line  # writer and reader agree: the link is inside a code span
+
+
+def test_imported_image_keeps_its_title_as_text(tmp_path, env):
+    """A Markdown image's title survives the link rewrite as searchable text, escaped so it is never link syntax,
+    and the line still cites the figure."""
+    src = tmp_path / "input"
+    src.mkdir()
+    (src / "one.png").write_bytes(png_bytes(0))
+    (src / "two.png").write_bytes(png_bytes(1))
+    (src / "a.md").write_text('![plot](one.png "Threshold is 4.2V")\n\n'
+                              "![raw](two.png 'see ![x](one.png) and `code`')\n\n![plain](one.png)\n")
+    root, work = tmp_path / "store", cfg(tmp_path)
+    assert add(root, [src], work, env).returncode == 0
+    text = docrag(["read", "docs/acme/widget/v1.0/a.md"], work, env).stdout
+    assert "![plot](<a_assets/fig_001.png>) (Threshold is 4.2V)" in text
+    assert r"![raw](<a_assets/fig_002.png>) (see \!\[x\]\(one.png\) and \`code\`)" in text
+    assert "![plain](<a_assets/fig_001.png>)\n" in text
+    line, = [l for l in docrag(["grep", "4.2V"], work, env).stdout.splitlines() if "4.2V" in l]
+    assert "a_assets/fig_001.png | plot]" in line
+    line, = [l for l in docrag(["grep", "see"], work, env).stdout.splitlines() if "see" in l]
+    assert line.count("[figure: ") == 1 and "fig_002.png | raw]" in line
