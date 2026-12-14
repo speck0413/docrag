@@ -977,10 +977,44 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
 }
 
 /// An image link whose destination continues on the next line: `![alt](start-of-path` at the end of a line.
-fn open_link_rx() -> &'static Regex {
-    static RX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    // alt text or a destination left open at the end of the line
-    RX.get_or_init(|| Regex::new(r"!\[(?:\\.|[^\]\\])*(?:\]\([^)]*)?$").unwrap())
+/// Where an image construct stands at the end of a line: inside its alt text or its destination, at a depth.
+#[derive(Clone, Copy)]
+enum Construct {
+    Alt(u32),
+    Destination(u32),
+}
+
+/// Follow an image construct from `pos` as CommonMark pairs it: brackets in the alt text, then, if `(` follows at
+/// once, parentheses in the destination (a title inside it included). Ok(end) is where the construct ends on this
+/// line (an alt text not followed by `(` is no inline image and ends there); Err(state) means it runs on.
+fn follow_construct(line: &str, mut pos: usize, mut state: Construct) -> Result<usize, Construct> {
+    let b = line.as_bytes();
+    while pos < b.len() {
+        match (b[pos], &mut state) {
+            (b'\\', _) => pos += 1,
+            (b'[', Construct::Alt(depth)) => *depth += 1,
+            (b']', Construct::Alt(depth)) => {
+                *depth -= 1;
+                if *depth == 0 {
+                    if b.get(pos + 1) != Some(&b'(') {
+                        return Ok(pos + 1);
+                    }
+                    pos += 1;
+                    state = Construct::Destination(1);
+                }
+            }
+            (b'(', Construct::Destination(depth)) => *depth += 1,
+            (b')', Construct::Destination(depth)) => {
+                *depth -= 1;
+                if *depth == 0 {
+                    return Ok(pos + 1);
+                }
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    Err(state)
 }
 
 fn image_rx() -> &'static Regex {
@@ -1120,8 +1154,10 @@ pub struct FigureIndex<'a> {
     owner: Vec<usize>,
     /// The nearest page marker at or above each line, so boundary checks stay linear.
     last_marker: Vec<Option<usize>>,
-    /// Lines that continue an image link opened on an earlier line: an image that is never a figure.
-    continued: Vec<bool>,
+    /// Per line: the end of an image construct opened on an earlier line (0 when none), and where an image
+    /// construct opens that runs on past the line. Text inside a construct that spans lines is never a figure.
+    held: Vec<usize>,
+    open_from: Vec<Option<usize>>,
     /// Per line: whether it shows any image outside code, and its figure if it shows exactly one of its own.
     shows: Vec<bool>,
     lone: Vec<Option<String>>,
@@ -1152,7 +1188,8 @@ impl<'a> FigureIndex<'a> {
             code: code_mask(text),
             owner,
             last_marker: Vec::with_capacity(n),
-            continued: vec![false; n],
+            held: vec![0; n],
+            open_from: vec![None; n],
             shows: vec![false; n],
             lone: vec![None; n],
             last_image: Vec::with_capacity(n),
@@ -1165,23 +1202,49 @@ impl<'a> FigureIndex<'a> {
             }
             index.last_code.push(code);
         }
-        let (mut marker, mut image, mut open) = (None, None, false);
+        // Image constructs that run across lines, in one pass. A blank line or code ends the paragraph, and with
+        // it any construct left open (the writer pairs links per block).
+        let mut running: Option<Construct> = None;
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() || index.line_is_code(i) {
+                running = None;
+                continue;
+            }
+            let mut pos = 0;
+            if let Some(state) = running.take() {
+                match follow_construct(line, 0, state) {
+                    Ok(end) => pos = end,
+                    Err(state) => {
+                        index.held[i] = line.len();
+                        running = Some(state);
+                        continue;
+                    }
+                }
+                index.held[i] = pos;
+            }
+            while let Some(found) = line[pos..].find("![") {
+                let at = pos + found;
+                if index.code.get(index.starts[i] + at).copied().unwrap_or(true) {
+                    pos = at + 2;
+                    continue;
+                }
+                match follow_construct(line, at + 2, Construct::Alt(1)) {
+                    Ok(end) => pos = end,
+                    Err(state) => {
+                        index.open_from[i] = Some(at);
+                        running = Some(state);
+                        break;
+                    }
+                }
+            }
+        }
+        let (mut marker, mut image) = (None, None);
         for (i, line) in lines.iter().enumerate() {
             if index.page(i).is_some() {
                 marker = Some(i);
             }
             index.last_marker.push(marker);
-            index.continued[i] = open;
-            let mut found = if line.contains("![") || open { index.images(i) } else { Vec::new() };
-            // Image syntax this line leaves unparsed (an opener docrag doesn't parse, or a link left open at the
-            // end) may run on through its paragraph, with any brackets or parentheses in its alt text: the rest of
-            // the paragraph borrows no figure. A blank line ends the paragraph (the writer pairs links per block).
-            // A link left open is always the last entry, as it runs to the end of the line.
-            let unparsed = found.iter().any(|f| f.2.is_none() && f.1 - f.0 == 2 && line[f.0..].starts_with("!["))
-                || found.last().is_some_and(|f| {
-                    f.2.is_none() && open_link_rx().find(&line[f.0..]).is_some_and(|m| m.start() == 0)
-                });
-            open = !line.trim().is_empty() && (open || unparsed);
+            let mut found = if line.contains("![") || index.held[i] > 0 { index.images(i) } else { Vec::new() };
             index.shows[i] = !found.is_empty();
             if found.len() == 1 {
                 index.lone[i] = found.remove(0).2;
@@ -1207,8 +1270,7 @@ impl<'a> FigureIndex<'a> {
 
     /// A `<!-- page: N -->` marker on line `i`, unless it is code.
     pub fn page(&self, i: usize) -> Option<u32> {
-        let n = self.lines[i].strip_prefix("<!-- page: ")?.strip_suffix(" -->")?;
-        if self.line_is_code(i) { None } else { n.parse().ok() }
+        page_marker(self.lines[i]).filter(|_| !self.line_is_code(i))
     }
 
     /// Every image link on line `i` outside code, as (start, end, citation note). The note is present only for
@@ -1251,9 +1313,9 @@ impl<'a> FigureIndex<'a> {
         let outside = |at: usize| !self.code.get(self.starts[i] + at).copied().unwrap_or(true);
         let mut found = Vec::new();
         let mut from = 0;
-        if self.continued.get(i).copied().unwrap_or(false) {
-            // the rest of a link opened above: the destination runs to the first `)`; links after it still count
-            from = line.find(')').map_or(line.len(), |c| c + 1);
+        if self.held[i] > 0 {
+            // the rest of an image construct opened above; links after it still count
+            from = self.held[i];
             found.push((0, from, None));
         }
         found.extend(image_rx().captures_iter(&line[from..]).filter_map(|c| {
@@ -1282,11 +1344,11 @@ impl<'a> FigureIndex<'a> {
         }
         found.extend(references);
         found.sort_by_key(|f| f.0);
-        // A link whose destination continues on the next line (the writer parses it) is an image that this line
-        // can't resolve, so it is never a figure, but it still keeps its neighbours from lending theirs.
-        let tail = found.last().map_or(0, |f| f.1);
-        if let Some(m) = open_link_rx().find(&line[tail..]).filter(|m| outside(tail + m.start())) {
-            found.push((tail + m.start(), line.len(), None));
+        // An image construct that runs on past this line can't be resolved here, so it is never a figure, but it
+        // still keeps its neighbours from lending theirs (and a link that seemed complete inside it is not one).
+        if let Some(at) = self.open_from[i] {
+            found.retain(|f| f.1 <= at);
+            found.push((at, line.len(), None));
         }
         // Any other `![` outside code is image syntax docrag doesn't parse (deeper nesting, a shortcut reference,
         // alt text running onto the next line): never a figure, and it must not borrow a neighbour's citation.
@@ -1593,6 +1655,11 @@ fn local_grep_inner(md_root: &Path, originals: &Originals, pattern: &str, o: &Gr
     Ok(result)
 }
 
+/// The page a `<!-- page: N -->` line marks.
+fn page_marker(line: &str) -> Option<u32> {
+    line.strip_prefix("<!-- page: ")?.strip_suffix(" -->")?.parse().ok()
+}
+
 pub fn grep_body(re: &Regex, m: &Meta, content: &str, o: &GrepOpts) -> Option<GrepMatch> {
     let rel = &m.md_path;
     let lines = split_lines(content);
@@ -1603,7 +1670,9 @@ pub fn grep_body(re: &Regex, m: &Meta, content: &str, o: &GrepOpts) -> Option<Gr
         .collect();
     let matched = hits.iter().filter(|&&hit| hit).count();
     if matched > 0 && !o.files_only && !o.count_only {
-        let figures = FigureIndex::new(rel, content, &lines);
+        // Only Markdown has figures and code to tell apart: other text needs no index (it can be large).
+        let lower = rel.to_ascii_lowercase();
+        let figures = (lower.ends_with(".md") || lower.ends_with(".md.zst")).then(|| FigureIndex::new(rel, content, &lines));
         let mut next = 0;
         let mut page = None;
         let mut scanned = 0;
@@ -1615,14 +1684,15 @@ pub fn grep_body(re: &Regex, m: &Meta, content: &str, o: &GrepOpts) -> Option<Gr
             next = idx.saturating_add(o.context).saturating_add(1).min(lines.len());
             for j in start..next {
                 if hits[j] {
-                    for k in scanned..=j {
-                        if let Some(n) = figures.page(k) {
+                    for (k, line) in lines.iter().enumerate().take(j + 1).skip(scanned) {
+                        if let Some(n) = figures.as_ref().map_or_else(|| page_marker(line), |f| f.page(k)) {
                             page = Some(n);
                         }
                     }
                     scanned = j + 1;
                     let note = figures
-                        .near(j, re)
+                        .as_ref()
+                        .and_then(|f| f.near(j, re))
                         .map(|f| format!(" {f}"))
                         .unwrap_or_default();
                     let marker = page.map(|n| format!(" [p.{n}]")).unwrap_or_default();

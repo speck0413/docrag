@@ -268,8 +268,10 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
 
 # Only inline raster links within the submitted tree are importable.
 # A plain destination may hold parentheses nested two deep or escaped; a title may use "", '' or ().
+# Whitespace runs are possessive and a run inside the destination must be followed by more of it, so a link left
+# unfinished (`![x](` and many spaces) fails in linear time instead of trying every split of the spaces.
 _IMAGE = re.compile(
-    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*(?:<([^>\n]+)>|((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s+(?:"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*\)"""
+    r"""!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*+(?:<([^>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]++(?=[^\s)])|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))(?:\s++(?:"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*+\)"""
 )
 
 _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
@@ -294,6 +296,35 @@ class _Run(NamedTuple):
 def _lines(text):
     """Lines ending at \n only, as the reader splits them (str.splitlines also splits at \r, \f, U+2028 ...)."""
     return re.findall(r"[^\n]*\n|[^\n]+$", text)
+
+
+_PARAGRAPH_END = re.compile(r"\n[ \t]*(?:\n|$)")
+
+
+def _multiline_alts(text):
+    """Alt texts of inline images (`![alt](`) whose brackets pair across a line break within one paragraph, in one
+    pass: each scan resumes where the previous construct ended."""
+    pos = 0
+    while (at := text.find("![", pos)) != -1:
+        depth, i, crossed = 1, at + 2, False
+        while i < len(text):
+            c = text[i]
+            if c == "\\":
+                i += 1
+            elif c == "\n":
+                if _PARAGRAPH_END.match(text, i):
+                    break
+                crossed = True
+            elif c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    if crossed and text.startswith("(", i + 1):
+                        yield text[at + 2:i]
+                    break
+            i += 1
+        pos = i + 1
 
 
 def _image_links(text):
@@ -425,8 +456,8 @@ def _linked_images(snapshot, src, root, warnings):
             warnings.append(f"Left reference-style image {m[0]} in {src.name} unchanged. docrag imports inline "
                             "image links only: write it as ![alt](file.png) to import the image.")
         # Alt text across a line break: CommonMark allows it, docrag's figure parsing does not (nor do readers' citations).
-        for m in re.finditer(r"!\[((?:\\.|[^\[\]\\])*\n(?:\\.|[^\[\]\\])*)\]\(", text):
-            alt = " ".join(m[1].split())
+        for alt in _multiline_alts(text):
+            alt = " ".join(alt.split())
             warnings.append(f"Left image ![{alt}](…) in {src.name} unchanged because its alt text runs across lines. "
                             "Put the whole link on one line to import the image.")
     for match in links:

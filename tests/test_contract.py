@@ -3308,7 +3308,7 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
 
     src = tmp_path / "input"
     src.mkdir()
-    for color, name in enumerate(("one", "two", "three", "four", "five")):
+    for color, name in enumerate(("one", "two", "three", "four", "five", "six", "seven")):
         (src / f"{name}.png").write_bytes(png_bytes(color))
     (src / "a.md").write_text(
         "![multi\nline MULTI](one.png)\n\n"
@@ -3316,28 +3316,44 @@ def test_alt_text_across_lines_borrows_no_figure(tmp_path, env):
         "![three\nlines MIDDLE\nof alt LAST](three.png)\n\n"
         "![paren\nalt (with) parens\nthen MISPREDICT](four.png)\n\n"  # ) inside the alt text
         "![test [V]\nMISNEST](five.png)\n\n"  # a nested [ before the line break
+        "![ext](http://example.com/a(b)c\n\"MISTITLE\")\n\n"  # ) in the destination, title on the next line
+        "See ![x] SHORTREF here\n![real](six.png) REAL\n\n"  # 002: a shortcut reference holds nothing open
+        "![a [b\nc] d\ne](one.png) CLOSED\n![valid](seven.png) AFTERVALID\n\n"  # 003 after a multiline alt closes
         + "![x] " * 200_000 + "MANY\n\n"  # unparsed openers on one line: checked in one pass
         + "![r][l] " * 100_000 + "REFS\n")  # reference images too
     root, work = tmp_path / "store", cfg(tmp_path)
     result = add(root, [src], work, env)
     assert result.returncode == 0
     assets = root / "md/docs/acme/widget/v1.0/a_assets"
-    assert [p.name for p in assets.iterdir()] == ["fig_001.png"]
+    assert sorted(p.name for p in assets.iterdir()) == ["fig_001.png", "fig_002.png", "fig_003.png"]
     warnings = json.loads(result.stdout)["results"][0]["warnings"]
-    assert sum("alt text runs across lines" in w for w in warnings) == 3  # multi, three, paren; MISNEST nests a [
+    assert sum("alt text runs across lines" in w for w in warnings) == 5  # multi, three, paren, MISNEST, CLOSED
     assert any("![multi line MULTI](…)" in w for w in warnings)
 
     def hit(word):
         line, = [l for l in docrag(["grep", word], work, env).stdout.splitlines() if word in l]
         return line
 
-    for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST"):
+    for word in ("MULTI", "MIDDLE", "LAST", "parens", "MISPREDICT", "MISNEST", "MISTITLE", "SHORTREF", "CLOSED"):
         assert "[figure: " not in hit(word), word
     assert "a_assets/fig_001.png | second]" in hit("SECOND")
+    assert "a_assets/fig_002.png | real]" in hit("REAL")
+    assert "a_assets/fig_003.png | valid]" in hit("AFTERVALID")
     for word in ("MANY", "REFS"):
         started = time.monotonic()
         assert "[figure: " not in hit(word)
         assert time.monotonic() - started < 5, word
+
+
+def test_grep_text_file_pages_without_figures(tmp_path, env):
+    """grep over a text file (no figure index) still reports page markers and never a figure."""
+    src = tmp_path / "input"
+    src.mkdir()
+    (src / "notes.txt").write_bytes(b"<!-- page: 4 -->\n![x](notes_assets/fig_001.png) TXTHIT\n" + b"filler\n" * 200_000)
+    root, work = tmp_path / "store", cfg(tmp_path)
+    assert add(root, [src], work, env).returncode == 0
+    line, = [l for l in docrag(["grep", "TXTHIT"], work, env).stdout.splitlines() if "TXTHIT" in l]
+    assert "[p.4]" in line and "[figure: " not in line
 
 
 def test_writer_splits_lines_only_at_newlines(tmp_path, env):
