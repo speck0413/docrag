@@ -100,6 +100,9 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
 - **Current work: one program, converting with docmill (0.5.0).** Merge back into a single `docrag` with no Python, using docmill
   (ours) for conversion. docmill replaces the earlier docling.rs plan: it is owned by us, so there is no
   outside-project stability wait. Config still picks standalone (default), client or server.
+  - **Clients are already Rust only** (0.4.x): `mode = "remote"` reads, MCP and `docrag ingest` uploads
+    use the single `docrag` binary on Linux and Windows, with no Python. Python runs only where the store
+    is written (the server or a standalone store).
   - **Now:** `install.sh --docmill` runs the Python writer without Docling or torch.
   - **Gate for making docmill the default:** whole-corpus benchmark scores within 1% of Docling.
   - **Then:** port the writer (publication and recovery, Markdown export from DoclingDocument JSON, archives,
