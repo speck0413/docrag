@@ -213,7 +213,9 @@ jobs:
             # On a real machine this is one of the root steps install.sh lists for IT.
             sudo apt-get update -q > /dev/null && sudo apt-get install -y python3.12-venv > /dev/null
           fi
-          "${as[@]}" ./install.sh --check "${extra[@]}" --service system --port 18321 "$f"
+          # --check exits 1 while IT still has steps (here, adding the system unit); nothing else may be missing.
+          check=$("${as[@]}" ./install.sh --check "${extra[@]}" --service system --port 18321 "$f") && exit 1
+          grep -q "Nothing is missing" <<< "$check" && grep -q "sudo tee /etc/systemd/system/docrag.service" <<< "$check"
           "${as[@]}" ./install.sh "${extra[@]}" --service system --port 18321 "$f"
           grep -q "ExecStart=.*bash $f/start.sh" "$f/docrag.service"
           grep -q "^User=$("${as[@]}" id -un)$" "$f/docrag.service"

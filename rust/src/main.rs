@@ -605,7 +605,9 @@ fn main() {
         }
     };
     let mut ingester = Ingester::new(&cfg.ingest_command);
-    ingester.config = cli.config.clone();
+    // The writer gets the configuration this run loaded, also one found in the working folder, so its limits
+    // hold even when the writer's own environment names another (an installed writer's env.sh, for example).
+    ingester.config = cli.config.clone().or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));
     ingester.timeout_secs = cfg.conversion_timeout_secs;
     let print = |s: String| {
         if !s.is_empty() {

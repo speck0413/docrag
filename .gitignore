@@ -19,3 +19,4 @@ ort-notices/
 smoke-*/
 *.partial.jsonl
 .claude/worktrees/
+council-*.log

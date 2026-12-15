@@ -69,12 +69,13 @@ Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT
 
 ```bash
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
-./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing
+./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing,
+                                     # and exits 1 while anything is missing or left for IT
 ./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
 # run it as the account that will run docrag, never with sudo
 ```
 
-At most, IT runs these:
+At most, IT runs these, all in one request:
 
 | needed for | command |
 |---|---|
@@ -84,7 +85,7 @@ At most, IT runs these:
 | or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
 | other machines reaching it directly (`--host 0.0.0.0`) | `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload` |
 
-After IT has run them, run `./install.sh /data/docrag` again. Then add a first document with
+After IT has run them, run the same `./install.sh` command again, with the same options. Then add a first document with
 `/data/docrag/bin/docrag-ingest add handbook.pdf --vendor acme --tool widget --version 4`, which marks the store as
 yours, and start the service with `systemctl --user start docrag` (or `sudo systemctl start docrag`).
 
@@ -92,16 +93,24 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   `docrag.toml`. The service only runs `/usr/bin/bash /data/docrag/start.sh`, so edit freely and restart it;
   SELinux needs no relabelling. Upgrades keep all three.
 - **The user service** (default) is yours to control with `systemctl --user` and logs to
-  `journalctl --user -u docrag`. Once lingering is on, it starts at boot.
+  `journalctl --user -u docrag`. Once lingering is on, it starts at boot. It needs a user service manager,
+  which `su` and `sudo -iu` don't start: log in as that account over SSH, or use `--service system`.
+- **Changing the unit** (for example to wait for another mount): use a drop-in, which upgrades keep, not the
+  unit file, which they rewrite. `systemctl --user edit docrag.service` (or `sudo systemctl edit docrag.service`),
+  then add `[Unit]` and `RequiresMountsFor=/the/store`.
 - **The system service** runs as you, never as root. To restart it without a password, IT can allow
   `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
-- **Upgrading:** stop the service and any `docrag-ingest` runs, extract the new bundle, run its
-  `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
+- **Upgrading:** stop the service and any `docrag-ingest` runs (install.sh refuses while they run), extract
+  the new bundle, run its `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
   address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
   Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
   `pip check` in that venv lists Docling, torch and torchvision as missing; that is expected.
-- **Safety:** it refuses root, and the writer refuses to run without `env.sh`, so it can never publish into
-  another store. A failed upgrade puts the previous writer back. It installs only into a new or empty
+- **Safety:** it refuses root, and the writer refuses to run without `env.sh` or from a copied folder. A
+  `DOCRAG_CONFIG` already set in your shell takes precedence over the one in `env.sh` (docrag passes each
+  job's configuration that way), so unset it, or point it at `/data/docrag/docrag.toml`, before running
+  `bin/docrag-ingest` by hand. An upgrade is all or nothing: the new reader, library and writer are staged
+  beside the old ones and switched over together, and a failure, Ctrl-C or kill at any point leaves (or, on
+  the next run, puts back) the whole previous version. It installs only into a new or empty
   folder, or one it made before (not a copy of one), and replaces only what it
   owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
 - **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and
@@ -110,13 +119,18 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
 - **docmill instead of Docling (experimental):** `--docmill /path/to/docmill` installs the writer without Docling or torch
   (about 400 MB instead of 3 GB, and no Docling model downloads; building a search index still fetches
   the small embedding model from huggingface.co once) and sets `converter = "docmill"` in `docrag.toml`.
-  docrag does not ship docmill; supply the executable yourself. It is not yet the production default: that
-  waits for whole-corpus benchmark scores within 1% of Docling.
+  docrag does not ship docmill; supply the executable yourself. Use it for evaluation only: it is not yet
+  supported for production, which waits for whole-corpus benchmark scores within 1% of Docling, and
+  re-converting a docmill store with Docling later can move citations.
 - **Options:** `--reader-only` installs only the reader (no Python, no uploads) for a store a writer keeps
-  elsewhere: point the paths in `docrag.toml` at it before starting; `--host` and `--port` set
+  elsewhere: point the paths in `docrag.toml` at it before starting, and if it is on another mount, add a
+  drop-in as above; `--host` and `--port` set
   where it listens (default `127.0.0.1:8321`). Installing the writer downloads about 3 GB from PyPI and
   download.pytorch.org, and the first conversion fetches models from huggingface.co. Behind a proxy, set
-  `HTTPS_PROXY` first and in `env.sh`.
+  `HTTPS_PROXY` first and in `env.sh`. The writer uses the first of `python3.12`, `python3.13`, `python3.11` and `python3` on your `PATH` that is
+  3.11 to 3.13; if that
+  is one under your home folder (uv or pyenv), install.sh warns, because upgrading or removing it breaks the
+  writer.
 
 The manual steps below do the same with root throughout.
 
