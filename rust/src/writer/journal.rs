@@ -91,27 +91,81 @@ enum Payload {
     One(Box<Plan>),
 }
 
-/// Parse journal bytes: a list of plans, or one plan (a single-document Python publication).
-pub fn decode(bytes: &[u8]) -> Result<Vec<Plan>> {
-    let plans = match serde_json::from_slice::<Payload>(bytes) {
+/// Replace each lone UTF-16 surrogate escape (`\udcff`: a name an old Python writer took from undecodable bytes)
+/// with `marker`. `None` when there is none.
+fn mark_lone_surrogates(text: &str, marker: &str) -> Option<String> {
+    let hex_at = |i: usize| -> Option<u32> {
+        let digits = text.get(i..i + 4)?;
+        digits.bytes().all(|b| b.is_ascii_hexdigit()).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
+    };
+    let (bytes, mut out, mut last, mut i, mut found) = (text.as_bytes(), String::new(), 0, 0, false);
+    while i + 1 < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        if bytes[i + 1] != b'u' {
+            i += 2; // any other escape, including an escaped backslash
+            continue;
+        }
+        let Some(code) = hex_at(i + 2) else { return None };
+        let paired = (0xD800..0xDC00).contains(&code)
+            && text.get(i + 6..i + 8) == Some("\\u")
+            && hex_at(i + 8).is_some_and(|low| (0xDC00..0xE000).contains(&low));
+        if paired {
+            i += 12;
+        } else if (0xD800..0xE000).contains(&code) {
+            out.push_str(&text[last..i]);
+            out.push_str(marker);
+            found = true;
+            i += 6;
+            last = i;
+        } else {
+            i += 6;
+        }
+    }
+    found.then(|| out + &text[last..])
+}
+
+/// Parse journal bytes: a list of plans, or one plan (a single-document Python publication). Each plan comes with
+/// whether it held a lone surrogate (an old writer's non-UTF-8 name, replaced by a marker), which the replay skips.
+pub fn decode_marked(bytes: &[u8]) -> Result<Vec<(Plan, bool)>> {
+    let invalid = || Error::Invalid(INVALID_JOURNAL.into());
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+    let marker = format!("<invalid UTF-8 {}>", wfs::token_hex(8));
+    let marked = mark_lone_surrogates(text, &marker);
+    let plans = match serde_json::from_str::<Payload>(marked.as_deref().unwrap_or(text)) {
         Ok(Payload::Many(plans)) => plans,
         Ok(Payload::One(plan)) => vec![*plan],
-        Err(_) => return Err(Error::Invalid(INVALID_JOURNAL.into())),
+        Err(_) => return Err(invalid()),
     };
     if plans.is_empty() {
-        return Err(Error::Invalid(INVALID_JOURNAL.into()));
+        return Err(invalid());
     }
-    for plan in &plans {
-        validate_plan(plan)?;
+    let mut out = Vec::new();
+    for plan in plans {
+        validate_plan(&plan)?;
+        let bad = marked.is_some() && String::from_utf8_lossy(&py_json(&plan)).contains(&marker);
+        out.push((plan, bad));
     }
-    Ok(plans)
+    Ok(out)
+}
+
+/// Parse journal bytes (see `decode_marked`).
+pub fn decode(bytes: &[u8]) -> Result<Vec<Plan>> {
+    Ok(decode_marked(bytes)?.into_iter().map(|(plan, _)| plan).collect())
 }
 
 /// The journal's plans: `Ok(None)` when it is confirmed absent; an error for a damaged journal.
 pub fn read(md: &Path) -> Result<Option<Vec<Plan>>> {
+    Ok(read_marked(md)?.map(|plans| plans.into_iter().map(|(plan, _)| plan).collect()))
+}
+
+/// `read`, with each plan's lone-surrogate mark (see `decode_marked`).
+pub fn read_marked(md: &Path) -> Result<Option<Vec<(Plan, bool)>>> {
     let pending = md.join(".pending.json");
     match fs::read(&pending) {
-        Ok(bytes) => decode(&bytes).map(Some),
+        Ok(bytes) => decode_marked(&bytes).map(Some),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // A transient miss must not let cleanup remove journalled stages.
             wfs::confirmed_missing(&pending, e)?;
@@ -328,6 +382,18 @@ mod tests {
         let mut moved = plan.clone();
         moved.row.version = "v2.0".into();
         assert!(validate_plan(&moved).is_err());
+    }
+
+    #[test]
+    fn lone_surrogates_are_marked_and_pairs_kept() {
+        assert_eq!(mark_lone_surrogates(r#"["a😀b", "\\udcff"]"#, "X"), None);
+        assert_eq!(mark_lone_surrogates(r#"["bad\udcff.md", "\ud800x"]"#, "X").unwrap(), r#"["badX.md", "Xx"]"#);
+        let good = py_json(&test_row("docs/a/b/v1/good.md.zst", 'a'));
+        let plan = |row: &str| format!(r#"{{"stage": "docs/a/b/v1/.ingest-stage.x", "row": {row}, "old": null, "figures": false, "had_assets": false}}"#);
+        let bad = String::from_utf8(good.clone()).unwrap().replace("good", "bad\\udcff");
+        let journal = format!("[{}, {}]", plan(&bad), plan(&String::from_utf8(good).unwrap()));
+        let marks: Vec<bool> = decode_marked(journal.as_bytes()).unwrap().into_iter().map(|(_, bad)| bad).collect();
+        assert_eq!(marks, vec![true, false]);
     }
 
     #[test]

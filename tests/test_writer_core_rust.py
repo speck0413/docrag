@@ -514,8 +514,15 @@ def _impossible_name(base: Path, plan: dict) -> None:
     pending.write_text(json.dumps(plan))
 
 
+def _legacy_non_utf8_plan(base: Path, plan: dict) -> None:
+    bad = json.loads(json.dumps(plan))
+    bad["row"]["md_path"] = bad["row"]["md_path"].replace("/a.md", "/bad\udcff.md").replace("/b.md", "/bad\udcff.md")
+    bad["old"] = None
+    (base / "md/.pending.json").write_text(json.dumps([bad, plan]))
+
+
 @pytest.mark.parametrize("fault", [None, _lose_stage, _publish_then_lose_stage, _tamper_markdown, _lose_original,
-                                   _occupy_destination, _impossible_name])
+                                   _occupy_destination, _impossible_name, _legacy_non_utf8_plan])
 @pytest.mark.parametrize("replace", [False, True])
 def test_rust_and_python_replay_faults_alike(tmp_path: Path, env: dict, monkeypatch, fault, replace) -> None:
     """The same damaged journal, replayed by each writer, ends in the same store and the same success or failure."""

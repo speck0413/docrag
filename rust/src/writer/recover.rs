@@ -66,7 +66,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
     validate_roots(roots)?;
     let md = &roots.md;
     let pending = md.join(".pending.json");
-    let plans: Vec<Plan> = match r.payload {
+    let marked: Vec<(Plan, bool)> = match r.payload {
         Some(payload) => {
             if payload.is_empty() {
                 return Err(Error::Invalid(journal::INVALID_JOURNAL.into()));
@@ -74,9 +74,9 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
             for plan in payload {
                 journal::validate_plan(plan)?;
             }
-            payload.to_vec()
+            payload.iter().map(|plan| (plan.clone(), false)).collect()
         }
-        None => match journal::read(md)? {
+        None => match journal::read_marked(md)? {
             Some(plans) => plans,
             None => {
                 sweep_unused(roots, None, &[])?;
@@ -84,6 +84,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
             }
         },
     };
+    let (plans, non_utf8): (Vec<Plan>, Vec<bool>) = marked.into_iter().unzip();
     ownership(roots, true)?;
     let mut own = Manifests::new();
     let manifests = r.manifests.unwrap_or(&mut own);
@@ -98,8 +99,13 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
     let mut waiting: Vec<Plan> = Vec::new();
     let mut hold_all = false; // a manifest could not be written: keep the whole transaction journalled
     let mut failure: Option<Error> = None;
-    for plan in &plans {
+    for (plan, &bad) in plans.iter().zip(&non_utf8) {
         let row = &plan.row;
+        if bad && !archive_verified {
+            eprintln!("Warning: Skipped {} in the pending journal because it contains invalid UTF-8. Rename the \
+                       original and ingest it again.", row.md_path);
+            continue;
+        }
         let folder = version_folder(md, row);
         let attempt = (|| -> Result<PathBuf> {
             if !archive_verified {
