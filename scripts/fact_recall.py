@@ -7,8 +7,9 @@
 For every expected value of every fact (facts that are right only as "not documented" are left out), it lists the
 converted documents (Markdown, and CSV kept as text) of store A that contain the value, ignoring case and runs of
 white space, and checks the same documents in store B. A fact is kept when B still states every one of A's hits
-for at least one of its values; the gap is the share of A's facts that B loses. Values shorter than three
-characters are left out (they match almost anywhere). Figures are not compared: a value only drawn in a figure is
+for at least one of its values; the gap is the share of A's facts that B loses. Verdicts ("judgement": true),
+values shorter than three characters and values found in more than five documents of A are left out (they
+match almost anywhere); a fact with a "source" counts only that document. Figures are not compared: a value only drawn in a figure is
 covered by the agent benchmark, not here. Prints one line per lost fact and a JSON summary per suite.
 """
 
@@ -21,6 +22,7 @@ import sys
 from pathlib import Path
 
 WS = re.compile(r"\s+")
+MAX_DOCS = 5
 
 
 def norm(s: str) -> str:
@@ -59,11 +61,15 @@ def main() -> int:
         rows = []
         for q in json.loads(suite_path.read_text(encoding="utf-8")):
             for fact in q["facts"]:
-                if fact.get("expect_not_documented"):
+                if fact.get("expect_not_documented") or fact.get("judgement"):
                     continue
                 values = [norm(v) for v in fact.get("expected", []) if len(norm(v)) >= 3]
                 hits = {v: [n for n, t in a.items() if v in t] for v in values}
-                found = {v: h for v, h in hits.items() if h}
+                source = fact.get("source", "").split(":")[0].removesuffix(".zst")
+                if source:  # the suite names the document that states it
+                    hits = {v: [n for n in h if n == source] for v, h in hits.items()}
+                # a value found in many documents is generic ("yes", "100"): it says nothing about this fact
+                found = {v: h for v, h in hits.items() if 0 < len(h) <= MAX_DOCS}
                 if not found:
                     continue  # nowhere in A's text (a figure-only value or a judgement): not comparable here
                 kept = {v: [n for n in h if v in b.get(n, "")] for v, h in found.items()}

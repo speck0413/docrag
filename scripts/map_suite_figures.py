@@ -6,9 +6,10 @@
         --to /stores/docmill/main/md --out /elsewhere/v2_benchmark_suite.docmill.json
 
 For every figure a fact names (a path suffix such as `tps22916_assets/fig_052.png`), find the Markdown file in
---from that links it and the page its link names (`![fig_052 (p.24)](...)`), then the same Markdown file in --to
+--from that links it and the page its link names (`![fig_052 (p.24): caption](...)`), then the same Markdown file in --to
 and the figures it links on that page. The one whose pixels are closest (both scaled to 128x128 grey) replaces the
-name. A figure with no counterpart on that page keeps its name (the fact then can't be cited by figure in the
+name. A figure linked from a document that is the same in both stores (an unconverted Markdown fixture) keeps
+its name, and so does one with no counterpart on that page (the fact then can't be cited by figure in the
 other store, which is a real difference). Prints the mapping with each distance; check it by eye.
 """
 
@@ -20,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-LINK = re.compile(r"!\[(fig_\d+) \(p\.(\d+)\)\]\(<?([^)<>]+?)>?\)")
+LINK = re.compile(r"!\[(fig_\d+) \(p\.(\d+)\)[^\]\n]*\]\(<?([^)<>]+?)>?\)")
 
 
 def read_md(path: Path) -> str:
@@ -40,7 +41,7 @@ def pixels(path: Path):
     from PIL import Image
 
     with Image.open(path) as im:
-        return list(im.convert("L").resize((128, 128)).getdata())
+        return list(im.convert("L").resize((128, 128)).tobytes())
 
 
 def distance(a: Path, b: Path) -> float:
@@ -60,8 +61,13 @@ def main() -> int:
     mapping: dict[str, str] = {}
     for name in names:
         hits = [(md, link, page, png) for md in sorted(args.src.rglob("*.md*")) if md.suffix in (".md", ".zst")
-                and f"/{name.split('/')[0]}/" in f"/{md.stem.split('.')[0]}_assets/"
+                and (md.parent / name.split("/")[0]).is_dir()
                 for link, page, png in figures(md) if link == name or link.endswith("/" + name)]
+        same = [h for h in hits if (args.dst / h[0].relative_to(args.src)).is_file()
+                and (args.dst / h[0].relative_to(args.src)).read_bytes() == h[0].read_bytes()]
+        if same:  # an unconverted document (a Markdown fixture) links it: the name means the same in both stores
+            print(f"{name}: linked from {same[0][0].relative_to(args.src)}, which is the same in both stores; kept")
+            continue
         if len(hits) != 1:
             print(f"{name}: {len(hits)} links in --from, kept as is", file=sys.stderr)
             continue
