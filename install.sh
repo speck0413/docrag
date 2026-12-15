@@ -18,7 +18,7 @@ args=("$@")
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-check=0 reader_only= host= port= service= folder= docmill= upload=
+check=0 reader_only='' host='' port='' service='' folder='' docmill='' upload=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
@@ -43,6 +43,14 @@ folder=$(realpath -m -- "$folder")
 plain_path folder "$folder"
 [ "$folder" != / ] || fail "Choose a folder for docrag, not /."
 
+foreign_files() {  # true if the folder holds anything but what an interrupted first install.sh leaves
+  local entry
+  for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    case "${entry##*/}" in .install.lock|.install.running|.docrag-install.tmp) ;; *) return 0 ;; esac
+  done
+  return 1
+}
 # A folder install.sh made remembers its choices; a re-run reuses them and refuses to change them silently.
 state="$folder/.docrag-install"
 if [ -e "$folder" ] && { [ ! -r "$folder" ] || [ ! -x "$folder" ]; }; then
@@ -91,6 +99,7 @@ if [ -f "$state" ]; then
   for key in folder mode host port service upload; do
     grep -q "^$key=." "$state" || fail "$state is damaged (no $key). Restore it or install into a new folder."
   done
+  was_folder='' was_mode='' was_upload='' was_service=''  # filled from the record below
   while IFS='=' read -r key value; do
     case "$key" in
       folder|mode|host|port|service|docmill|upload) printf -v "was_$key" '%s' "$value" ;;
@@ -117,7 +126,7 @@ if [ -f "$state" ]; then
   reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
   host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
   docmill=${docmill:-${was_docmill:-}} upload=${was_upload:-false}
-elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running -e .docrag-install.tmp)" ]; }; then
+elif [ -e "$folder" ] && { [ ! -d "$folder" ] || foreign_files "$folder"; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
@@ -376,7 +385,7 @@ rm -f "$state.tmp"  # a record write that an earlier run didn't finish
 if [ "$(cat "$state" 2>/dev/null || true)" != "$state_seen" ]; then
   fail "Another install.sh changed $folder while this one was checking it. Run this again to use what it installed."
 fi
-if [ -z "$state_seen" ] && [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running -e .docrag-install.tmp)" ]; then
+if [ -z "$state_seen" ] && foreign_files "$folder"; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 refuse_if_busy
@@ -387,9 +396,9 @@ write_record() { printf '%s\n' "$record" > "$state.tmp"; mv -f "$state.tmp" "$st
 # A first install writes its record now, so a retry knows the folder; an upgrade changes it with the programs.
 [ -n "$state_seen" ] || write_record
 mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
-mkdir -p -m 0700 "$folder/tmp"
+mkdir -p "$folder/tmp" && chmod 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
-  [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -r "$bundle/$item" "$folder/share/$item"; }
+  [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -R "$bundle/$item" "$folder/share/$item"; }
 done
 
 keep() {  # write a file only if it isn't there, so later edits survive upgrades; whole or not at all

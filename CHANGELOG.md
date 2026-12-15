@@ -40,6 +40,14 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   writer's limits always match the reader's.
 - `/v1/health` reports `"ingest": true` only when this account may run the writer. On Windows, an
   `ingest_command` named with its extension (`docrag-ingest.exe`) is now found on `PATH`.
+- **Known limits in 0.4.1:**
+  - `install.sh` is new: use it for fresh installs. Before upgrading a server with it, rehearse on a pilot host.
+    0.4.2 will fix the upgrade edge cases still open: a retry after an interrupted upgrade whose recorded
+    settings were edited by hand.
+  - An MCP `grep` over a very large number of matches builds every match before trimming the preview, so it can
+    use a lot of memory (about 220 MiB for a million matches). Narrow the pattern or paths. (Since 0.4.0.)
+  - `docrag ingest archive.zip --name notes.md` against a server stores the archive under that name instead of
+    unpacking it, as it does locally. Only matters with uploads on, which is off by default. (Since 0.4.0.)
 
 ## 0.4.0
 
