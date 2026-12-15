@@ -424,8 +424,13 @@ def test_a_failed_first_store_is_reported_as_a_failure_not_for_it(tmp_path: Path
     r = run(b, ["--service", "system", str(folder)], path_env)
     assert r.returncode == 1
     assert f"Creating the store in {folder}/store failed: the share is read-only" in r.stdout
-    assert f"run {folder}/bin/docrag-ingest init before starting the service" in r.stdout
+    assert "Fix that, then run install.sh again" in r.stdout
     assert "read-only" not in (folder / "IT-REQUEST.txt").read_text() and "Start it" not in r.stdout
+    log = tmp_path / "writer.log"  # the retry finishes the first install: it makes the store
+    retry = run(b, [str(folder)], {**path_env, "FAKE_INIT_FAIL": "", "FAKE_WRITER_LOG": str(log)})
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    assert log.read_text().startswith("init --md ") and (folder / "store/md/.docrag-owner").exists()
+    assert not (folder / ".store-pending").exists()
 
 
 def test_the_writer_keeps_a_given_config_and_refuses_to_run_from_a_copy(tmp_path: Path, env: dict[str, str]):

@@ -30,7 +30,7 @@ Each root has a hidden `.docrag-owner` file containing its role (`md`, `raw` or
 files in raw and archive under the Markdown writer lock. A mismatch blocks publication,
 recovery and cleanup. Preserve markers when moving or restoring the whole store.
 An empty store made by `init` has the format and ownership markers and no documents; readers list it as empty.
-Servers started without ownership markers serve reads only until a local add or init claims the roots and the server restarts.
+Servers started without ownership markers serve reads only until a local add claims the roots and the server restarts (`init` refuses a folder that already holds documents).
 The server passes the validated owner ID to the writer for managed uploads.
 All three markers must match that ID before publication. An upload with an expected ID cannot claim roots.
 Only a completely unmarked triple can be claimed. During the initial claim,

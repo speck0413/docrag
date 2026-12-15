@@ -153,6 +153,22 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     (tmp_path / "dangling/md").symlink_to(tmp_path / "nowhere")
     dangling = ingest(["init"], write_cfg(tmp_path / "dangling", md=tmp_path / "dangling/md"), env)
     assert dangling.returncode == 1 and "links to a missing folder" in dangling.stderr
+    dot = tmp_path / "dot/md"  # hidden files count too
+    (dot / ".git").mkdir(parents=True)
+    (dot / ".env").write_text("SECRET=1\n")
+    hidden = ingest(["init"], write_cfg(tmp_path / "dot", md=dot), env)
+    assert hidden.returncode == 1 and "already holds files but no docrag store" in hidden.stderr
+    assert sorted(p.name for p in dot.iterdir()) == [".env", ".git"]
+    (tmp_path / "arch").mkdir()  # the archive root is checked as given, before its link is followed
+    (tmp_path / "arch/archive").symlink_to(tmp_path / "absent")
+    linked = ingest(["init", "--archive", str(tmp_path / "arch/archive")],
+                    write_cfg(tmp_path / "arch", md=tmp_path / "arch/md"), env)
+    assert linked.returncode == 1 and "links to a missing folder" in linked.stderr
+    assert not (tmp_path / "absent").exists() and not (tmp_path / "arch/md").exists()
+    (tmp_path / "bad/md").mkdir(parents=True)
+    (tmp_path / "bad/md/.docrag-format").write_bytes(b"garbage")
+    bad = ingest(["init"], write_cfg(tmp_path / "bad", md=tmp_path / "bad/md"), env)
+    assert bad.returncode == 1 and "already holds files but no docrag store" in bad.stderr
 
 
 def test_only_a_marked_store_searches_as_empty(tmp_path: Path, env: dict) -> None:
@@ -172,6 +188,15 @@ def test_only_a_marked_store_searches_as_empty(tmp_path: Path, env: dict) -> Non
                                     for n, md in (("fresh", tmp_path / "fresh/store/md"), ("blank", tmp_path / "blank/md"))))
     r = docrag(["search", "Vcc"], both, env)
     assert "blank" in r.stderr and "docrag-ingest index" in r.stderr, r.stdout + r.stderr
+    (tmp_path / "blank/md/.docrag-format").write_bytes(b"garbage")  # a marker alone is not a store
+    r = docrag(["search", "Vcc"], blank, env)
+    assert r.returncode == 1 and "docrag-ingest index" in r.stderr
+    (tmp_path / "fresh/store/md/docs/acme/widget/v1").mkdir(parents=True)  # left by a failed first conversion
+    r = docrag(["search", "Vcc"], fresh, env)
+    assert r.returncode == 0 and "0 results" in r.stdout, r.stderr
+    (tmp_path / "fresh/store/md/docs/acme/widget/v1/lost.md").write_text("Vcc\n")  # Markdown without a manifest
+    r = docrag(["search", "Vcc"], fresh, env)
+    assert r.returncode == 1 and "0 results" not in r.stdout
 
 
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:

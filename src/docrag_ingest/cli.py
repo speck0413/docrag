@@ -588,10 +588,10 @@ def _run(args, configs, flush=None, output=None):
     cfg = _load_config(configs[0] if configs else None)
     md, raw, archive = _store_paths(cfg, args.md, args.raw, args.archive)
     with store.archive_directory(archive):
-        return _execute(args, cfg, md, raw, flush, output)
+        return _execute(args, cfg, md, raw, flush, output, archive)
 
 
-def _execute(args, cfg, md, raw, flush, output):
+def _execute(args, cfg, md, raw, flush, output, archive=None):
     categories = cfg.get("categories", store.CATEGORIES)
     if hasattr(args, "category") and args.category not in categories:
         raise ValueError(f"Unknown category '{args.category}'. Configured categories: {', '.join(categories) or 'none'}. "
@@ -610,7 +610,7 @@ def _execute(args, cfg, md, raw, flush, output):
         return 0
 
     if args.cmd == "init":
-        store.init_store(md, raw)
+        store.init_store(md, raw, archive)
         _emit({"store": str(md.resolve())}, output)
         return 0
 

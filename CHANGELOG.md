@@ -14,10 +14,12 @@ Markdown output and the store format are unchanged from 0.4.0, so the 0.4.0 benc
 - **`install.sh` creates a store only on a first install.** A later run never creates one, because a missing
   store then is more likely an unmounted disk. It exits 1 and says to mount the disk, or to run
   `docrag-ingest init` for a genuinely new store, such as a 0.4.1 install with no documents yet.
-- **`init` only makes new stores.** It refuses a folder that already holds other files, and never creates a
-  store's parent folders, which may be an unmounted share.
-- **Searching a new, empty store** returns no results instead of asking for an index rebuild. An empty folder
-  without store markers, such as an unmounted disk, still reports the error.
+- **`init` only makes new stores.** It refuses a folder that already holds other files (hidden ones included),
+  a link to a missing folder, and a missing parent folder, which may be an unmounted share.
+- **An interrupted first install finishes on a retry:** re-running `install.sh` creates the store it could not.
+- **Searching a new, empty store** returns no results instead of asking for an index rebuild, also when a failed
+  first conversion left empty folders. A folder without valid store markers, such as an unmounted disk, still
+  reports the error.
 - **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases.
 
 ## 0.4.1

@@ -2132,20 +2132,32 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
     return removed
 
 
-def init_store(md_root: Path, raw_root: Path) -> None:
-    """Create an empty store, or confirm an existing one, so a server can start before the first document."""
-    separate_roots(md_root, raw_root)  # before creating anything
-    for root in (md_root, raw_root, archive_root(raw_root)):
+# What an unmarked root may already hold: what an interrupted init or first add leaves behind, nothing else.
+_FRESH = {"md": {".ingest.lock", ".claim.json", ".docrag-format"}, "raw": {".owner.lock"}, "archive": {".owner.lock"}}
+
+
+def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
+    """Create an empty store, or confirm an existing one, so a server can start before the first document.
+    The three paths are checked as given, before any link is followed or any file is opened for writing."""
+    roots = {"md": md_root, "raw": raw_root, "archive": archive}
+    separate_roots(md_root, raw_root)
+    for role, root in roots.items():
         if root.is_symlink() and not root.exists():
             raise ValueError(f"{root} links to a missing folder. Mount or create it, then retry.")
         if not root.parent.is_dir():
             # Never make a store's parents: a missing parent is more likely an unmounted share than a new store.
             raise ValueError(f"{root.parent} does not exist. Mount or create it, then retry.")
-        if root.is_dir() and not (root / ".docrag-owner").exists() and any(
-                not is_hidden(entry.name) for entry in root.iterdir()):
+        if root.exists() and not root.is_dir():
+            raise ValueError(f"{root} is not a folder. Choose an empty folder for a new store.")
+    for role, root in roots.items():
+        if not root.is_dir() or (root / ".docrag-owner").exists():
+            continue  # new, or already part of a store (ownership checks that it is this one)
+        names = {entry.name for entry in root.iterdir()}
+        fmt = root / ".docrag-format"
+        if names - _FRESH[role] or (fmt.exists() and fmt.read_bytes() != b"0.4.0\n"):
             raise ValueError(f"{root} already holds files but no docrag store. Choose an empty folder for a new store "
                              "(to adopt a store from docrag 0.3, add one of its documents with docrag-ingest add).")
-    for root in (md_root, raw_root, archive_root(raw_root)):
+    for root in roots.values():
         root.mkdir(exist_ok=True)
     md, raw = md_root.resolve(strict=True), raw_root.resolve()
     validate_roots(md, raw)

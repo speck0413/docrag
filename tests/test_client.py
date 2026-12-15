@@ -671,7 +671,7 @@ def test_first_run_sources_and_missing_path_exit(tmp_path, env):
     md = tmp_path / "md"
     cfg = write_cfg(tmp_path, md=md)
     first = docrag(["sources"], cfg, env)
-    assert first.returncode == 1 and "ingest a document first" in first.stderr and "unreachable" not in first.stderr
+    assert first.returncode == 1 and "run docrag-ingest init" in first.stderr and "unreachable" not in first.stderr
     md.mkdir()
     (md / "ok.md").write_text("ERROR: not found")
     for cmd in ("read", "stat"):
