@@ -2,7 +2,7 @@
 
 ## 0.4.2
 
-Unreleased
+2026-12-15
 
 Markdown output is unchanged from 0.4.0, so the 0.4.0 benchmark stands. The store format is unchanged too: `init`
 writes the same markers as a first `add`.
@@ -13,14 +13,19 @@ writes the same markers as a first `add`.
   that writes the store.
 - **`init` only makes new stores.** It refuses a folder that already holds other files (hidden ones included;
   on a new disk use a folder inside it, not its top level), a link to a missing folder, and a missing parent
-  folder, which may be an unmounted share.
+  folder. It cannot tell an empty mount point from a new folder, so check that a share is mounted before
+  running it.
 - **`install.sh` creates the store on its first run only,** so the service starts before the first document. A
   later run never creates store folders or a store, because only the person at the machine can tell a store
   that was never made from one whose disk is not mounted. It exits 1 and prints the exact command to create
   it, for a first install that stopped early or a 0.4.1 install with no documents yet.
 - **Search on a new store** says it has no documents yet, until the first one is added and indexed. It never
   answers with a silent empty result.
-- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases.
+- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases. Also:
+  - `init` in an unmarked folder that holds a hand-made `.claim.json` or `.ingest.lock` with unusual contents can
+    replace those files (only under an injected disk error, for the lock). Run `init` on new, empty folders.
+  - On a new server with search on and no documents, `/v1/search` answers HTTP 500 with "no documents yet", and a
+    federated search with a new, empty member reports partial results.
 
 ## 0.4.1
 
