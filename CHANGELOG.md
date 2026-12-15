@@ -20,7 +20,8 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   folder. It reuses the first install's choices and keeps `start.sh`, `env.sh` and `docrag.toml`.
 - **Upgrades are all or nothing.** The new reader, library and writer are staged, checked (checksums, and the
   writer must report the reader's version) and switched over together. A failure, Ctrl-C, hang-up or kill at
-  any point leaves, or on the next run puts back, the whole previous version. One install.sh runs per folder.
+  any point leaves, or on the next run puts back, the whole previous version, before anything else is checked.
+  The install record changes with the programs, and kept files are written whole. One install.sh runs per folder.
 - **Folders and records:** it installs only into a new or empty folder, or one it made (never a copy), refuses
   folders it can't list, paths with spaces or quotes, and damaged records, and checks the record again under
   its lock. It refuses root and keeps files private (umask 027).

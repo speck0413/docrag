@@ -45,10 +45,49 @@ plain_path folder "$folder"
 
 # A folder install.sh made remembers its choices; a re-run reuses them and refuses to change them silently.
 state="$folder/.docrag-install"
-state_seen=$(cat "$state" 2>/dev/null || true)  # checked again under the lock, in case another run changed it
 if [ -e "$folder" ] && { [ ! -r "$folder" ] || [ ! -x "$folder" ]; }; then
   fail "$folder can't be listed, so install.sh can't tell what is in it. Choose a folder you can read, or ask IT to fix its permissions."
 fi
+
+# --- An earlier run that stopped part-way ---------------------------------------------------
+# Programs are switched in one all-or-nothing step: new ones are staged in .upgrade/new and the current ones kept
+# in .upgrade/prev until the switch-over is recorded as committed. An unfinished step is settled first, under
+# the lock and before this version's own checks, so nothing this run refuses can leave the old programs out.
+up="$folder/.upgrade"
+venv="$folder/venv"
+programs="docrag libonnxruntime.so.1 docrag-ingest"
+restore() {  # put back the previous programs exactly as they were; safe to repeat
+  for name in $programs; do
+    if [ "$up/prev/$name" -ef "$folder/bin/$name" ]; then rm -f "$up/prev/$name"  # never replaced
+    elif [ -e "$up/prev/$name" ]; then mv -f "$up/prev/$name" "$folder/bin/$name"
+    elif [ -e "$up/absent/$name" ]; then rm -f "$folder/bin/$name"; fi
+  done
+  if [ "$up/prev/record" -ef "$state" ]; then rm -f "$up/prev/record"  # never replaced
+  elif [ -e "$up/prev/record" ]; then mv -f "$up/prev/record" "$state"; fi
+  if [ -e "$up/prev/venv" ]; then rm -rf "$venv"; mv "$up/prev/venv" "$venv"
+  elif [ -e "$up/absent/venv" ]; then rm -rf "$venv"; fi
+  rm -rf "$up"
+}
+locked=
+take_lock() {  # one install.sh at a time per folder; the lock file stays, the OS releases the lock at exit
+  [ -z "$locked" ] || return 0
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>> "$folder/.install.lock"
+    flock -n 9 || fail "Another install.sh is working on $folder. Wait for it to finish, then run this again."
+  else
+    mkdir "$folder/.install.running" 2>/dev/null \
+      || fail "Another install.sh is working on $folder (or one was killed: then remove $folder/.install.running)."
+    trap 'rmdir "$folder/.install.running"' EXIT
+  fi
+  locked=1
+}
+if [ "$check" = 0 ] && [ -d "$folder" ] && { [ -e "$up" ] || [ -e "$folder/.upgrade.done" ]; }; then
+  take_lock
+  rm -rf "$folder/.upgrade.done"  # a committed upgrade whose cleanup was cut short: only leftovers
+  if [ -e "$up/committed" ]; then mv "$up" "$folder/.upgrade.done"; rm -rf "$folder/.upgrade.done"
+  elif [ -d "$up" ]; then restore; echo "An earlier install stopped part-way; put the previous version back."; fi
+fi
+state_seen=$(cat "$state" 2>/dev/null || true)  # checked again under the lock, in case another run changed it
 if [ -f "$state" ]; then
   for key in folder mode host port service upload; do
     grep -q "^$key=." "$state" || fail "$state is damaged (no $key). Restore it or install into a new folder."
@@ -299,15 +338,7 @@ fi
 
 # --- Install into the folder ------------------------------------------------------------------
 mkdir -p "$folder"
-# One install.sh at a time per folder; the lock file stays, the OS releases the lock when this run ends.
-if command -v flock >/dev/null 2>&1; then
-  exec 9>> "$folder/.install.lock"
-  flock -n 9 || fail "Another install.sh is working on $folder. Wait for it to finish, then run this again."
-else
-  mkdir "$folder/.install.running" 2>/dev/null \
-    || fail "Another install.sh is working on $folder (or one was killed: then remove $folder/.install.running)."
-  trap 'rmdir "$folder/.install.running"' EXIT
-fi
+take_lock
 rm -f "$state.tmp"  # a record write that an earlier run didn't finish
 if [ "$(cat "$state" 2>/dev/null || true)" != "$state_seen" ]; then
   fail "Another install.sh changed $folder while this one was checking it. Run this again to use what it installed."
@@ -351,8 +382,10 @@ for item in docs templates plugin; do  # share/ is replaced on every upgrade
   [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -r "$bundle/$item" "$folder/share/$item"; }
 done
 
-keep() {  # write a file only if it isn't there, so later edits survive upgrades
-  if [ -e "$1" ]; then printf 'Kept your %s\n' "$1"; else cat > "$1"; chmod "$2" "$1"; printf 'Wrote %s\n' "$1"; fi
+keep() {  # write a file only if it isn't there, so later edits survive upgrades; whole or not at all
+  rm -f "$1.tmp"
+  if [ -e "$1" ]; then printf 'Kept your %s\n' "$1"
+  else cat > "$1.tmp"; chmod "$2" "$1.tmp"; mv "$1.tmp" "$1"; printf 'Wrote %s\n' "$1"; fi
 }
 
 keep "$folder/env.sh" 0600 <<EOF
@@ -391,7 +424,7 @@ docmill_binary = \"$docmill\""
 keep "$folder/docrag.toml" 0640 <<EOF
 # docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.
 $(printf '%-29s' "allow_upload = $upload")# true: anyone who can reach the server may add documents (no logins)
-search = false               # true once you have built an index: bin/docrag-ingest index
+$([ "$reader_only" = 1 ] && echo 'search = false               # true once the writer'"'"'s host has built an index (docrag-ingest index)' || echo 'search = false               # true once you have built an index: bin/docrag-ingest index')
 max_conversions = 4          # about 4 GB of RAM each
 $ingest
 
@@ -405,25 +438,6 @@ EOF
 # New programs are staged in .upgrade/new and the current ones are kept in .upgrade/prev, so until the switch-over
 # is recorded as committed, any failure, interrupt or later run puts the whole previous set back: reader,
 # library and writer together.
-up="$folder/.upgrade"
-venv="$folder/venv"
-programs="docrag libonnxruntime.so.1 docrag-ingest"
-restore() {  # put back the previous programs exactly as they were; safe to repeat
-  for name in $programs; do
-    if [ "$up/prev/$name" -ef "$folder/bin/$name" ]; then rm -f "$up/prev/$name"  # never replaced
-    elif [ -e "$up/prev/$name" ]; then mv -f "$up/prev/$name" "$folder/bin/$name"
-    elif [ -e "$up/absent/$name" ]; then rm -f "$folder/bin/$name"; fi
-  done
-  [ ! -e "$up/prev/record" ] || mv -f "$up/prev/record" "$state"
-  if [ -e "$up/prev/venv" ]; then rm -rf "$venv"; mv "$up/prev/venv" "$venv"
-  elif [ -e "$up/absent/venv" ]; then rm -rf "$venv"; fi
-  rm -rf "$up"
-}
-rm -rf "$folder/.upgrade.done"  # a committed upgrade whose cleanup was cut short: only leftovers
-if [ -d "$up" ]; then  # an earlier run stopped part-way
-  if [ -e "$up/committed" ]; then mv "$up" "$folder/.upgrade.done"; rm -rf "$folder/.upgrade.done"
-  else restore; echo "An earlier install stopped part-way; put the previous version back."; fi
-fi
 rollback() {
   trap - ERR INT TERM HUP
   restore
@@ -442,7 +456,7 @@ if [ "$glibc_bundle" = 1 ]; then
   [ "$(sha256sum < "$bundle/libonnxruntime.so.1")" = "$(sha256sum < "$up/new/libonnxruntime.so.1")" ]
 fi
 [ "$("$up/new/docrag" --version 2>&1)" = "docrag $version" ]  # the staged reader runs
-if [ "$(cat "$state")" != "$record" ]; then cp -p "$state" "$up/prev/record"; write_record; fi
+if [ "$(cat "$state")" != "$record" ]; then ln -f "$state" "$up/prev/record"; write_record; fi  # the link keeps the old record whole
 # Keep the current programs: hard links leave them working where they are until the switch-over.
 for name in $programs; do
   if [ -e "$folder/bin/$name" ]; then ln -f "$folder/bin/$name" "$up/prev/$name"; else touch "$up/absent/$name"; fi
@@ -553,4 +567,5 @@ fi
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
 case "$host" in 0.0.0.0) local_host=127.0.0.1 ;; ::) local_host='[::1]' ;; *:*) local_host="[$host]" ;; *) local_host=$host ;; esac
 echo "    Check it:  curl http://$local_host:$port/v1/health"
+echo "  docrag is on PATH only after  . $folder/env.sh  (add it to your shell profile for the CLI and plugin)."
 echo "  To change the address, port or environment, edit $folder/start.sh or env.sh and run: $ctl restart docrag.service"

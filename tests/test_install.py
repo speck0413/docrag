@@ -745,3 +745,32 @@ def test_a_too_new_python_is_called_too_new(tmp_path: Path, env: dict[str, str])
             (tools / tool).symlink_to(found)
     r = run(b, ["--check", "--service", "system", str(tmp_path / "docrag")], {**env, "PATH": str(tools)})
     assert r.returncode == 1 and "is 3.14, which is too new" in r.stdout and "deadsnakes" not in r.stdout, r.stdout
+
+
+def test_kept_files_are_written_whole_and_recovery_comes_before_the_checks(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    fresh = tmp_path / "fresh"
+    real = shutil.which("chmod")
+    tools = tmp_path / "failing-chmod"
+    tools.mkdir()
+    (tools / "chmod").write_text(f'#!/bin/sh\ncase "$2" in */start.sh.tmp) exit 1 ;; esac\nexec {real} "$@"\n')
+    (tools / "chmod").chmod(0o755)
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"})
+    assert r.returncode != 0 and not (fresh / "start.sh").exists()  # never a half-written start.sh
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
+    assert r.returncode == 0 and "serve --host" in (fresh / "start.sh").read_text()
+
+    dm = tmp_path / "dm"
+    docmill = tmp_path / "docmill"
+    docmill.write_text("#!/bin/sh\n")
+    docmill.chmod(0o755)
+    assert run(b, ["--docmill", str(docmill), "--service", "system", str(dm)], path_env).returncode == 0
+    marker = dm / "venv" / "working"
+    marker.write_text("the installed writer")
+    (dm / ".upgrade" / "prev").mkdir(parents=True)  # an upgrade killed mid-way...
+    (dm / "venv").rename(dm / ".upgrade" / "prev" / "venv")
+    (dm / "venv" / "bin").mkdir(parents=True)
+    docmill.unlink()  # ...and then docmill went away
+    r = run(b, [str(dm)], path_env)
+    assert r.returncode == 1 and "is not an executable file" in r.stderr
+    assert marker.read_text() == "the installed writer" and not (dm / ".upgrade").exists()
