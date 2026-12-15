@@ -12,10 +12,10 @@ default writer and the store format is unchanged; everything below is opt-in.
   links, captions, figure text), the figure PNGs and the `.md.zst`. The Markdown is byte-identical to the Python
   exporter's, and figures have the same pixels; the 615-page RP2040 datasheet takes 2.6 s instead of
   6.7 minutes (measured, Docling JSON). Figure captions (`--caption-url`) still need the Python exporter. The serializer is a copy of
-  docmill's, with three fixes, each as docling-core does it: an unmarked item in a numbered list is numbered;
+  docmill's, with four fixes, each as docling-core does it: an unmarked item in a numbered list is numbered;
   captions and footnotes are written only with their table or picture, without their own formatting, link or
-  line breaks; and blocks inside a list item (code, tables, paragraphs, a sub-list next to them) are indented
-  under the item instead of flush left.
+  line breaks; blocks inside a list item (code, tables, paragraphs, a sub-list next to them) are indented
+  under the item instead of flush left; and a table inside a table cell is flattened to its cells' text.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
 - **Search index building in Rust (phase 2, started), off by default.** With `indexer = "rust"` the writer
   asks `docrag index-build` for a version folder's chunks and vectors, then checks, signs and publishes the
