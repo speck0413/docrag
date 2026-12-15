@@ -3,6 +3,7 @@ mod manifest;
 use filters::Filters;
 mod engine;
 mod export;
+mod indexer;
 mod handoff;
 mod mcp;
 mod search;
@@ -217,6 +218,18 @@ enum Cmd {
     Mcp {
         #[arg(long, help = "Use this local Markdown store directory instead of configured sources")]
         md: Option<PathBuf>,
+    },
+    /// Build one version folder's search chunks and vectors (the writer calls this with indexer = "rust")
+    #[command(hide = true, name = "index-build")]
+    IndexBuild {
+        /// Markdown store root
+        #[arg(long)]
+        md: PathBuf,
+        /// Version folder inside it: category/vendor/tool/version
+        folder: String,
+        /// Empty folder that receives chunks.tsv and vectors.f32
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Write docrag's Markdown and figures for one DoclingDocument JSON (the writer calls this with exporter = "rust")
     #[command(hide = true, name = "export-md")]
@@ -526,9 +539,16 @@ fn main() {
         Ok(c) => c,
         Err(e) => e.exit(),
     };
-    // A pure function of its files: no configuration, store or network.
+    // Pure functions of their files for the writer: no configuration or network.
     if let Cmd::ExportMd { graph, stage, name, out, figure_text, ocr_words } = &cli.cmd {
         if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), *ocr_words) {
+            eprintln!("docrag error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Cmd::IndexBuild { md, folder, out } = &cli.cmd {
+        if let Err(e) = indexer::run(md, folder, out) {
             eprintln!("docrag error: {e}");
             std::process::exit(1);
         }
@@ -853,7 +873,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 

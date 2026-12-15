@@ -161,7 +161,7 @@ def sync_onedrive_folder(sync_dir: Path, *, md_root: Path, raw_root: Path, categ
             out["ingested"].append(res)
             touched.append(res)
             flush_if_full()
-    finish_index(md_root, index, touched, out)
+    finish_index(md_root, index, touched, out, conversion.get("indexer", "python"))
     return out
 
 
@@ -488,7 +488,7 @@ def _pull(sharepoint_url, token, md_root, raw_root, category, vendor, tool, back
                     else:
                         out["already_ingested"] += 1
                     flush_if_full()
-    finish_index(md_root, index, touched, out)
+    finish_index(md_root, index, touched, out, conversion.get("indexer", "python"))
     # Save the delta token only after everything above was ingested, so a failed run is retried in full.
     if next_token and not out["conflicts"] and not out["errors"] and not out.get("warnings"):
         state[scope] = next_token
@@ -499,9 +499,9 @@ def _pull(sharepoint_url, token, md_root, raw_root, category, vendor, tool, back
     return out
 
 
-def finish_index(md_root: Path, index: bool, touched: list[dict], out: dict) -> None:
+def finish_index(md_root: Path, index: bool, touched: list[dict], out: dict, indexer: str = "python") -> None:
     if index:
-        refresh_indexes(md_root, touched)
+        refresh_indexes(md_root, touched, indexer)
         warnings = [row["warning"] for row in touched if "warning" in row]
         if warnings:
             out["warnings"] = warnings

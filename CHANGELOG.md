@@ -15,6 +15,10 @@ default writer and the store format is unchanged; everything below is opt-in.
   docmill's, with two fixes: an unmarked item in a numbered list is numbered, and a caption is written without
   its own formatting or link, as docling-core does.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
+- **Search index building in Rust (phase 2, started), off by default.** With `indexer = "rust"` the writer
+  asks `docrag index-build` for a version folder's chunks and vectors, then checks, signs and publishes the
+  index as before. Chunks and metadata are identical; with the test `hash` model the vectors are too.
+  `scripts/index_parity.py` compares the two builders on copies of a store.
 
 ## 0.4.1
 

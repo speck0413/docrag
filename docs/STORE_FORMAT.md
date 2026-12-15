@@ -1,6 +1,6 @@
 # docrag store format
 
-The Python `docrag-ingest` is the only writer. Rust reads the store and may remove only a timed-out job’s registered, unpublished stage. With `exporter = "rust"` the writer asks `docrag export-md` to fill its private stage with the Markdown and figures; the writer still publishes.
+The Python `docrag-ingest` is the only writer. Rust reads the store and may remove only a timed-out job’s registered, unpublished stage. With `exporter = "rust"` the writer asks `docrag export-md` to fill its private stage with the Markdown and figures, and with `indexer = "rust"` it asks `docrag index-build` for a folder's `chunks.tsv` and `vectors.f32` in a private temporary folder; the writer still publishes both.
 This file is the contract between them; `tests/test_contract.py` checks it.
 
 ## Before upgrading to 0.4.0

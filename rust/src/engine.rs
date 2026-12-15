@@ -54,6 +54,8 @@ pub struct Config {
     /// Which program writes the Markdown from the converter's document: "python" (default) or "rust"
     /// (`docrag export-md`). Read by the writer; checked here so both sides accept the same file.
     pub exporter: Option<String>,
+    /// Which program chunks and embeds the search index: "python" (default) or "rust" (`docrag index-build`).
+    pub indexer: Option<String>,
     #[serde(default)]
     pub paths: PathsConfig,
     #[serde(default)]
@@ -303,6 +305,9 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
             }
             if !matches!(cfg.exporter.as_deref(), None | Some("python" | "rust")) {
                 return Err("Set exporter to python or rust.".into());
+            }
+            if !matches!(cfg.indexer.as_deref(), None | Some("python" | "rust")) {
+                return Err("Set indexer to python or rust.".into());
             }
             if !matches!(cfg.mode.as_str(), "" | "standalone" | "remote") {
                 return Err("Set mode to standalone or remote.".into());

@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 pub const INDEX_DIR: &str = ".docrag-index";
 pub const DEFAULT_MODEL: &str = "bge-small-en-v1.5";
-const HASH_DIM: usize = 256;
+pub const HASH_DIM: usize = 256;
 
 pub fn model_name() -> String {
     std::env::var("DOCRAG_EMBED_MODEL")

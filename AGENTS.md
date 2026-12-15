@@ -21,9 +21,12 @@ them with citations back to the original page. They also get figures as PNGs, ve
   - stdout `{"results":[...]}`.
   - Exit codes: 0 ok, 3 exists with different content, 1 error.
   - Rust never imports, embeds or links Python.
-- **Export exception (0.5.0, opt-in).** With `exporter = "rust"` the writer runs `docrag export-md`, a pure
-  function from DoclingDocument JSON to Markdown and figures in the writer's private stage. The writer still
-  publishes. Its output must stay byte-identical to the Python exporter (`scripts/export_parity.py`).
+- **Writer-helper exception (0.5.0, opt-in).** The writer may run two `docrag` subcommands that write only into
+  a private folder it names, and it still publishes their output:
+  - `exporter = "rust"`: `docrag export-md`, DoclingDocument JSON to Markdown and figures. Byte-identical to the
+    Python exporter (`scripts/export_parity.py`).
+  - `indexer = "rust"`: `docrag index-build`, a version folder's search chunks and vectors. Chunks identical,
+    vectors within rounding.
 - **Modes** are chosen by external config (`docrag.toml`), never by separate builds or code forks:
   - **standalone** (default): a local or shared store.
   - **client:** `mode = "remote"`.

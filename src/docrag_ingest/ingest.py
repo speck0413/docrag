@@ -710,7 +710,7 @@ def _linked_images(snapshot, src, root, warnings):
 def ingest_path(md_root: Path, raw_root: Path, rel_name: str, src: Path, o: store.IngestOpts, *,
                 converter: str = "docling", docmill_binary: str = "docmill",
                 ocr: bool = False, caption_url: str = "", caption_model: str = "", exporter: str = "python",
-                image_root: Path | None = None, warnings: list | None = None,
+                indexer: str = "python", image_root: Path | None = None, warnings: list | None = None,
                 index: bool = False, source_url: str = "", source_version: str = "") -> dict[str, Any]:
     """Ingest one file from disk; with `index`, refresh its folder's search index afterwards."""
     store.check_utf8(rel_name)
@@ -738,11 +738,11 @@ def ingest_path(md_root: Path, raw_root: Path, rel_name: str, src: Path, o: stor
         res = store.ingest_file(md_root, raw_root, rel_name, snapshot, o, convert=convert,
                                 source_url=source_url, source_version=source_version)
     if index:
-        refresh_indexes(md_root, [res])
+        refresh_indexes(md_root, [res], indexer)
     return res
 
 
-def refresh_indexes(md_root: Path, results: list[dict[str, Any]]) -> None:
+def refresh_indexes(md_root: Path, results: list[dict[str, Any]], indexer: str = "python") -> None:
     """Refresh each affected version once. A stored document survives an index failure."""
     from . import search
 
@@ -750,7 +750,7 @@ def refresh_indexes(md_root: Path, results: list[dict[str, Any]]) -> None:
     emb = None
     for row in folders.values():
         try:
-            emb = emb or search.Embedder()
+            emb = emb or search.embedder(indexer)
             search.refresh_folder(md_root, row["path"], emb)
         except Exception as exc:
             warning = f"Document stored. Run docrag-ingest index to refresh search. {exc}"
