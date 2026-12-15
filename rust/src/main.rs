@@ -10,6 +10,7 @@ mod search;
 mod server;
 mod store;
 mod original;
+mod writer;
 
 use base64::Engine as _;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
