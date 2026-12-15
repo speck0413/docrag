@@ -42,6 +42,7 @@ def run(b: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedPr
     home = b.parent / "home"  # never the developer's own config or user units
     home.mkdir(exist_ok=True)
     env = {**env, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    env.setdefault("DOCRAG_SYSTEMD_RUN", str(b.parent))  # booted with systemd, so the stand-in is always asked
     return subprocess.run([BASH, str(b / "install.sh"), *args], env=env, capture_output=True, text=True,
                           timeout=120, stdin=subprocess.DEVNULL)
 
@@ -115,7 +116,7 @@ def test_reader_install_serves_from_its_folder_and_keeps_edits(tmp_path: Path, e
         else:
             pytest.fail("start.sh did not start the server")
 
-        # An upgrade while the service runs replaces the program and keeps the user's edits.
+        # An upgrade waits while the server started with start.sh runs, then keeps the user's edits.
         with (folder / "start.sh").open("a") as f:
             f.write("# my tweak\n")
         shutil.copy(b / "docrag", b / "docrag.new")
@@ -123,11 +124,14 @@ def test_reader_install_serves_from_its_folder_and_keeps_edits(tmp_path: Path, e
             f.write(b"\0")  # a different build
         (b / "docrag.new").replace(b / "docrag")
         r = run(b, ["--reader-only", "--service", "system", str(folder)], env)
+        assert r.returncode == 1 and "a server started with start.sh" in r.stderr
+        proc.terminate()
+        proc.wait(timeout=10)
+        r = run(b, ["--reader-only", "--service", "system", str(folder)], env)
         assert r.returncode == 0, r.stderr
         assert r.stdout.count("Kept your") == 3
         assert (folder / "start.sh").read_text().endswith("# my tweak\n")
         assert (folder / "bin" / "docrag").read_bytes() == (b / "docrag").read_bytes()
-        assert proc.poll() is None  # the running server is unaffected until restarted
     finally:
         proc.terminate()
         proc.wait(timeout=10)
@@ -507,7 +511,7 @@ def test_upgrades_wait_until_docrag_is_stopped(tmp_path: Path, env: dict[str, st
     try:
         time.sleep(0.2)
         r = run(b, [str(folder)], path_env)
-        assert r.returncode == 1 and "docrag-ingest from" in r.stderr and "still running" in r.stderr
+        assert r.returncode == 1 and f"docrag from {folder} is still running" in r.stderr
     finally:
         proc.kill()
         proc.wait()
@@ -661,3 +665,39 @@ def test_a_second_install_that_raced_the_first_is_refused(tmp_path: Path, env: d
     (tools / "flock").chmod(0o755)
     r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
     assert r.returncode == 1 and "Another install.sh changed" in r.stderr
+
+
+def test_cleanup_after_commit_never_restores_and_retries_and_activated_venvs_are_handled(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "new-writer"
+    marker.write_text("the committed writer")
+    # Cut off while deleting a committed transaction: a half-deleted old venv must never come back.
+    for leftover in (folder / ".upgrade", folder / ".upgrade.done"):
+        (leftover / "prev" / "venv" / "lib").mkdir(parents=True)
+        (leftover / "committed").touch()
+        if leftover.name == ".upgrade.done":
+            (leftover / "committed").unlink()  # the marker may already be gone there
+        r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})
+        assert r.returncode != 0 and marker.read_text() == "the committed writer"
+        assert not leftover.exists() and not (folder / ".upgrade").exists()
+
+    # The installed venv activated in the calling shell: refused before anything moves.
+    shutil.copy(folder / "venv" / "bin" / "python", folder / "venv" / "bin" / "python3.12")
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{folder / 'venv' / 'bin'}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode == 1 and "Run deactivate" in r.stderr and marker.exists()
+
+    # Not booted with systemd: no service can be running, whatever systemctl says.
+    tools = tmp_path / "active-anyway"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *is-active*) echo active ;; esac\nexit 0\n')
+    (tools / "systemctl").chmod(0o755)
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}",
+                               "DOCRAG_SYSTEMD_RUN": str(tmp_path / "no-systemd")})
+    assert r.returncode == 0, r.stderr
+
+    # A first install interrupted before it wrote anything but its lock can be run again.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / ".install.lock").touch()
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
+    assert r.returncode == 0, r.stderr

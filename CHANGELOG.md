@@ -15,28 +15,28 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   except Docling, torch and torchvision (about 400 MB instead of 3 GB) and sets `converter = "docmill"`.
   Asking such a writer for a Docling conversion says plainly what to change. `docling-core`, which the writer
   imports directly, is now a declared dependency.
-- install.sh installs only into a new or empty folder (or one it made), leaves uploads off unless
-  `--allow-upload` is given, stops before installing when Python is missing, refuses paths with spaces or
-  quotes, and reuses the first install's choices on re-runs. It refuses folders it cannot list, damaged
-  install records and bundles whose reader does not run, replaces the reader only after the writer installs,
-  keeps files private (umask 027), and never takes over another folder's `docrag.service`. It refuses root and
-  copied installs, gives IT the system unit's text instead of a file to copy, treats a failed user-service
-  registration as a failure, and restores the previous writer if an upgrade fails. The writer wrapper refuses to
-  run without `env.sh`, keeps a configuration passed to it (so `docrag --config … ingest` limits hold), and
-  refuses to run from a copied install, as does `start.sh`. Upgrades are all or nothing: the new reader and a
-  fresh writer venv are staged and switched over together, and a failure or interrupt leaves the previous
-  version in place. `env.sh` only fills in values the caller hasn't set, so a writer job keeps the temporary
-  folder docrag gives it (timeout cleanup works). IT gets the system unit's text in its first request, and
-  `--check` exits 1 while anything is missing or left for IT, including a user service manager (`su` and
-  `sudo -iu` don't start one). Upgrades refuse to run while the service or a writer from that folder runs, and
-  a stopped first run prints the exact command to repeat. Only one install.sh runs per folder (a lock), a
-  hang-up rolls back like Ctrl-C, `start.sh` ignores a `DOCRAG_CONFIG` or `TMPDIR` from the calling shell, and
-  firewall steps are skipped once the port is open and never fail `--check`. The install record is checked again
-  under the lock and written whole, an unknown service state blocks upgrades, a new writer must report the
-  reader's version before the old one goes, and `--docmill` may name a new path on upgrades. Mounts go in a systemd drop-in, which upgrades keep.
-  `--docmill` installs note that docmill is for evaluation.
+- **Upgrading with install.sh:** stop the service, any server started with `start.sh`, and any writer first;
+  install.sh refuses while a program from the folder runs. Then run the new bundle's `install.sh` on the same
+  folder. It reuses the first install's choices and keeps `start.sh`, `env.sh` and `docrag.toml`.
+- **Upgrades are all or nothing.** The new reader, library and writer are staged, checked (checksums, and the
+  writer must report the reader's version) and switched over together. A failure, Ctrl-C, hang-up or kill at
+  any point leaves, or on the next run puts back, the whole previous version. One install.sh runs per folder.
+- **Folders and records:** it installs only into a new or empty folder, or one it made (never a copy), refuses
+  folders it can't list, paths with spaces or quotes, and damaged records, and checks the record again under
+  its lock. It refuses root and keeps files private (umask 027).
+- **Root steps for IT** come in one request in `IT-REQUEST.txt`, including the system unit's text. `--check`
+  exits 1 while anything is missing or left for IT (a firewall step alone doesn't count), including a user
+  service manager, which `su` and `sudo -iu` don't start. A stopped first run prints the exact command to repeat.
+- **The services:** upgrades go ahead only when systemd confirms the service is stopped, a failed user-service
+  registration is reported, and another folder's `docrag.service` is never taken over. Mounts go in a systemd
+  drop-in, which upgrades keep.
+- **The writer wrapper and `start.sh`** run only from their own folder and need `env.sh`. The wrapper keeps a
+  configuration and temporary folder passed to it (so `docrag --config … ingest` limits and timeout cleanup
+  hold); `start.sh` always uses the folder's own settings. Uploads stay off unless `--allow-upload` is given.
+- **docmill installs** are for evaluation, and `--docmill` may name a new path on upgrades.
 - `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
   writer's limits always match the reader's.
+- `/v1/health` reports `"ingest": true` only when the writer is an executable file.
 
 ## 0.4.0
 

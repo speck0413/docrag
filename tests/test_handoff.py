@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import json
 import sys
 from pathlib import Path
@@ -108,6 +109,12 @@ def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:
     assert no_pipeline.post("/v1/ingest", upload("a.md", b"# A\n"))[0] == 503
     no_pipeline.stop()  # the operator sees it at startup, not only through /v1/health
     assert "uploads are enabled but unavailable" in no_pipeline.proc.stderr.read()
+    if os.name != "nt":  # a writer without execute permission can't run, so it doesn't count
+        plain = tmp_path / "plain-writer"
+        plain.write_text("#!/bin/sh\n")
+        plain.chmod(0o644)
+        stuck = serve(server_store(tmp_path / "nx", allow_upload=True, ingest_command=[str(plain)]))
+        assert stuck.get("/v1/health")[1]["ingest"] is False
     srv = serve(server_store(tmp_path / "ok", allow_upload=True))
     code, body = srv.post("/v1/ingest", upload("a.md", b"A", version="Q4,2026"))
     assert code == 400 and "without commas" in body["error"]

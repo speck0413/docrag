@@ -39,9 +39,22 @@ pub enum Outcome {
     Failed(String, Vec<Value>),
 }
 
+// A writer counts only if it can be run: a file without execute permission would fail every ingest.
+fn runnable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 fn on_path(program: &str) -> bool {
     if program.contains('/') || program.contains('\\') {
-        return Path::new(program).is_file();
+        return runnable(Path::new(program));
     }
     let exts: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")
@@ -54,7 +67,7 @@ fn on_path(program: &str) -> bool {
     };
     std::env::var_os("PATH")
         .map(|paths| {
-            std::env::split_paths(&paths).any(|d| exts.iter().any(|e| d.join(format!("{program}{e}")).is_file()))
+            std::env::split_paths(&paths).any(|d| exts.iter().any(|e| runnable(&d.join(format!("{program}{e}")))))
         })
         .unwrap_or(false)
 }

@@ -101,7 +101,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   then add `[Unit]` and `RequiresMountsFor=/the/store`.
 - **The system service** runs as you, never as root. To restart it without a password, IT can allow
   `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
-- **Upgrading:** stop the service and any `docrag-ingest` runs (install.sh refuses while they run), extract
+- **Upgrading:** stop the service, any server started with `start.sh`, and any `docrag ingest` or `docrag-ingest`
+  runs (install.sh refuses while a program from the folder runs), extract
   the new bundle, run its `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
   address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
   Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
@@ -393,7 +394,8 @@ request logs from the proxy in front of it. `docrag-ingest` reports each upload'
 
 ## Health check
 `GET /v1/health` returns `{"ok": true, "ingest": <bool>, "search": <bool>}`. `ingest` is true when the server
-accepts uploads: `allow_upload = true` and a writer it can run. It is false on a new server, where uploads are off
+accepts uploads: `allow_upload = true` and an `ingest_command` that is an executable file. It doesn't run the
+writer, so a writer whose own environment is broken still shows true; try one `docrag-ingest add` after setup. It is false on a new server, where uploads are off
 by default; local `docrag-ingest add` works either way.
 
 The `search` field reports index readiness. It can be false even with `search = true`
@@ -550,7 +552,7 @@ Measure fresh CLI launches and repeated server queries separately on the target 
 with the production model and representative documents. Include the cost of hashing every
 document in scope, PDF conversion, network latency and the intended concurrency.
 
-## Operating 0.4.0
+## Operating 0.4
 
 Download `SHA256SUMS` and the bundle into the same folder. Verify before unpacking.
 On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` beside your bundle.

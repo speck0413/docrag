@@ -79,7 +79,7 @@ if [ -f "$state" ]; then
   reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
   host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
   docmill=${docmill:-${was_docmill:-}} upload=${was_upload:-false}
-elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder")" ]; }; then
+elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running)" ]; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
@@ -130,6 +130,9 @@ python=
 if [ "$reader_only" = 0 ]; then
   for candidate in python3.12 python3.13 python3.11 python3; do
     command -v "$candidate" >/dev/null 2>&1 || continue
+    case "$(command -v "$candidate")" in "$folder"/*)
+      fail "$(command -v "$candidate") belongs to this install, so it can't build its own replacement. Run deactivate (or open a new shell) and run install.sh again." ;;
+    esac
     if "$candidate" -c 'import sys, venv, ensurepip; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
       python=$(command -v "$candidate"); break
     fi
@@ -308,7 +311,7 @@ if [ -z "$state_seen" ] && [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lo
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may be running
-  if [ ! -d /run/systemd/system ]; then active=inactive  # not booted with systemd (a container): no service runs
+  if [ ! -d "${DOCRAG_SYSTEMD_RUN:-/run/systemd/system}" ]; then active=inactive  # not booted with systemd (a container): no service runs
   elif [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
   else active=$(systemctl is-active docrag.service 2>/dev/null) || true; fi
   case "$active" in
@@ -317,8 +320,8 @@ if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may 
     *) fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
   esac
   # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
-  if [ -n "$(grep -alsF -- "$folder/venv/" /proc/[0-9]*/cmdline 2>/dev/null || true)" ]; then  # -a: NUL-separated
-    fail "A docrag-ingest from $folder is still running. Wait for it to finish (or stop it), then run install.sh again."
+  if [ -n "$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" /proc/[0-9]*/cmdline 2>/dev/null || true)" ]; then  # -a: NUL-separated
+    fail "docrag from $folder is still running (a server started with start.sh, docrag ingest or docrag-ingest). Stop it or let it finish, then run install.sh again."
   fi
 fi
 printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
@@ -397,8 +400,10 @@ restore() {  # put back the previous programs exactly as they were; safe to repe
   elif [ -e "$up/absent/venv" ]; then rm -rf "$venv"; fi
   rm -rf "$up"
 }
+rm -rf "$folder/.upgrade.done"  # a committed upgrade whose cleanup was cut short: only leftovers
 if [ -d "$up" ]; then  # an earlier run stopped part-way
-  if [ -e "$up/committed" ]; then rm -rf "$up"; else restore; echo "An earlier install stopped part-way; put the previous version back."; fi
+  if [ -e "$up/committed" ]; then mv "$up" "$folder/.upgrade.done"; rm -rf "$folder/.upgrade.done"
+  else restore; echo "An earlier install stopped part-way; put the previous version back."; fi
 fi
 rollback() {
   trap - ERR INT TERM HUP
@@ -484,9 +489,12 @@ fi
 for name in $programs; do
   [ ! -e "$up/new/$name" ] || mv -f "$up/new/$name" "$folder/bin/$name"
 done
+[ "$glibc_bundle" = 1 ] || rm -f "$folder/bin/libonnxruntime.so.1"  # left by a glibc bundle; kept in prev/
 touch "$up/committed"
 trap - ERR INT TERM HUP
-rm -rf "$up"
+# One rename takes the whole transaction out of reach of recovery before anything in it is deleted.
+mv "$up" "$folder/.upgrade.done"
+rm -rf "$folder/.upgrade.done" "$folder/tmp/requirements.txt"
 unit_text > "$unit"
 if [ "$service" = user ] && [ "$user_bus" = 1 ]; then
   if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
@@ -510,10 +518,10 @@ report
 echo
 echo "Next:"
 [ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT."
-if [ "$reader_only" = 0 ]; then
+if [ "$reader_only" = 0 ] && [ -z "$(ls -A "$folder/store/md" 2>/dev/null)" ]; then
   echo "  - Add a first document; this marks the store as yours:"
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
-else
+elif [ "$reader_only" = 1 ]; then
   echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
   echo "    If that store is on another mount, make the service wait for it with a drop-in, which upgrades keep:
        $([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') edit docrag.service   then add  [Unit]  RequiresMountsFor=/the/store"
