@@ -68,9 +68,11 @@ def validate_config(cfg: dict) -> None:
             raise ValueError(f"Unknown or misplaced configuration key '{unknown[0]}'. Use one of {allowed}.")
 
     globals_ = "mode server_url allow_upload search max_upload_mb max_archive_files max_unpacked_gb max_conversions conversion_timeout_secs ingest_command"
-    check(cfg, f"paths {globals_} sources categories warn_unscoped_docs allow_originals github_token_env github_base_url converter docmill_binary")
+    check(cfg, f"paths {globals_} sources categories warn_unscoped_docs allow_originals github_token_env github_base_url converter docmill_binary exporter")
     if cfg.get("converter", "docling") not in ("docling", "docmill"):
         raise ValueError("Set converter to docling or docmill.")
+    if cfg.get("exporter", "python") not in ("python", "rust"):
+        raise ValueError("Set exporter to python or rust.")
     for key in ("github_token_env", "github_base_url", "docmill_binary"):
         if key in cfg and (not isinstance(cfg[key], str) or not cfg[key].strip()):
             raise ValueError(f"Set {key} to a nonempty string.")
@@ -621,7 +623,10 @@ def _execute(args, cfg, md, raw, flush, output):
     if converter == "docmill" and args.ocr:
         raise ValueError("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.")
     kw = dict(index=index, converter=converter, docmill_binary=cfg.get("docmill_binary", "docmill"),
-              ocr=args.ocr, caption_url=args.caption_url, caption_model=args.caption_model)
+              ocr=args.ocr, caption_url=args.caption_url, caption_model=args.caption_model,
+              exporter=cfg.get("exporter", "python"))
+    if kw["exporter"] == "rust" and args.caption_url:
+        raise ValueError('Figure captions need exporter = "python". Drop --caption-url or the exporter setting.')
     if getattr(args, "caption_url", ""):
         try:
             import openai  # noqa: F401

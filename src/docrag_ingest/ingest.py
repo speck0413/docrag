@@ -160,9 +160,13 @@ def _docling(src: Path, ocr: bool) -> Any:
 
 
 def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "docling", docmill_binary: str = "docmill",
-                     ocr: bool = False,
-                     caption_url: str = "", caption_model: str = "") -> tuple[str, str]:
+                     ocr: bool = False, caption_url: str = "", caption_model: str = "",
+                     exporter: str = "python") -> tuple[str, str]:
     """Use the selected graph producer and a common Markdown and image exporter."""
+    if exporter not in ("python", "rust"):
+        raise ValueError("Choose python or rust as the exporter.")
+    if exporter == "rust" and caption_url:
+        raise ValueError('Figure captions need exporter = "python". Drop --caption-url or the exporter setting.')
     if converter == "docmill":
         if ocr:
             raise ValueError("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.")
@@ -183,6 +187,8 @@ def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "
 
                 pdf = pypdfium2.PdfDocument(str(src))
                 stack.callback(_close, pdf)
+        if exporter == "rust":
+            return _export_rust(doc, stage, md_name, pdf, stack, ocr_words=converter == "docmill"), version
         return _export(doc, stage, md_name, pdf, stack, caption_url, caption_model,
                        index_pages=converter == "docmill" and src.suffix.lower() == ".pdf",
                        ocr_words=converter == "docmill"), version
@@ -293,6 +299,37 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
     if 0 in unplaced:
         text = fill_placeholders("", unplaced[0]).lstrip("\n") + "\n" + text
     return text
+
+
+def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack, *, ocr_words: bool) -> str:
+    """`_export` done by `docrag export-md` (exporter = "rust"): the same Markdown and figures, the figure PNGs
+    with the same pixels. The words a PDF prints inside each figure still come from pypdfium2, passed in."""
+    from docling_core.types.doc import ImageRefMode
+
+    binary = os.environ.get("DOCRAG_BIN") or shutil.which("docrag")
+    if not binary:
+        raise ValueError('exporter = "rust" needs the docrag program. Put docrag on PATH or set DOCRAG_BIN to it.')
+    assets = stage / f"{store.assets_stem(md_name)}_assets"
+    if last := max((i for i, pic in enumerate(doc.pictures, 1) if pic.image is not None), default=0):
+        store.check_names(assets, f"fig_{last:03d}.png")  # the longest figure name
+    cache: dict = {}
+    words = {pic.self_ref: text for pic in doc.pictures if (text := _figure_text(pdf, pic, cache, stack))}
+    with tempfile.TemporaryDirectory(prefix="docrag-export-") as td:
+        graph, figure_text, out = Path(td) / "graph.json", Path(td) / "figure-text.json", Path(td) / "export.md"
+        doc.save_as_json(graph, image_mode=ImageRefMode.EMBEDDED, indent=None)
+        figure_text.write_text(json.dumps(words), encoding="utf-8")
+        cmd = [binary, "export-md", str(graph), "--stage", str(stage), "--name", md_name, "--out", str(out),
+               "--figure-text", str(figure_text)] + (["--ocr-words"] if ocr_words else [])
+        try:
+            run = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                 check=False)
+        except OSError as exc:
+            raise ValueError(f"Cannot run {binary} for exporter = \"rust\" ({exc.strerror}). Set DOCRAG_BIN to the "
+                             "docrag program.") from None
+        if run.returncode:
+            detail = run.stderr.decode(errors="replace").strip()[-2000:]
+            raise ValueError(f"docrag export-md exited with status {run.returncode}. {detail}")
+        return out.read_bytes().decode("utf-8")
 
 
 # Only inline raster links within the submitted tree are importable.
@@ -672,7 +709,7 @@ def _linked_images(snapshot, src, root, warnings):
 
 def ingest_path(md_root: Path, raw_root: Path, rel_name: str, src: Path, o: store.IngestOpts, *,
                 converter: str = "docling", docmill_binary: str = "docmill",
-                ocr: bool = False, caption_url: str = "", caption_model: str = "",
+                ocr: bool = False, caption_url: str = "", caption_model: str = "", exporter: str = "python",
                 image_root: Path | None = None, warnings: list | None = None,
                 index: bool = False, source_url: str = "", source_version: str = "") -> dict[str, Any]:
     """Ingest one file from disk; with `index`, refresh its folder's search index afterwards."""
@@ -686,7 +723,7 @@ def ingest_path(md_root: Path, raw_root: Path, rel_name: str, src: Path, o: stor
             try:
                 return convert_document(snapshot, stage, md_name, converter=converter, docmill_binary=docmill_binary,
                                         ocr=ocr, caption_url=caption_url,
-                                        caption_model=caption_model)
+                                        caption_model=caption_model, exporter=exporter)
             except (OSError, ConverterMissing):
                 # Preserve the filesystem path and errno for batch diagnostics; a missing converter is not the document's fault.
                 raise

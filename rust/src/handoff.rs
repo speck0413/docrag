@@ -276,6 +276,12 @@ impl Ingester {
         let mut c = Command::new(&self.cmd[0]);
         c.args(&self.cmd[1..]);
         c.env("PYTHONIOENCODING", "utf-8");
+        // With exporter = "rust" the writer calls back into this same program for `docrag export-md`.
+        if std::env::var_os("DOCRAG_BIN").is_none() {
+            if let Ok(exe) = std::env::current_exe() {
+                c.env("DOCRAG_BIN", exe);
+            }
+        }
         if let Some(config) = &self.config {
             c.env("DOCRAG_CONFIG", config);
         }

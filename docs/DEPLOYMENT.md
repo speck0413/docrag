@@ -638,6 +638,20 @@ or `--converter docmill`. The server controls remote conversions. A missing bina
 failed conversion or PDF with zero pages (including password-protected files that
 produce empty output) fails ingestion without automatic fallback.
 
+## Experimental Rust exporter (0.5.0 development)
+
+The writer can hand the converted document to `docrag export-md`, the Rust exporter, instead of writing the
+Markdown with docling-core. It writes the same Markdown byte for byte and figures with the same pixels (their PNG
+bytes differ), and it is much faster on long PDFs. It is off by default and not yet supported for production.
+
+```toml
+exporter = "rust"   # default "python"
+```
+
+The writer runs `DOCRAG_BIN` if set, else `docrag` on PATH; `docrag ingest` and `docrag serve` pass their own
+path. Figure captions (`--caption-url`) still need `exporter = "python"`. `scripts/export_parity.py` compares
+the two exporters on any set of documents.
+
 Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
 turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages
 without a text layer: the full build embeds the models, and the default build reads them

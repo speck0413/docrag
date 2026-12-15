@@ -9,6 +9,7 @@
 # Supply docmill yourself. The full build supports drawings and embedded DoclingDocument JSON.
 # docrag does not ship the executable.
 # docmill_binary = "bin/docmill"  # relative to this file, overridden by DOCRAG_DOCMILL
+# exporter = "python"         # or "rust" (0.5.0 development): `docrag export-md` writes the Markdown and figures
 # allow_originals = ["docs/acme/widget"]  # exact category/vendor/tool grants, default []
 # github_base_url = "https://github.com"  # or an Enterprise HTTPS base
 # github_token_env = "GITHUB_TOKEN"       # environment variable name only

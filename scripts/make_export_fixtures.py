@@ -1,0 +1,90 @@
+"""Regenerate tests/fixtures/export/*.json, the small DoclingDocument graphs the Rust exporter is checked against.
+
+Each graph exercises parts of `ingest.py` `_export`: pages (one empty), picture placement in and out of the body
+tree, skipped small pictures, captions with formatting and a hyperlink, a list that mixes enumerated and plain
+items, OCR text children, a table, a code block holding a literal page marker, and text that needs escaping.
+`stations.json` is Docling's own graph of tests/fixtures/stations.pdf (needs Docling and its cached models).
+
+    uv run python scripts/make_export_fixtures.py [--stations]
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from docling_core.types.doc import (BoundingBox, ContentLayer, DocItemLabel, DoclingDocument, Formatting, GroupLabel,
+                                    ImageRef, ProvenanceItem, Size, TableCell, TableData)
+from PIL import Image
+
+OUT = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "export"
+
+
+def image(w: int, h: int, colour: tuple[int, int, int]) -> ImageRef:
+    return ImageRef.from_pil(Image.new("RGB", (w, h), colour), dpi=72)
+
+
+def prov(page: int) -> ProvenanceItem:
+    return ProvenanceItem(page_no=page, bbox=BoundingBox(l=10, t=10, r=200, b=200), charspan=(0, 0))
+
+
+def paged() -> DoclingDocument:
+    doc = DoclingDocument(name="paged")
+    for p in (1, 2, 3):
+        doc.add_page(page_no=p, size=Size(width=600, height=800))
+    doc.add_title("Pump_station <manual> & notes", prov=prov(1))
+    doc.add_text(DocItemLabel.TEXT, "Literal <!-- image --> is text, not a picture.", prov=prov(1))
+    doc.add_picture(image=image(120, 120, (9, 9, 9)), prov=prov(1), content_layer=ContentLayer.FURNITURE)
+    cap = doc.add_text(DocItemLabel.CAPTION, "Figure 1 [pump] curve", prov=prov(1),
+                       formatting=Formatting(bold=True), hyperlink="https://example.com/fig1")
+    pic = doc.add_picture(image=image(200, 150, (200, 10, 10)), caption=cap, prov=prov(1))
+    for word in ("P1", "  flow\tm3/h ", ""):
+        doc.add_text(DocItemLabel.TEXT, word, parent=pic, prov=prov(1))
+    doc.add_picture(image=image(40, 40, (0, 200, 0)), prov=prov(1))  # an icon: skipped
+    lst = doc.add_group(label=GroupLabel.LIST)
+    doc.add_list_item("First step", enumerated=True, marker="1.", parent=lst, prov=prov(3))
+    doc.add_list_item("Second step", enumerated=True, marker="", parent=lst, prov=prov(3))
+    doc.add_list_item("A plain note", enumerated=False, marker="", parent=lst, prov=prov(3))
+    doc.add_list_item("A bullet", enumerated=False, marker="•", parent=lst, prov=prov(3))
+    doc.add_code("echo '<!-- page: 2 -->'\n", prov=prov(3))
+    cells = [TableCell(text=t, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                       end_col_offset_idx=c + 1, column_header=r == 0)
+             for r, row in enumerate([["Pin", "Value"], ["VDD", "3.3"], ["GND", "0"]]) for c, t in enumerate(row)]
+    doc.add_table(data=TableData(num_rows=3, num_cols=2, table_cells=cells), prov=prov(3))
+    doc.add_picture(image=image(300, 100, (10, 10, 200)), prov=prov(3))
+    doc.add_picture(image=image(100, 300, (10, 200, 200)))  # no page: goes before the first marker
+    return doc
+
+
+def flat() -> DoclingDocument:
+    doc = DoclingDocument(name="flat")
+    doc.add_heading("Configuration_options", level=1)
+    doc.add_text(DocItemLabel.TEXT, "Text with a_b and a\nline break.")
+    cap = doc.add_text(DocItemLabel.CAPTION, "Diagram one\nwith_two lines", formatting=Formatting(italic=True))
+    doc.add_picture(image=image(128, 128, (1, 2, 3)), caption=cap)
+    doc.add_picture(image=image(128, 128, (4, 5, 6)), content_layer=ContentLayer.FURNITURE)  # appended at the end
+    lst = doc.add_group(label=GroupLabel.LIST)
+    doc.add_list_item("a) lettered", enumerated=True, marker="a)", parent=lst)
+    doc.add_list_item("unmarked", enumerated=False, marker="", parent=lst)
+    return doc
+
+
+def stations() -> DoclingDocument:
+    sys.path.insert(0, str(OUT.parents[2] / "src"))
+    from docrag_ingest import ingest
+
+    return ingest._docling(OUT.parents[1] / "fixtures" / "stations.pdf", ocr=False)
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    docs = {"paged": paged, "flat": flat}
+    if "--stations" in sys.argv:
+        docs["stations"] = stations
+    for name, make in docs.items():
+        make().save_as_json(OUT / f"{name}.json", indent=None)
+        print(OUT / f"{name}.json")
+
+
+if __name__ == "__main__":
+    main()

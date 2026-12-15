@@ -51,6 +51,9 @@ pub struct Config {
     pub ingest_command: Vec<String>,
     pub converter: Option<String>,
     pub docmill_binary: Option<String>,
+    /// Which program writes the Markdown from the converter's document: "python" (default) or "rust"
+    /// (`docrag export-md`). Read by the writer; checked here so both sides accept the same file.
+    pub exporter: Option<String>,
     #[serde(default)]
     pub paths: PathsConfig,
     #[serde(default)]
@@ -297,6 +300,9 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
             }
             if !matches!(cfg.converter.as_deref(), None | Some("docling" | "docmill")) {
                 return Err("Set converter to docling or docmill.".into());
+            }
+            if !matches!(cfg.exporter.as_deref(), None | Some("python" | "rust")) {
+                return Err("Set exporter to python or rust.".into());
             }
             if !matches!(cfg.mode.as_str(), "" | "standalone" | "remote") {
                 return Err("Set mode to standalone or remote.".into());
