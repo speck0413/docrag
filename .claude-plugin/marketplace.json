@@ -9,7 +9,7 @@
       "name": "docrag",
       "source": "./plugin",
       "description": "docrag skill and read-only docrag MCP server (set DOCRAG_CONFIG to your docrag.toml).",
-      "version": "0.4.1",
+      "version": "0.5.0-dev",
       "license": "MIT"
     }
   ]

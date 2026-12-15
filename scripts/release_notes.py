@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 def release_notes(changelog: str, version: str, tag_date: str) -> str:
+    version = version.removesuffix("-dev")  # a development build carries the notes of the release it leads to
     sections = re.split(r"^## +", changelog, flags=re.MULTILINE)[1:]
     for section in sections:
         heading, _, body = section.partition("\n")
@@ -27,7 +28,7 @@ if __name__ == "__main__":
     notes = release_notes(source, version, tag_date)
     if bundle:
         stamp = notes.splitlines()[0]
-        heading = rf"(^## +{re.escape(version)}\s+[-–—]?\s*)Unreleased$"
+        heading = rf"(^## +{re.escape(version.removesuffix('-dev'))}\s+[-–—]?\s*)Unreleased$"
         dated = re.sub(heading, lambda m: m[1] + stamp, source, count=1, flags=re.MULTILINE)
         Path(bundle[0]).write_text(dated, encoding="utf-8")
     else:

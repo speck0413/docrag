@@ -20,6 +20,7 @@ def test_release_versions(tmp_path, env):
         assert subprocess.check_output([*cmd, "--version"], cwd=tmp_path, env=env, text=True).split()[-1] == __version__
     if os.getenv("GITHUB_REF_TYPE") == "tag":
         assert os.environ["GITHUB_REF_NAME"] == "v" + __version__
+        assert not __version__.endswith("-dev"), "Tag a release version, not a development one."
 
 
 def test_static_server_cannot_advertise_onnx(tmp_path, env):
@@ -49,11 +50,13 @@ def test_lockfiles_constraints_and_release_workflow():
     from docrag_ingest import __version__
 
     from packaging.requirements import Requirement
+    from packaging.version import Version
 
-    assert __version__ == "0.4.1"
+    assert __version__ == "0.5.0-dev"
     for file, name in (("Cargo.lock", "docrag"), ("uv.lock", "docrag-ingest")):
         packages = tomllib.loads((REPO / file).read_text(encoding="utf-8"))["package"]
-        assert [p["version"] for p in packages if p["name"] == name] == [__version__]
+        # uv.lock records the PEP 440 form (0.5.0.dev0) of a development version.
+        assert [Version(p["version"]) for p in packages if p["name"] == name] == [Version(__version__)]
     pins = (REPO / "constraints.txt").read_text().splitlines()
     locked = {f'{p["name"]}=={p["version"]}' for p in packages}
     assert all(pin.split(" ;")[0] in locked for pin in pins)
@@ -83,7 +86,8 @@ def test_release_guidance_and_eval_privacy():
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "BENCHMARK_REPORT.md" in readme
     series = __version__.rsplit(".", 1)[0]  # patch releases keep their series' benchmark
-    assert f"v{series}." in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
+    if not __version__.endswith("-dev"):  # a development stream is benchmarked before its release
+        assert f"v{series}." in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
     for file in (REPO / "eval").glob("*.json"):
         assert not re.search(r"(?i)(?:/(?:home|users)/|[a-z]:[\\/]+users[\\/]+)", file.read_text(encoding="utf-8"))
 

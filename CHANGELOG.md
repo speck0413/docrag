@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+Unreleased
+
+The development stream that moves the writer from Python to Rust (see AGENTS.md, Roadmap). Python stays the
+default writer and the store format is unchanged; everything below is opt-in.
+
 ## 0.4.1
 
 Unreleased

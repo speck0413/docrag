@@ -62,7 +62,7 @@ def test_local_outputs_ignored(tmp_path):
 @pytest.mark.parametrize("heading", [None, "Unreleased", "2026-12-10", "- 2026-12-10"])
 def test_release_history(tmp_path, env, heading):
     source = (REPO / "CHANGELOG.md").read_text(encoding="utf-8") if heading is None else (
-        f"## {__version__} {heading}\n\nTagged notes\n\n## 0.3.0\n\nOld notes\n")
+        f"## {__version__.removesuffix('-dev')} {heading}\n\nTagged notes\n\n## 0.3.0\n\nOld notes\n")
     changelog = tmp_path / "CHANGELOG.md"
     changelog.write_text(source, encoding="utf-8")
     notes = subprocess.check_output([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12"],
@@ -73,7 +73,7 @@ def test_release_history(tmp_path, env, heading):
         assert stamp == ("2026-12-12" if heading == "Unreleased" else "2026-12-10")
         assert body.strip() == "Tagged notes"
     else:
-        section = source.split(f"## {__version__}", 1)[1].split("\n## ", 1)[0]
+        section = source.split(f"## {__version__.removesuffix('-dev')}", 1)[1].split("\n## ", 1)[0]
         assert body.strip() == section.strip().partition("\n")[2].strip()
     bundled = tmp_path / "bundle.md"
     subprocess.run([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12", bundled],

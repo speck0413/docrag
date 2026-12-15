@@ -1,6 +1,6 @@
 [project]
 name = "docrag-ingest"
-version = "0.4.1"
+version = "0.5.0-dev"
 license = "MIT"
 description = "Ingestion pipeline for docrag: converts documents with Docling into the store the Rust docrag client reads"
 requires-python = ">=3.11,<3.14"
