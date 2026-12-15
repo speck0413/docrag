@@ -27,7 +27,10 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   fresh writer venv are staged and switched over together, and a failure or interrupt leaves the previous
   version in place. `env.sh` only fills in values the caller hasn't set, so a writer job keeps the temporary
   folder docrag gives it (timeout cleanup works). IT gets the system unit's text in its first request, and
-  `--check` exits 1 while anything is missing. `--docmill` installs note that docmill is for evaluation.
+  `--check` exits 1 while anything is missing or left for IT, including a user service manager (`su` and
+  `sudo -iu` don't start one). Upgrades refuse to run while the service or a writer from that folder runs, and
+  a stopped first run prints the exact command to repeat. Mounts go in a systemd drop-in, which upgrades keep.
+  `--docmill` installs note that docmill is for evaluation.
 - `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
   writer's limits always match the reader's.
 
