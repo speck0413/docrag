@@ -38,10 +38,13 @@ def run(b: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedPr
             for name in ("systemctl", "loginctl"):
                 (tools / name).write_text('#!/bin/sh\ncase "$*" in *is-active*) echo inactive; exit 3 ;; esac\nexit 0\n')
                 (tools / name).chmod(0o755)
+            (tools / "sudo").write_text("#!/bin/sh\nexit 1\n")  # never the real sudo: no rules for this user
+            (tools / "sudo").chmod(0o755)
         env = {**env, "PATH": f"{tools}{os.pathsep}{env.get('PATH', '')}"}
     home = b.parent / "home"  # never the developer's own config or user units
     home.mkdir(exist_ok=True)
     env = {**env, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    env.setdefault("DOCRAG_SYSTEMD_RUN", str(b.parent))  # booted with systemd, so the stand-in is always asked
     return subprocess.run([BASH, str(b / "install.sh"), *args], env=env, capture_output=True, text=True,
                           timeout=120, stdin=subprocess.DEVNULL)
 
@@ -115,7 +118,7 @@ def test_reader_install_serves_from_its_folder_and_keeps_edits(tmp_path: Path, e
         else:
             pytest.fail("start.sh did not start the server")
 
-        # An upgrade while the service runs replaces the program and keeps the user's edits.
+        # An upgrade waits while the server started with start.sh runs, then keeps the user's edits.
         with (folder / "start.sh").open("a") as f:
             f.write("# my tweak\n")
         shutil.copy(b / "docrag", b / "docrag.new")
@@ -123,11 +126,14 @@ def test_reader_install_serves_from_its_folder_and_keeps_edits(tmp_path: Path, e
             f.write(b"\0")  # a different build
         (b / "docrag.new").replace(b / "docrag")
         r = run(b, ["--reader-only", "--service", "system", str(folder)], env)
+        assert r.returncode == 1 and "a server started with start.sh" in r.stderr
+        proc.terminate()
+        proc.wait(timeout=10)
+        r = run(b, ["--reader-only", "--service", "system", str(folder)], env)
         assert r.returncode == 0, r.stderr
         assert r.stdout.count("Kept your") == 3
         assert (folder / "start.sh").read_text().endswith("# my tweak\n")
         assert (folder / "bin" / "docrag").read_bytes() == (b / "docrag").read_bytes()
-        assert proc.poll() is None  # the running server is unaffected until restarted
     finally:
         proc.terminate()
         proc.wait(timeout=10)
@@ -198,6 +204,7 @@ def fake_systemd(tmp_path: Path, other_unit: str = "") -> tuple[Path, Path]:
     (tools / "systemctl").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncase "$*" in *" cat "*) {cat} ;; '
                                      f'*is-active*) echo inactive; exit 3 ;; esac\nexit 0\n')
     (tools / "loginctl").write_text("#!/bin/sh\necho no\n")
+    (tools / "sudo").write_text("#!/bin/sh\nexit 1\n")
     for tool in tools.iterdir():
         tool.chmod(0o755)
     return tools, log
@@ -507,7 +514,7 @@ def test_upgrades_wait_until_docrag_is_stopped(tmp_path: Path, env: dict[str, st
     try:
         time.sleep(0.2)
         r = run(b, [str(folder)], path_env)
-        assert r.returncode == 1 and "docrag-ingest from" in r.stderr and "still running" in r.stderr
+        assert r.returncode == 1 and f"docrag from {folder} is still running" in r.stderr
     finally:
         proc.kill()
         proc.wait()
@@ -661,3 +668,181 @@ def test_a_second_install_that_raced_the_first_is_refused(tmp_path: Path, env: d
     (tools / "flock").chmod(0o755)
     r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
     assert r.returncode == 1 and "Another install.sh changed" in r.stderr
+
+
+def test_cleanup_after_commit_never_restores_and_retries_and_activated_venvs_are_handled(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "new-writer"
+    marker.write_text("the committed writer")
+    # Cut off while deleting a committed transaction: a half-deleted old venv must never come back.
+    for leftover in (folder / ".upgrade", folder / ".upgrade.done"):
+        (leftover / "prev" / "venv" / "lib").mkdir(parents=True)
+        (leftover / "committed").touch()
+        if leftover.name == ".upgrade.done":
+            (leftover / "committed").unlink()  # the marker may already be gone there
+        r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})
+        assert r.returncode != 0 and marker.read_text() == "the committed writer"
+        assert not leftover.exists() and not (folder / ".upgrade").exists()
+
+    # The installed venv activated in the calling shell: refused before anything moves.
+    shutil.copy(folder / "venv" / "bin" / "python", folder / "venv" / "bin" / "python3.12")
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{folder / 'venv' / 'bin'}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode == 1 and "Run deactivate" in r.stderr and marker.exists()
+
+    # Not booted with systemd: no service can be running, whatever systemctl says.
+    tools = tmp_path / "active-anyway"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *is-active*) echo active ;; esac\nexit 0\n')
+    (tools / "systemctl").chmod(0o755)
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}",
+                               "DOCRAG_SYSTEMD_RUN": str(tmp_path / "no-systemd")})
+    assert r.returncode == 0, r.stderr
+
+    # A first install interrupted before it wrote anything but its lock can be run again.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / ".install.lock").touch()
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
+    assert r.returncode == 0, r.stderr
+
+
+def test_relative_programs_count_as_running_and_a_rolled_back_upgrade_keeps_its_record(tmp_path: Path, env: dict[str, str]):
+    import time
+
+    b, folder, path_env = writer_install(tmp_path, env)
+    busy = folder / "venv" / "bin" / "busy"
+    busy.write_text("#!/bin/sh\nsleep 30\n")
+    busy.chmod(0o755)
+    proc = subprocess.Popen(["venv/bin/busy"], cwd=folder)  # started with a relative path
+    try:
+        time.sleep(0.2)
+        r = run(b, [str(folder)], path_env)
+        assert r.returncode == 1 and "is still running" in r.stderr
+    finally:
+        proc.kill()
+        proc.wait()
+
+    dm = tmp_path / "dm"
+    old, new = tmp_path / "old-docmill", tmp_path / "new-docmill"
+    for exe in (old, new):
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+    assert run(b, ["--docmill", str(old), "--service", "system", str(dm)], path_env).returncode == 0
+    record = (dm / ".docrag-install").read_text()
+    r = run(b, ["--docmill", str(new), str(dm)], {**path_env, "FAKE_PIP_FAIL": "1"})
+    assert r.returncode != 0 and "previous version is still in place" in r.stderr
+    assert (dm / ".docrag-install").read_text() == record  # the new path wasn't recorded
+
+
+def test_a_too_new_python_is_called_too_new(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    tools = tmp_path / "py314-bin"
+    tools.mkdir()
+    # Only a python3 3.14 and apt-get: no supported Python on PATH.
+    (tools / "python3").write_text('#!/bin/sh\ncase "$2" in *"< (3, 14)"*) exit 0 ;; *print*) echo 3.14 ;; esac\nexit 1\n')
+    (tools / "apt-get").write_text("#!/bin/sh\nexit 0\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    for tool in ("realpath", "readlink", "grep", "cut", "tail", "ls", "dirname", "id", "uname", "df", "awk", "sort", "head", "sed", "cat"):
+        if found := shutil.which(tool):
+            (tools / tool).symlink_to(found)
+    r = run(b, ["--check", "--service", "system", str(tmp_path / "docrag")], {**env, "PATH": str(tools)})
+    assert r.returncode == 1 and "is 3.14, which is too new" in r.stdout and "deadsnakes" not in r.stdout, r.stdout
+
+
+def test_kept_files_are_written_whole_and_recovery_comes_before_the_checks(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    fresh = tmp_path / "fresh"
+    real = shutil.which("chmod")
+    tools = tmp_path / "failing-chmod"
+    tools.mkdir()
+    (tools / "chmod").write_text(f'#!/bin/sh\ncase "$2" in */start.sh.install-sh-tmp) exit 1 ;; esac\nexec {real} "$@"\n')
+    (tools / "chmod").chmod(0o755)
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"})
+    assert r.returncode != 0 and not (fresh / "start.sh").exists()  # never a half-written start.sh
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
+    assert r.returncode == 0 and "serve --host" in (fresh / "start.sh").read_text()
+
+    dm = tmp_path / "dm"
+    docmill = tmp_path / "docmill"
+    docmill.write_text("#!/bin/sh\n")
+    docmill.chmod(0o755)
+    assert run(b, ["--docmill", str(docmill), "--service", "system", str(dm)], path_env).returncode == 0
+    marker = dm / "venv" / "working"
+    marker.write_text("the installed writer")
+    (dm / ".upgrade" / "prev").mkdir(parents=True)  # an upgrade killed mid-way...
+    (dm / "venv").rename(dm / ".upgrade" / "prev" / "venv")
+    (dm / "venv" / "bin").mkdir(parents=True)
+    docmill.unlink()  # ...and then docmill went away
+    r = run(b, [str(dm)], path_env)
+    assert r.returncode == 1 and "is not an executable file" in r.stderr
+    assert marker.read_text() == "the installed writer" and not (dm / ".upgrade").exists()
+
+
+def test_recovery_only_in_its_own_folder_and_under_the_lock(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    foreign = tmp_path / "foreign"  # not a docrag install: its .upgrade folders are someone else's
+    for name in (".upgrade", ".upgrade.done"):
+        (foreign / name).mkdir(parents=True)
+        (foreign / name / "sentinel").write_text("keep me")
+    r = run(b, ["--reader-only", "--service", "system", str(foreign)], env)
+    assert r.returncode == 1 and "didn't put there" in r.stderr
+    assert (foreign / ".upgrade" / "sentinel").exists() and (foreign / ".upgrade.done" / "sentinel").exists()
+
+    # An upgrade stopped by another run after this one's first look: settled under the lock, never reused.
+    (tmp_path / "w").mkdir()
+    b2, folder, path_env = writer_install(tmp_path / "w", env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    real = shutil.which("flock")
+    tools = tmp_path / "late-flock"
+    tools.mkdir()
+    (tools / "flock").write_text(f"""#!/bin/sh
+f={folder}
+mkdir -p "$f/.upgrade/prev" && mv "$f/venv" "$f/.upgrade/prev/venv" && mkdir -p "$f/venv/bin"
+exec {real} "$@"
+""")
+    (tools / "flock").chmod(0o755)
+    r = run(b2, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1", "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode != 0 and marker.read_text() == "the installed writer"
+    assert not (folder / ".upgrade").exists()
+
+    # A first install stopped while writing its record can simply be run again.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / ".install.lock").touch()
+    (fresh / ".docrag-install.tmp").write_text("folder=")
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
+    assert r.returncode == 0, r.stderr
+    assert "sudo tee /etc/sudoers.d/docrag" in (fresh / "IT-REQUEST.txt").read_text()
+
+
+def test_nothing_is_settled_before_the_record_is_trusted_and_the_service_stopped(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    (folder / ".upgrade" / "prev" / "venv").mkdir(parents=True)  # an older writer kept by a stopped upgrade
+
+    record = (folder / ".docrag-install").read_text()
+    (folder / ".docrag-install").write_text("")  # a damaged record: refuse, and touch nothing
+    r = run(b, [str(folder)], path_env)
+    assert r.returncode == 1 and "is damaged" in r.stderr and marker.exists() and (folder / ".upgrade").exists()
+    (folder / ".docrag-install").write_text(record)
+
+    copy = tmp_path / "copy"  # a copy of the install: refuse, and touch nothing in it
+    shutil.copytree(folder, copy, symlinks=True)
+    (copy / ".upgrade.done").mkdir()
+    r = run(b, [str(copy)], path_env)
+    assert r.returncode == 1 and "is a copy" in r.stderr
+    assert (copy / ".upgrade.done").exists() and (copy / ".upgrade").exists() and (copy / "venv" / "working").exists()
+
+    tools = tmp_path / "running-systemd-bin"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *is-active*) echo active ;; esac\nexit 0\n')
+    (tools / "systemctl").chmod(0o755)
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode == 1 and "service is active" in r.stderr
+    assert marker.exists() and (folder / ".upgrade" / "prev" / "venv").exists()  # nothing swapped under it
+
+    r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})  # once stopped, the old writer comes back
+    assert "An earlier install stopped part-way" in r.stdout and not (folder / ".upgrade").exists()

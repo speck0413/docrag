@@ -66,6 +66,8 @@ For optional features, quote the exact wheel path with `[search]` or `[captions]
 The Linux bundles hold `install.sh`, which installs the server into a folder you own. Everything lives there
 and runs as you: the programs, the Python writer, the store, models, temporary files and the start script.
 Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT.
+`install.sh` is new in 0.4.1. Rehearse an upgrade on a pilot host (stop, re-run, start, add a document)
+before upgrading a production server with it.
 
 ```bash
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
@@ -99,9 +101,10 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
 - **Changing the unit** (for example to wait for another mount): use a drop-in, which upgrades keep, not the
   unit file, which they rewrite. `systemctl --user edit docrag.service` (or `sudo systemctl edit docrag.service`),
   then add `[Unit]` and `RequiresMountsFor=/the/store`.
-- **The system service** runs as you, never as root. To restart it without a password, IT can allow
-  `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
-- **Upgrading:** stop the service and any `docrag-ingest` runs (install.sh refuses while they run), extract
+- **The system service** runs as you, never as root. `IT-REQUEST.txt` asks IT for a sudoers rule that lets you
+  start, stop and restart it without a password, which upgrades need; without it, each start goes through IT.
+- **Upgrading:** stop the service, any server started with `start.sh`, and any `docrag ingest` or `docrag-ingest`
+  runs (install.sh refuses while a program from the folder runs), extract
   the new bundle, run its `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
   address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
   Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
@@ -135,7 +138,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   `HTTPS_PROXY` first and in `env.sh`. The writer uses the first of `python3.12`, `python3.13`, `python3.11` and `python3` on your `PATH` that is
   3.11 to 3.13; if that
   is one under your home folder (uv or pyenv), install.sh warns, because upgrading or removing it breaks the
-  writer.
+  writer. Where the system Python is 3.14 or later and no 3.11 to 3.13 package exists, that is the way:
+  `uv python install 3.13`, put it first on `PATH`, run install.sh, and keep that Python installed.
 
 The manual steps below do the same with root throughout.
 
@@ -393,7 +397,8 @@ request logs from the proxy in front of it. `docrag-ingest` reports each upload'
 
 ## Health check
 `GET /v1/health` returns `{"ok": true, "ingest": <bool>, "search": <bool>}`. `ingest` is true when the server
-accepts uploads: `allow_upload = true` and a writer it can run. It is false on a new server, where uploads are off
+accepts uploads: `allow_upload = true` and an `ingest_command` that is an executable file. It doesn't run the
+writer, so a writer whose own environment is broken still shows true; try one `docrag-ingest add` after setup. It is false on a new server, where uploads are off
 by default; local `docrag-ingest add` works either way.
 
 The `search` field reports index readiness. It can be false even with `search = true`
@@ -550,7 +555,7 @@ Measure fresh CLI launches and repeated server queries separately on the target 
 with the production model and representative documents. Include the cost of hashing every
 document in scope, PDF conversion, network latency and the intended concurrency.
 
-## Operating 0.4.0
+## Operating 0.4
 
 Download `SHA256SUMS` and the bundle into the same folder. Verify before unpacking.
 On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` beside your bundle.

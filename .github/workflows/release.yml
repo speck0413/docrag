@@ -32,6 +32,7 @@ jobs:
           toolchain: "1.93.1"
           components: clippy
       - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
+      - run: shellcheck -S warning install.sh
       - run: uv sync --locked --extra dev --extra search --python ${{ matrix.python }}
       - run: cargo build --locked --release ${{ matrix.static && '--no-default-features' || '' }}
       - run: cargo clippy --all-targets --locked --offline ${{ matrix.static && '--no-default-features' || '' }} -- -D warnings
@@ -215,7 +216,8 @@ jobs:
           fi
           # --check exits 1 while IT still has steps (here, adding the system unit); nothing else may be missing.
           check=$("${as[@]}" ./install.sh --check "${extra[@]}" --service system --port 18321 "$f") && exit 1
-          grep -q "Nothing is missing" <<< "$check" && grep -q "sudo tee /etc/systemd/system/docrag.service" <<< "$check"
+          grep -q "Nothing is missing" <<< "$check"
+          grep -q "sudo tee /etc/systemd/system/docrag.service" <<< "$check"
           "${as[@]}" ./install.sh "${extra[@]}" --service system --port 18321 "$f"
           grep -q "ExecStart=.*bash $f/start.sh" "$f/docrag.service"
           grep -q "^User=$("${as[@]}" id -un)$" "$f/docrag.service"
@@ -225,7 +227,8 @@ jobs:
           "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1
           # An upgrade with real packages: re-run the installer, then the writer must still work.
           "${as[@]}" ./install.sh "$f"
-          [ ! -e "$f/venv.old" ]
+          [ ! -e "$f/.upgrade" ]  # the upgrade committed and cleaned up
+          [ ! -e "$f/.upgrade.done" ]
           "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1.1
           # Without env.sh the writer must refuse, not fall back to some other docrag.toml.
           "${as[@]}" mv "$f/env.sh" "$f/env.sh.away"
