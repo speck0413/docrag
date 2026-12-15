@@ -17,10 +17,12 @@ Markdown output and the store format are unchanged from 0.4.0, so the 0.4.0 benc
 - **`init` only makes new stores.** It refuses a folder that already holds other files (hidden ones included),
   a link to a missing folder, and a missing parent folder, which may be an unmounted share.
 - **An interrupted first install finishes on a retry:** re-running `install.sh` creates the store it could not.
-- **Searching a new, empty store** returns no results instead of asking for an index rebuild, also when a failed
-  first conversion left empty folders. A folder without valid store markers, such as an unmounted disk, still
-  reports the error.
-- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases.
+- **Search on a new store** still says to run `docrag-ingest index` until the first document is indexed; it never
+  answers with a silent empty result.
+- **`install.sh` creates store folders only during a first install,** never over a store that has gone missing.
+- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases. If a first
+  install is killed in the instant after its store is made, and the store's disk is then unmounted before the
+  retry, the retry can make a second, empty store in its place: mount the disk and rerun.
 
 ## 0.4.1
 

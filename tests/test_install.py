@@ -296,7 +296,7 @@ def test_installed_files_are_not_world_readable(tmp_path: Path, env: dict[str, s
     assert run(b, ["--reader-only", "--service", "system", str(folder)], {**env}).returncode == 0
     assert (folder / "env.sh").stat().st_mode & 0o777 == 0o600
     assert (folder / "docrag.toml").stat().st_mode & 0o007 == 0
-    assert (folder / "store" / "md").stat().st_mode & 0o007 == 0
+    assert not (folder / "store").exists()  # a reader keeps no store of its own
     assert "umask 027" in (folder / "env.sh").read_text()
 
 
@@ -364,7 +364,7 @@ case "$1" in
         venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0 ;;
         pip) [ -z "${FAKE_PIP_FAIL:-}" ] || { echo "pip: no network" >&2; exit 1; }
              [ -z "${FAKE_PIP_SLOW:-}" ] || { touch "$FAKE_PIP_SLOW"; sleep 60; }
-             printf '#!/bin/sh\necho "$*" >> "${FAKE_WRITER_LOG:-/dev/null}"\n[ -z "${FAKE_INIT_FAIL:-}" ] || [ "$1" != init ] || { echo "the share is read-only" >&2; exit 1; }\n[ -z "${REAL_WRITER:-}" ] || exec $REAL_WRITER "$@"\n[ "$1" != init ] || touch "$3/.docrag-owner"\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
+             printf '#!/bin/sh\necho "$*" >> "${FAKE_WRITER_LOG:-/dev/null}"\n[ -z "${FAKE_INIT_FAIL:-}" ] || [ "$1" != init ] || { echo "the share is read-only" >&2; exit 1; }\n[ -z "${REAL_WRITER:-}" ] || exec $REAL_WRITER "$@"\n[ "$1" != init ] || { mkdir -p "$3" "$5" "$7" && touch "$3/.docrag-owner"; }\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
              chmod +x "$(dirname "$0")/docrag-ingest"; exit 0 ;;
       esac ;;
 esac
@@ -398,6 +398,7 @@ def test_only_a_first_install_creates_the_store_and_never_over_a_missing_mount(t
     store = folder / "store"
     assert log.read_text() == f"init --md {store}/md --raw {store}/raw --archive {store}/archive\n"
     owner = (store / "md/.docrag-owner").read_bytes()
+    assert all((store / role).stat().st_mode & 0o007 == 0 for role in ("md", "raw", "archive"))
     assert all((store / role / ".docrag-owner").is_file() for role in ("raw", "archive"))
     r = run(b, [str(folder)], path_env)  # an upgrade leaves a marked store alone
     assert r.returncode == 0, r.stdout + r.stderr

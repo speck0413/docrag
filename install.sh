@@ -399,7 +399,10 @@ if [ -z "$state_seen" ]; then
   write_record
   [ "$reader_only" = 1 ] || : > "$folder/.store-pending"
 fi
-mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
+mkdir -p "$folder/bin" "$folder/share" "$folder/cache"
+# Only a first install makes room for its store (init makes the folders in it). A later run never recreates store
+# folders, which could hide an unmounted disk.
+[ ! -e "$folder/.store-pending" ] || mkdir -p "$folder/store"
 mkdir -p "$folder/tmp" && chmod 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
   [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -R "$bundle/$item" "$folder/share/$item"; }

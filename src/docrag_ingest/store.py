@@ -2152,7 +2152,8 @@ def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
     for role, root in roots.items():
         if not root.is_dir() or (root / ".docrag-owner").exists():
             continue  # new, or already part of a store (ownership checks that it is this one)
-        names = {entry.name for entry in root.iterdir()}
+        # A writer killed before its first rename leaves only its own .stage- file, which is no reason to refuse.
+        names = {entry.name for entry in root.iterdir() if not re.fullmatch(r"\.stage-[0-9a-f]{32}", entry.name)}
         fmt = root / ".docrag-format"
         if names - _FRESH[role] or (fmt.exists() and fmt.read_bytes() != b"0.4.0\n"):
             raise ValueError(f"{root} already holds files but no docrag store. Choose an empty folder for a new store "

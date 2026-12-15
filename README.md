@@ -143,6 +143,7 @@ including supplemental stores. They check remote availability only when you run 
 ## Adding documents
 
 ```bash
+docrag-ingest init --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive   # a new, empty store: a server starts on it
 docrag ingest datasheet.pdf specs/ --vendor ti --tool tmp102 --version A          # needs allow_upload = true
 docrag-ingest add datasheet.pdf --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive --vendor ti --tool tmp102 --version A   # same, directly
 docrag ingest bundle.zip --category internal --vendor acme --tool widget --version 2026-12                      # a zip is ingested like a folder

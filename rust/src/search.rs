@@ -671,18 +671,6 @@ fn search_snapshot(md_root: &Path, originals: &store::Originals, query_vec: &[f3
         warnings.push(warning);
     }
     if folders.is_empty() && warnings.is_empty() {
-        // A new store (docrag-ingest init, or a first conversion that failed and left empty version folders) has
-        // nothing to index yet: no hits, not an index error. Only a marked store with no files at all: an unmounted
-        // or unrelated folder, or Markdown that lost its manifest, still gets the error.
-        let empty = fs::read(root_abs.join(".docrag-format")).is_ok_and(|v| v == b"0.4.0\n")
-            && matches!(store::identify(&root_abs), Some(store::StoreIdentity::Managed(_)))
-            && walkdir::WalkDir::new(&root_abs)
-                .into_iter()
-                .filter_entry(|e| e.depth() == 0 || !store::is_hidden(&e.file_name().to_string_lossy()))
-                .all(|e| e.is_ok_and(|e| !e.file_type().is_file()));
-        if empty {
-            return Ok((Vec::new(), warnings, counts));
-        }
         return Err(REBUILD.into());
     }
     if !warnings.is_empty() && counts.is_empty() {

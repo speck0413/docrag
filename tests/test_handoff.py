@@ -135,8 +135,9 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     empty = write_cfg(tmp_path / "empty", md=tmp_path / "empty/store/md", search=True)
     (tmp_path / "empty/store").mkdir()
     assert ingest(["init"], empty, env).returncode == 0
-    found = docrag(["search", "Vcc"], empty, env)  # nothing to index yet: no hits, not an index error
-    assert found.returncode == 0 and "0 results" in found.stdout, found.stderr
+    (tmp_path / "staged/md").mkdir(parents=True)  # a writer killed before its first rename left its stage file
+    (tmp_path / "staged/md" / (".stage-" + "0" * 32)).write_bytes(b"")
+    assert ingest(["init"], write_cfg(tmp_path / "staged", md=tmp_path / "staged/md"), env).returncode == 0
 
     unrelated = tmp_path / "unrelated/md"  # a folder with other files is never adopted as a store
     unrelated.mkdir(parents=True)
@@ -171,32 +172,18 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     assert bad.returncode == 1 and "already holds files but no docrag store" in bad.stderr
 
 
-def test_only_a_marked_store_searches_as_empty(tmp_path: Path, env: dict) -> None:
-    from conftest import ingest, toml_str
+def test_search_on_a_new_store_asks_for_the_first_index(tmp_path: Path, env: dict) -> None:
+    from conftest import ingest
 
     (tmp_path / "blank/md").mkdir(parents=True)  # an unmounted mount point: empty, unmarked
     blank = write_cfg(tmp_path / "blank", md=tmp_path / "blank/md", search=True)
     r = docrag(["search", "Vcc"], blank, env)
-    assert r.returncode == 1 and "0 results" not in r.stdout and "docrag-ingest index" in r.stderr
+    assert r.returncode == 1 and "docrag-ingest index" in r.stderr
     fresh = write_cfg(tmp_path / "fresh", md=tmp_path / "fresh/store/md", search=True)
     (tmp_path / "fresh/store").mkdir()
     assert ingest(["init"], fresh, env).returncode == 0
-    both = tmp_path / "both"
-    both.mkdir()
-    (both / "docrag.toml").write_text(
-        "search = true\n" + "".join(f'[[sources]]\nname = "{n}"\nmd_dir = {toml_str(md)}\n'
-                                    for n, md in (("fresh", tmp_path / "fresh/store/md"), ("blank", tmp_path / "blank/md"))))
-    r = docrag(["search", "Vcc"], both, env)
-    assert "blank" in r.stderr and "docrag-ingest index" in r.stderr, r.stdout + r.stderr
-    (tmp_path / "blank/md/.docrag-format").write_bytes(b"garbage")  # a marker alone is not a store
-    r = docrag(["search", "Vcc"], blank, env)
-    assert r.returncode == 1 and "docrag-ingest index" in r.stderr
-    (tmp_path / "fresh/store/md/docs/acme/widget/v1").mkdir(parents=True)  # left by a failed first conversion
-    r = docrag(["search", "Vcc"], fresh, env)
-    assert r.returncode == 0 and "0 results" in r.stdout, r.stderr
-    (tmp_path / "fresh/store/md/docs/acme/widget/v1/lost.md").write_text("Vcc\n")  # Markdown without a manifest
-    r = docrag(["search", "Vcc"], fresh, env)
-    assert r.returncode == 1 and "0 results" not in r.stdout
+    r = docrag(["search", "Vcc"], fresh, env)  # loud until a document is indexed, never a silent empty answer
+    assert r.returncode == 1 and "0 results" not in r.stdout and "docrag-ingest index" in r.stderr
 
 
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:
