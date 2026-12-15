@@ -50,7 +50,7 @@ def test_lockfiles_constraints_and_release_workflow():
 
     from packaging.requirements import Requirement
 
-    assert __version__ == "0.4.0"
+    assert __version__ == "0.4.1"
     for file, name in (("Cargo.lock", "docrag"), ("uv.lock", "docrag-ingest")):
         packages = tomllib.loads((REPO / file).read_text(encoding="utf-8"))["package"]
         assert [p["version"] for p in packages if p["name"] == name] == [__version__]
@@ -82,18 +82,19 @@ def test_release_guidance_and_eval_privacy():
     from docrag_ingest import __version__
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "BENCHMARK_REPORT.md" in readme
-    assert __version__ in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
+    series = __version__.rsplit(".", 1)[0]  # patch releases keep their series' benchmark
+    assert f"v{series}." in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
     for file in (REPO / "eval").glob("*.json"):
         assert not re.search(r"(?i)(?:/(?:home|users)/|[a-z]:[\\/]+users[\\/]+)", file.read_text(encoding="utf-8"))
 
 
 def test_published_upgrade_options(tmp_path, env):
     import sys
-    from docrag_ingest import __version__
     from conftest import docrag, ingest
 
     (tmp_path / "CHANGELOG.md").write_bytes((REPO / "CHANGELOG.md").read_bytes())
-    notes = subprocess.check_output([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12"],
+    # The upgrade options were published with 0.4.0.
+    notes = subprocess.check_output([sys.executable, REPO / "scripts/release_notes.py", "0.4.0", "2026-12-12"],
                                     cwd=tmp_path, env=env, text=True)
     help_text = docrag(["grep", "--help"], tmp_path, env).stdout
     for option in ("--unscoped", "--with-supplemental", "-e"):
@@ -155,7 +156,7 @@ def test_bundle_gates_and_fixture():
     assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"] == ">=3.11,<3.14"
     targets = jobs["bundle"]["strategy"]["matrix"]["include"]
     assert {t["platform"]: (t["os"], t["features"]) for t in targets} == {
-        "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-latest", "--no-default-features"),
+        "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-24.04", "--no-default-features"),
         "linux-x86_64-glibc": ("ubuntu-latest", "")}
     glibc, = [t for t in targets if "container" in t]
     # Built on the oldest supported glibc, from a pinned image, against a checksummed ONNX Runtime shared library.

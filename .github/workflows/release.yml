@@ -32,6 +32,7 @@ jobs:
           toolchain: "1.93.1"
           components: clippy
       - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
+      - run: shellcheck -S warning install.sh
       - run: uv sync --locked --extra dev --extra search --python ${{ matrix.python }}
       - run: cargo build --locked --release ${{ matrix.static && '--no-default-features' || '' }}
       - run: cargo clippy --all-targets --locked --offline ${{ matrix.static && '--no-default-features' || '' }} -- -D warnings
@@ -63,7 +64,7 @@ jobs:
         include:
           # Static MUSL build: runs on any Linux. No ONNX Runtime exists for musl, so local `search` is left out
           # (search through a docrag server still works).
-          - os: ubuntu-latest
+          - os: ubuntu-24.04  # pinned: the install smoke step uses its python3.12-venv
             target: x86_64-unknown-linux-musl
             features: --no-default-features
             bin: docrag
@@ -143,6 +144,7 @@ jobs:
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin templates "$d/"
           cp CHANGELOG.md constraints.txt AGENTS.md LICENSE docrag.toml "$d/"
+          if [ "${{ runner.os }}" != Windows ]; then cp install.sh "$d/"; fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag_date=$(git for-each-ref --format='%(creatordate:short)' "$GITHUB_REF")
             python scripts/release_notes.py "$ver" "$tag_date" "$d/CHANGELOG.md"
@@ -189,6 +191,58 @@ jobs:
               python ../../scripts/smoke_bundle.py
             )
           done
+      - name: Install a server with install.sh from the extracted Linux bundle, as an ordinary user
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "smoke-$BUNDLE.tar.gz/$BUNDLE"
+          # install.sh refuses root, so the root Rocky container installs as a new unprivileged account.
+          as=(); home="$RUNNER_TEMP"
+          if [ "$(id -u)" = 0 ]; then
+            useradd -m docrag-ci; as=(runuser -u docrag-ci --); home=/home/docrag-ci
+            chmod -R a+rX "$PWD"
+          fi
+          f="$home/docrag-server"
+          # The glibc bundle installs the full writer; the static bundle installs the docmill writer,
+          # without Docling or torch, with a stand-in docmill that returns a fixed DoclingDocument.
+          extra=()
+          if [ ! -f libonnxruntime.so.1 ]; then
+            .smoke/bin/python -c 'from docling_core.types.doc import DoclingDocument as D; d = D(name="n"); d.add_text(label="text", text="UVLO_THRESHOLD 2.7 V"); print(d.model_dump_json())' > "$RUNNER_TEMP/doc.json"
+            printf '#!/bin/sh\nfor a; do out=$a; done\ncp "%s" "$out/note.json"\n' "$RUNNER_TEMP/doc.json" > "$RUNNER_TEMP/docmill"
+            chmod +x "$RUNNER_TEMP/docmill"
+            extra=(--docmill "$RUNNER_TEMP/docmill")
+            # On a real machine this is one of the root steps install.sh lists for IT.
+            sudo apt-get update -q > /dev/null && sudo apt-get install -y python3.12-venv > /dev/null
+          fi
+          # --check exits 1 while IT still has steps (here, adding the system unit); nothing else may be missing.
+          check=$("${as[@]}" ./install.sh --check "${extra[@]}" --service system --port 18321 "$f") && exit 1
+          grep -q "Nothing is missing" <<< "$check"
+          grep -q "sudo tee /etc/systemd/system/docrag.service" <<< "$check"
+          "${as[@]}" ./install.sh "${extra[@]}" --service system --port 18321 "$f"
+          grep -q "ExecStart=.*bash $f/start.sh" "$f/docrag.service"
+          grep -q "^User=$("${as[@]}" id -un)$" "$f/docrag.service"
+          if [ ${#extra[@]} -gt 0 ]; then "$f/venv/bin/python" -c 'import importlib.util as u; assert not u.find_spec("docling") and not u.find_spec("torch")'; fi
+          note="$home/note.md"; [ ${#extra[@]} -eq 0 ] || note="$home/note.html"  # HTML goes through docmill
+          printf '# Note\nUVLO_THRESHOLD 2.7 V\n' | "${as[@]}" tee "$note" > /dev/null
+          "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1
+          # An upgrade with real packages: re-run the installer, then the writer must still work.
+          "${as[@]}" ./install.sh "$f"
+          [ ! -e "$f/.upgrade" ]  # the upgrade committed and cleaned up
+          [ ! -e "$f/.upgrade.done" ]
+          "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1.1
+          # Without env.sh the writer must refuse, not fall back to some other docrag.toml.
+          "${as[@]}" mv "$f/env.sh" "$f/env.sh.away"
+          if "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 2; then
+            echo "docrag-ingest ran without env.sh"; exit 1
+          fi
+          "${as[@]}" mv "$f/env.sh.away" "$f/env.sh"
+          "${as[@]}" bash "$f/start.sh" & pid=$!
+          for _ in $(seq 100); do curl -fsS http://127.0.0.1:18321/v1/health && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:18321/v1/health | grep -q '"ok":true'
+          curl -fsS -X POST -H 'Content-Type: application/json' -d '{"pattern":"UVLO_THRESHOLD"}' \
+            http://127.0.0.1:18321/v1/grep | grep -q 'note.md'
+          "${as[@]}" bash -c ". '$f/env.sh'; docrag grep UVLO_THRESHOLD" | grep -q 'note.md'
+          kill "$pid"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.platform }}

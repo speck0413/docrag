@@ -1,8 +1,57 @@
 # Changelog
 
-## 0.4.0
+## 0.4.1
 
 Unreleased
+
+Markdown output, the store format and search are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
+
+- **`install.sh` in the Linux bundles** installs a server into a folder you own without root: the programs,
+  the Python writer, the store, models, temporary files and an editable `start.sh` that the service runs.
+  `--check` reports what is missing, and every step that needs root is written to `IT-REQUEST.txt`
+  (at most installing Python, creating the folder, and enabling the service). Re-running it upgrades and keeps
+  `start.sh`, `env.sh` and `docrag.toml`. See docs/DEPLOYMENT.md.
+- **A docmill writer without Docling or torch.** `install.sh --docmill PATH` installs the writer's requirements
+  except Docling, torch and torchvision (about 400 MB instead of 3 GB) and sets `converter = "docmill"`.
+  Asking such a writer for a Docling conversion says plainly what to change. `docling-core`, which the writer
+  imports directly, is now a declared dependency.
+- **Upgrading with install.sh:** stop the service, any server started with `start.sh`, and any writer first;
+  install.sh refuses while a program from the folder runs. Then run the new bundle's `install.sh` on the same
+  folder. It reuses the first install's choices and keeps `start.sh`, `env.sh` and `docrag.toml`.
+- **Upgrades are all or nothing.** The new reader, library and writer are staged, checked (checksums, and the
+  writer must report the reader's version) and switched over together. A failure, Ctrl-C, hang-up or kill at
+  any point leaves, or on the next run puts back, the whole previous version, before anything else is checked.
+  The install record changes with the programs, and kept files are written whole. One install.sh runs per folder.
+- **Folders and records:** it installs only into a new or empty folder, or one it made (never a copy), refuses
+  folders it can't list, paths with spaces or quotes, and damaged records, and checks the record again under
+  its lock. It refuses root and keeps files private (umask 027).
+- **Root steps for IT** come in one request in `IT-REQUEST.txt`, including the system unit's text and, for a
+  system service, a sudoers rule so you can start, stop and restart it (and so upgrade) yourself. `--check`
+  exits 1 while anything is missing or left for IT (a firewall step alone doesn't count), including a user
+  service manager, which `su` and `sudo -iu` don't start. A stopped first run prints the exact command to repeat.
+- **The services:** upgrades go ahead only when systemd confirms the service is stopped, a failed user-service
+  registration is reported, and another folder's `docrag.service` is never taken over. Mounts go in a systemd
+  drop-in, which upgrades keep.
+- **The writer wrapper and `start.sh`** run only from their own folder and need `env.sh`. The wrapper keeps a
+  configuration and temporary folder passed to it (so `docrag --config … ingest` limits and timeout cleanup
+  hold); `start.sh` always uses the folder's own settings. Uploads stay off unless `--allow-upload` is given.
+- **docmill installs** are for evaluation, and `--docmill` may name a new path on upgrades.
+- `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
+  writer's limits always match the reader's.
+- `/v1/health` reports `"ingest": true` only when this account may run the writer. On Windows, an
+  `ingest_command` named with its extension (`docrag-ingest.exe`) is now found on `PATH`.
+- **Known limits in 0.4.1:**
+  - `install.sh` is new: use it for fresh installs. Before upgrading a server with it, rehearse on a pilot host.
+    0.4.2 will fix the upgrade edge cases still open: a retry after an interrupted upgrade whose recorded
+    settings were edited by hand.
+  - An MCP `grep` over a very large number of matches builds every match before trimming the preview, so it can
+    use a lot of memory (about 220 MiB for a million matches). Narrow the pattern or paths. (Since 0.4.0.)
+  - `docrag ingest archive.zip --name notes.md` against a server stores the archive under that name instead of
+    unpacking it, as it does locally. Only matters with uploads on, which is off by default. (Since 0.4.0.)
+
+## 0.4.0
+
+2026-12-14
 
 Stop every 0.3.0 writer before upgrading. Never delete a live lock, even if an older
 writer suggests it. Back up the store and upgrade both programs together. See

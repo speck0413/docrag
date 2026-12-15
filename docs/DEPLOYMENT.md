@@ -11,7 +11,8 @@ Each GitHub release has three bundles:
 | `docrag-<ver>-linux-x86_64.tar.gz` (or `.tar.zst`) | any x86-64 Linux (static) | only through a docrag server |
 | `docrag-<ver>-windows-x86_64.zip` | Windows x86-64 | yes |
 
-Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, docs, the plugin, `docrag.toml` and the license.
+Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, `constraints.txt`, docs, the plugin,
+`docrag.toml` and the license. Both Linux bundles also hold `install.sh`.
 Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
@@ -28,7 +29,7 @@ toolchain, build the reader with the default features and the writer with the se
 libssl-dev`), and the server needs OpenSSL 3 at runtime (`libssl3`):
 
 ```bash
-git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.0
+git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.1
 cargo build --release --locked        # target/release/docrag, search included; downloads ONNX Runtime once
 uv sync --locked --extra search       # docrag-ingest with the embedding model, for docrag-ingest index
 sudo install -m 0755 target/release/docrag /usr/local/bin/docrag
@@ -60,13 +61,95 @@ python -m pip install -c constraints.txt python/*.whl
 On Windows, run only the second command with the exact wheel filename.
 For optional features, quote the exact wheel path with `[search]` or `[captions]` appended.
 
+### A server in your own folder, with the fewest root steps (Linux)
+
+The Linux bundles hold `install.sh`, which installs the server into a folder you own. Everything lives there
+and runs as you: the programs, the Python writer, the store, models, temporary files and the start script.
+Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT.
+`install.sh` is new in 0.4.1. Rehearse an upgrade on a pilot host (stop, re-run, start, add a document)
+before upgrading a production server with it.
+
+```bash
+tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
+./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing,
+                                     # and exits 1 while anything is missing or left for IT
+                                     # (a firewall step alone doesn't count: the port may be open already)
+./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
+# run it as the account that will run docrag, never with sudo
+```
+
+At most, IT runs these, all in one request:
+
+| needed for | command |
+|---|---|
+| Python 3.11 to 3.13, if none is installed (Rocky 9's `python3` is 3.9) | `sudo dnf install -y python3.12` |
+| the folder, if you can't create it | `sudo install -d -o you -g yourgroup -m 0750 /data/docrag` |
+| starting at boot, with the default `--service user` | `sudo loginctl enable-linger you` |
+| or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
+| other machines reaching it directly (`--host 0.0.0.0`) | `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload` |
+
+After IT has run them, run the same `./install.sh` command again, with the same options. Then add a first document with
+`/data/docrag/bin/docrag-ingest add handbook.pdf --vendor acme --tool widget --version 4`, which marks the store as
+yours, and start the service with `systemctl --user start docrag` (or `sudo systemctl start docrag`).
+
+- **What you can edit.** `start.sh` (address, port, flags), `env.sh` (environment, such as a proxy) and
+  `docrag.toml`. The service only runs `/usr/bin/bash /data/docrag/start.sh`, so edit freely and restart it;
+  SELinux needs no relabelling. Upgrades keep all three.
+- **The user service** (default) is yours to control with `systemctl --user` and logs to
+  `journalctl --user -u docrag`. Once lingering is on, it starts at boot. It needs a user service manager,
+  which `su` and `sudo -iu` don't start: log in as that account over SSH, or use `--service system`.
+- **Changing the unit** (for example to wait for another mount): use a drop-in, which upgrades keep, not the
+  unit file, which they rewrite. `systemctl --user edit docrag.service` (or `sudo systemctl edit docrag.service`),
+  then add `[Unit]` and `RequiresMountsFor=/the/store`.
+- **The system service** runs as you, never as root. `IT-REQUEST.txt` asks IT for a sudoers rule that lets you
+  start, stop and restart it without a password, which upgrades need; without it, each start goes through IT.
+- **Upgrading:** stop the service, any server started with `start.sh`, and any `docrag ingest` or `docrag-ingest`
+  runs (install.sh refuses while a program from the folder runs), extract
+  the new bundle, run its `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,
+  address, port, service, uploads) and refuses to change them; edit `start.sh` or `docrag.toml` instead.
+  Upgrade a docmill writer this way too: a plain `pip install -U` in its venv would add Docling and torch.
+  `pip check` in that venv lists Docling, torch and torchvision as missing; that is expected.
+- **Safety:** it refuses root, and the writer refuses to run without `env.sh` or from a copied folder. A
+  `DOCRAG_CONFIG` already set in your shell takes precedence over the one in `env.sh` (docrag passes each
+  job's configuration that way), so unset it, or point it at `/data/docrag/docrag.toml`, before running
+  `bin/docrag-ingest` by hand. An upgrade is all or nothing: the new reader, library and writer are staged
+  beside the old ones and switched over together, and a failure, Ctrl-C, hang-up or kill at any point leaves
+  (or, on the next run, puts back) the whole previous version. Registering the user service comes after that
+  switch-over; if it fails, the new version stays installed and install.sh says so. Only one install.sh runs
+  on a folder at a time. `start.sh` always uses the folder's own `env.sh`, never a `DOCRAG_CONFIG` or `TMPDIR`
+  from the shell that starts it. It installs only into a new or empty
+  folder, or one it made before (not a copy of one), and replaces only what it
+  owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
+- **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and
+  docrag has no logins, so anyone who can reach it could then add documents. Local `bin/docrag-ingest add`
+  works either way.
+- **docmill instead of Docling (experimental):** `--docmill /path/to/docmill` installs the writer without Docling or torch
+  (about 400 MB instead of 3 GB, and no Docling model downloads; building a search index still fetches
+  the small embedding model from huggingface.co once) and sets `converter = "docmill"` in `docrag.toml`.
+  docrag does not ship docmill; supply the executable yourself. If docmill moves, run install.sh again with
+  `--docmill` and the new path, and set `docmill_binary` in `docrag.toml` to match. Use it for evaluation only: it is not yet
+  supported for production, which waits for whole-corpus benchmark scores within 1% of Docling, and
+  re-converting a docmill store with Docling later can move citations.
+- **Options:** `--reader-only` installs only the reader (no Python, no uploads) for a store a writer keeps
+  elsewhere: point the paths in `docrag.toml` at it before starting, and if it is on another mount, add a
+  drop-in as above; `--host` and `--port` set
+  where it listens (default `127.0.0.1:8321`). Installing the writer downloads about 3 GB from PyPI and
+  download.pytorch.org, and the first conversion fetches models from huggingface.co. Behind a proxy, set
+  `HTTPS_PROXY` first and in `env.sh`. The writer uses the first of `python3.12`, `python3.13`, `python3.11` and `python3` on your `PATH` that is
+  3.11 to 3.13; if that
+  is one under your home folder (uv or pyenv), install.sh warns, because upgrading or removing it breaks the
+  writer. Where the system Python is 3.14 or later and no 3.11 to 3.13 package exists, that is the way:
+  `uv python install 3.13`, put it first on `PATH`, run install.sh, and keep that Python installed.
+
+The manual steps below do the same with root throughout.
+
 ### Rocky Linux 9 (and RHEL or Alma Linux 9)
 
 Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 from AppStream and use the glibc bundle:
 
 ```bash
 sudo dnf install -y python3.12
-tar -xzf docrag-0.4.0-linux-x86_64-glibc.tar.gz && cd docrag-0.4.0-linux-x86_64-glibc
+tar -xzf docrag-0.4.1-linux-x86_64-glibc.tar.gz && cd docrag-0.4.1-linux-x86_64-glibc
 sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
 sudo python3.12 -m venv /opt/venv
@@ -85,7 +168,7 @@ proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 ### Linux GPU installation
 
 Linux installs from the wheel or source require CPU builds of torch and torchvision, including on aarch64 where matching wheels may be unavailable. To use a GPU,
-start from the 0.4.0 source in a separate virtual environment. In a local copy of
+start from the 0.4.1 source in a separate virtual environment. In a local copy of
 `pyproject.toml`, remove the two Linux `+cpu` dependency lines and the PyTorch
 `[tool.uv.sources]` and `[[tool.uv.index]]` sections. Set `TORCH_INDEX` to the
 PyTorch wheel index for your GPU and driver, then install a matching pair.
@@ -146,7 +229,7 @@ archive_dir = "/srv/docrag/archive"
 docrag serve --host 0.0.0.0 --port 8321
 ```
 - **Python:** `docrag-ingest` must be on the server's `PATH`, or set `ingest_command = ["/opt/venv/bin/docrag-ingest"]`.
-  If it is missing, `/v1/health` reports `"ingest": false` and uploads get 503.
+  If it is missing, uploads get 503.
 
 ### Hardening
 
@@ -313,7 +396,10 @@ Check legacy histories before the first sync because old manifests lack Graph ID
 request logs from the proxy in front of it. `docrag-ingest` reports each upload's outcome in its JSON result.
 
 ## Health check
-`GET /v1/health` returns `{"ok": true, "ingest": <bool>, "search": <bool>}`.
+`GET /v1/health` returns `{"ok": true, "ingest": <bool>, "search": <bool>}`. `ingest` is true when the server
+accepts uploads: `allow_upload = true` and an `ingest_command` that is an executable file. It doesn't run the
+writer, so a writer whose own environment is broken still shows true; try one `docrag-ingest add` after setup. It is false on a new server, where uploads are off
+by default; local `docrag-ingest add` works either way.
 
 The `search` field reports index readiness. It can be false even with `search = true`
 if the index is missing, stale or incompatible with the server build.
@@ -469,14 +555,14 @@ Measure fresh CLI launches and repeated server queries separately on the target 
 with the production model and representative documents. Include the cost of hashing every
 document in scope, PDF conversion, network latency and the intended concurrency.
 
-## Operating 0.4.0
+## Operating 0.4
 
 Download `SHA256SUMS` and the bundle into the same folder. Verify before unpacking.
 On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` beside your bundle.
 On Windows run the following in PowerShell with the downloaded filename.
 
 ```powershell
-$file = 'docrag-0.4.0-windows-x86_64.zip'
+$file = 'docrag-0.4.1-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
@@ -557,9 +643,10 @@ command needs allow_upload. Run it on the writer host for GitHub imports.
 Docling remains the default. docmill is a separate project and docrag does not ship it.
 docmill has no public release yet, so there is no upstream link: get a build from its maintainers.
 Operators must build or obtain the **full** binary from the docmill project.
-The docmill converter is experimental and unsupported for production in 0.4.0.
+The docmill converter is experimental and not yet supported for production.
 Use a trusted full build with drawing support and embedded DoclingDocument JSON output on the writer host.
-The geometry-only build can miss drawings. Keep the normal Python dependencies installed.
+The geometry-only build can miss drawings. A writer installed with `install.sh --docmill` has no Docling or
+torch; any other writer keeps the normal Python dependencies.
 Set these global keys above any tables in `docrag.toml` on that host.
 
 ```toml
@@ -569,7 +656,7 @@ docmill_binary = "/opt/docmill/bin/docmill"
 
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
-DoclingDocument JSON. docrag 0.4.0 was tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
+DoclingDocument JSON. docrag 0.4.0 and 0.4.1 were tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`

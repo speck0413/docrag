@@ -1,11 +1,12 @@
 [project]
 name = "docrag-ingest"
-version = "0.4.0"
+version = "0.4.1"
 license = "MIT"
 description = "Ingestion pipeline for docrag: converts documents with Docling into the store the Rust docrag client reads"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "docling>=2.157.0",
+    "docling-core>=2.110.0",  # imported directly; a docmill-only writer needs it without Docling
     "torch==2.15.0+cpu; sys_platform == 'linux'",
     "torchvision==0.29.2+cpu; sys_platform == 'linux'",
     "pypdfium2",

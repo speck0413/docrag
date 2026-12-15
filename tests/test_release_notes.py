@@ -73,7 +73,7 @@ def test_release_history(tmp_path, env, heading):
         assert stamp == ("2026-12-12" if heading == "Unreleased" else "2026-12-10")
         assert body.strip() == "Tagged notes"
     else:
-        section = source.split(f"## {__version__}", 1)[1].split("## 0.3.0", 1)[0]
+        section = source.split(f"## {__version__}", 1)[1].split("\n## ", 1)[0]
         assert body.strip() == section.strip().partition("\n")[2].strip()
     bundled = tmp_path / "bundle.md"
     subprocess.run([sys.executable, REPO / "scripts/release_notes.py", __version__, "2026-12-12", bundled],

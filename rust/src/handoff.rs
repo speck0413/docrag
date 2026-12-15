@@ -39,22 +39,38 @@ pub enum Outcome {
     Failed(String, Vec<Value>),
 }
 
+// A writer counts only if it can be run: a file without execute permission would fail every ingest.
+fn runnable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        // Ask the OS whether this account may execute it: an execute bit for others only doesn't count.
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+        path.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 fn on_path(program: &str) -> bool {
     if program.contains('/') || program.contains('\\') {
-        return Path::new(program).is_file();
+        return runnable(Path::new(program));
     }
     let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or(".EXE;.CMD;.BAT".into())
-            .split(';')
-            .map(|e| e.to_lowercase())
+        // A name that already has an extension ("docrag-ingest.exe") is tried as given first.
+        let given = Path::new(program).extension().map(|_| String::new());
+        given
+            .into_iter()
+            .chain(std::env::var("PATHEXT").unwrap_or(".EXE;.CMD;.BAT".into()).split(';').map(|e| e.to_lowercase()))
             .collect()
     } else {
         vec![String::new()]
     };
     std::env::var_os("PATH")
         .map(|paths| {
-            std::env::split_paths(&paths).any(|d| exts.iter().any(|e| d.join(format!("{program}{e}")).is_file()))
+            std::env::split_paths(&paths).any(|d| exts.iter().any(|e| runnable(&d.join(format!("{program}{e}")))))
         })
         .unwrap_or(false)
 }

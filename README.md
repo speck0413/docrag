@@ -46,7 +46,8 @@ Download the bundle for your platform from the GitHub release. It contains the `
 `docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
 - **Linux with search** (`linux-x86_64-glibc`, `.tar.gz` or `.tar.zst`): for glibc 2.34 or later, such as Rocky,
   RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` beside `docrag`.
-  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#rocky-linux-9-and-rhel-or-alma-linux-9) has a Rocky Linux 9 install.
+  Both Linux bundles hold `install.sh`, which installs a server into a folder you own and lists the few root steps for IT; see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#a-server-in-your-own-folder-with-the-fewest-root-steps-linux).
 - **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search
   locally, but it can search through a docrag server.
 - **Windows** (`.zip`).
@@ -56,7 +57,7 @@ Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 On Windows, run these PowerShell commands in the download folder, adjusting the filename for the release.
 
 ```powershell
-$file = 'docrag-0.4.0-windows-x86_64.zip'
+$file = 'docrag-0.4.1-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
@@ -65,6 +66,7 @@ Put the binary on `PATH` so the Claude Code
 plugin can launch `docrag`. On machines that add documents, follow these steps.
 
 From the extracted bundle, run `python3 -m venv .venv` with Python 3.11 through 3.13 (for example `python3.13`, `python3.12` or `python3.11`).
+Where the system Python is 3.14 or later, install 3.13 with `uv python install 3.13` and use that.
 Activate it with `source .venv/bin/activate` on Linux or `.\.venv\Scripts\Activate.ps1` in PowerShell.
 
 On Linux x86-64, install the pinned CPU packages first. Both steps use the bundled

@@ -97,10 +97,12 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
   - **Rule:** don't tag a release that the verdict calls NOT READY for production.
 
 ## Roadmap (agreed direction, not yet built)
-- **One program:** merge back into a single `docrag` once conversion can run in Rust (docling.rs). Config picks
-  standalone (default), client or server. The 2026-12 evaluation found that docling.rs matches Python Docling on our
-  test PDF and on Office/HTML. It is young, though: about 5 months old, one main author, and frequent releases.
-  - **Pilot:** a `convert` cargo feature, with whole-corpus diffs against Python.
-  - **Switch** once scores match within 1% and the project has been stable for about 3 months.
-  - **Cost:** the converting build needs ONNX Runtime, so it is glibc/MSVC rather than MUSL.
+- **One program, converting with docmill:** merge back into a single `docrag` with no Python, using docmill
+  (ours) for conversion. docmill replaces the earlier docling.rs plan: it is owned by us, so there is no
+  outside-project stability wait. Config still picks standalone (default), client or server.
+  - **Now:** `install.sh --docmill` runs the Python writer without Docling or torch.
+  - **Gate for making docmill the default:** whole-corpus benchmark scores within 1% of Docling.
+  - **Then:** port the writer (publication and recovery, Markdown export from DoclingDocument JSON, archives,
+    index building, syncs) to Rust behind the same `docs/STORE_FORMAT.md`, with byte-identical Markdown so
+    citations do not move.
 - Tabled for later: granite-docling v2 on extracted figures, and captions by default.
