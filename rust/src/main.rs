@@ -10,6 +10,8 @@ mod search;
 mod server;
 mod store;
 mod original;
+#[allow(dead_code)] // the Rust writer is reached only through hidden commands until the switch
+mod writer;
 
 use base64::Engine as _;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
