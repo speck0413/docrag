@@ -2,24 +2,94 @@
 //! one-byte `LockFileEx` region at offset 0 on Windows (what `msvcrt.locking(LK_NBLCK, 1)` takes). The file is
 //! never deleted; the lock goes with the process.
 
-use super::Result;
-use std::fs::File;
+use super::{fs as wfs, Error, Result};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long a writer waits for another writer (Python `Lock(wait_s=600)`).
 pub const WRITER_WAIT: Duration = Duration::from_secs(600);
 
 /// A held lock. Dropping it releases the lock.
+#[derive(Debug)]
 pub struct Lock {
     file: File,
+}
+
+#[cfg(unix)]
+fn try_lock(file: &File) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: a valid open descriptor.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn try_lock(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    // SAFETY: a zeroed OVERLAPPED is offset 0; one byte, as msvcrt.locking takes it.
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        LockFileEx(file.as_raw_handle() as _, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &mut overlapped)
+    };
+    if ok != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(unix)]
+fn hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is writable for its length.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).split_whitespace().collect()
+}
+
+#[cfg(windows)]
+fn hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default().split_whitespace().collect()
 }
 
 impl Lock {
     /// Open (creating it and its parent folders) and lock `path`, waiting up to `wait`. Records
     /// ` host=<name> pid=<pid> time=<seconds>` in the file, as Python does.
     pub fn acquire(path: &Path, wait: Duration) -> Result<Lock> {
-        todo!("{} {wait:?}", path.display())
+        let up = wfs::parent(path);
+        fs::create_dir_all(&up)?;
+        if path.is_dir() {
+            return Err(Error::Invalid(format!(
+                "Legacy lock {}. Stop writers on all hosts before removing the directory.",
+                path.display()
+            )));
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(wfs::contained(&up, &name)?)?;
+        let deadline = Instant::now() + wait;
+        while try_lock(&file).is_err() {
+            if Instant::now() >= deadline {
+                let mut owner = Vec::new();
+                let _ = file.seek(SeekFrom::Start(1)).and_then(|_| file.read_to_end(&mut owner));
+                return Err(Error::Invalid(format!(
+                    "Busy lock {} {}. Check the writer and retry.",
+                    path.display(),
+                    String::from_utf8_lossy(&owner)
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(format!(" host={} pid={} time={time}", hostname(), std::process::id()).as_bytes())?;
+        file.flush()?;
+        Ok(Lock { file })
     }
 
     /// `md/.ingest.lock`, the writer lock that serialises every store mutation.
@@ -29,11 +99,37 @@ impl Lock {
 
     /// Lock an existing file without creating it or writing to it (a stage's `.lock` lease). `Ok(None)` when
     /// another process holds it.
-    pub fn probe(path: &Path) -> std::io::Result<Option<Lock>> {
-        todo!("{}", path.display())
+    pub fn probe(path: &Path) -> io::Result<Option<Lock>> {
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        Ok(try_lock(&file).ok().map(|()| Lock { file }))
     }
 
     pub fn file(&self) -> &File {
         &self.file
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_lock_waits_then_reports_the_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("md/.ingest.lock");
+        let held = Lock::acquire(&path, Duration::ZERO).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let rx = regex::Regex::new(r"^ host=\S* pid=\d+ time=[0-9.e+-]+$").unwrap();
+        assert!(rx.is_match(&text), "{text}");
+        let err = Lock::acquire(&path, Duration::from_millis(200)).unwrap_err().to_string();
+        assert!(err.starts_with(&format!("Busy lock {} host=", path.display())) && err.ends_with("Check the writer and retry."), "{err}");
+        assert!(Lock::probe(&path).unwrap().is_none());
+        drop(held);
+        assert!(Lock::probe(&path).unwrap().is_some());
+        let again = Lock::acquire(&path, Duration::ZERO).unwrap();
+        drop(again);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(Lock::acquire(&path, Duration::ZERO).unwrap_err().to_string().starts_with("Legacy lock"));
     }
 }
