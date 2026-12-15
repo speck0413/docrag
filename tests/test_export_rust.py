@@ -60,6 +60,8 @@ def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     assert "\n\nFigure 1 [pump] curve\n\n![fig_002 (p.1): Figure 1 \\[pump\\] curve](<a%20b_assets/fig_002.png>)\n" \
            "> [text in figure, read by OCR: P1 · flow m3/h]\n" in paged  # the caption without bold or hyperlink
     assert "1. First step\n2. Second step\n3. A plain note\n- A bullet" in paged  # mixed enumeration
+    # A footnote sits in the body before its table, but is written after it, plain and with its line break.
+    assert "| GND   |       0 |\n\nNote\\_1: at 25 °C\nmeasured\n\n" in paged and paged.count("Note\\_1") == 1
     assert "echo '<!-- page: 2 -->'" in paged and paged.count("<!-- page: 2 -->") == 2
     assert "## Figures\n\n![fig_001 (p.1)](<a%20b_assets/fig_001.png>)\n\n\n<!-- page: 2 -->" in paged  # furniture
     assert "fig_003" not in paged and not (stage / "a b_assets" / "fig_003.png").exists()  # 40 px: skipped

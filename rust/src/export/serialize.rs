@@ -1,8 +1,8 @@
 //! DoclingDocument JSON to Markdown, matching docling-core 2.110's `export_to_markdown` byte for byte.
 //!
-//! Copied from docmill 0.3.2 (`docmill/src/serialize.rs` and the `escape`/`fence`/`table` helpers in
-//! `docmill/src/lib.rs`), MIT License, Copyright (c) 2026 speck0413. docmill ports Docling's serializer
-//! (docling-core, MIT, Copyright (c) 2024 International Business Machines).
+//! Copied from docmill (workspace 0.3.3 source on main, 2026-12-14): `docmill/src/serialize.rs` and the
+//! `escape`/`fence`/`table` helpers in `docmill/src/lib.rs`. MIT License, Copyright (c) 2026 speck0413.
+//! docmill ports Docling's serializer (docling-core, MIT, Copyright (c) 2024 International Business Machines).
 //!
 //! Changes from docmill, kept small so they can go back upstream:
 //! - Only what docrag stores: placeholder pictures (with a caller-chosen placeholder), no plain text, no agent

@@ -1,8 +1,9 @@
 """Regenerate tests/fixtures/export/*.json, the small DoclingDocument graphs the Rust exporter is checked against.
 
 Each graph exercises parts of `ingest.py` `_export`: pages (one empty), picture placement in and out of the body
-tree, skipped small pictures, captions with formatting and a hyperlink, a list that mixes enumerated and plain
-items, OCR text children, a table, a code block holding a literal page marker, and text that needs escaping.
+tree, skipped small pictures, captions and footnotes with formatting, a hyperlink and line breaks, a list that mixes
+enumerated and plain items, OCR text children, a table, a code block holding a literal page marker, and text that
+needs escaping.
 `stations.json` is Docling's own graph of tests/fixtures/stations.pdf (needs Docling and its cached models).
 
     uv run python scripts/make_export_fixtures.py [--stations]
@@ -50,7 +51,10 @@ def paged() -> DoclingDocument:
     cells = [TableCell(text=t, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
                        end_col_offset_idx=c + 1, column_header=r == 0)
              for r, row in enumerate([["Pin", "Value"], ["VDD", "3.3"], ["GND", "0"]]) for c, t in enumerate(row)]
-    doc.add_table(data=TableData(num_rows=3, num_cols=2, table_cells=cells), prov=prov(3))
+    note = doc.add_text(DocItemLabel.FOOTNOTE, "Note_1: at 25 °C\nmeasured", prov=prov(3),
+                        formatting=Formatting(italic=True))  # in the body before its table
+    table = doc.add_table(data=TableData(num_rows=3, num_cols=2, table_cells=cells), prov=prov(3))
+    table.footnotes.append(note.get_ref())
     doc.add_picture(image=image(300, 100, (10, 10, 200)), prov=prov(3))
     doc.add_picture(image=image(100, 300, (10, 200, 200)))  # no page: goes before the first marker
     return doc
