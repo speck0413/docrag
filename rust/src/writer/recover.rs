@@ -1018,4 +1018,59 @@ mod tests {
         fs::write(free.join(".batch"), b"../../escape").unwrap();
         assert!(remove_stages(&roots.md, &BTreeSet::new()).unwrap_err().to_string().starts_with("Invalid stage owner"));
     }
+
+    #[test]
+    fn a_document_that_cannot_be_renamed_in_is_rolled_back() {
+        let (_tmp, roots) = store();
+        let plan = staged(&roots, "a.md", b"# A\n", b"A original");
+        let original = roots.raw.join(&plan.row.raw_path[4..]);
+        // The original goes through commit as a prepared temporary, as the publish stream hands it over.
+        let tmp = wfs::prepare_write(&original, Data::File(&original), &plan.row.raw_sha256).unwrap();
+        fs::remove_file(&original).unwrap_or_else(|_| {
+            wfs::set_mode(&original, 0o600).unwrap();
+            fs::remove_file(&original).unwrap()
+        });
+        fs::create_dir_all(roots.md.join(&plan.row.md_path).join("occupied")).unwrap();
+        let mut originals = vec![(tmp, original.clone())];
+        let err = journal::commit(&roots, std::slice::from_ref(&plan), &mut originals, None, None).unwrap_err();
+        assert!(matches!(err, Error::RenameFailed(..)), "{err}");
+        assert!(err.to_string().starts_with("Cannot publish docs/acme/widget/v1.0/a.md. Check the destination and retry."));
+        assert!(!roots.md.join(".pending.json").exists() && !roots.md.join(&plan.stage).exists());
+        assert!(!original.exists(), "the unpublished original is swept");
+        assert!(!roots.md.join(UNUSED_ORIGINALS).exists());
+        assert!(read_manifest(&roots.md.join("docs/acme/widget/v1.0/manifest.tsv"), true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_impossible_name_is_dropped_from_the_journal() {
+        let (_tmp, roots) = store();
+        let mut plan = staged(&roots, "a.md", b"# A\n", b"A original");
+        plan.row.md_path = format!("docs/acme/widget/v1.0/{}.md", "n".repeat(300));
+        let original = roots.raw.join(&plan.row.raw_path[4..]);
+        fs::write(roots.md.join(".pending.json"), encode(std::slice::from_ref(&plan))).unwrap();
+        recover(&roots, Recovery::default()).unwrap();
+        assert!(!roots.md.join(".pending.json").exists());
+        assert!(!original.exists() && !roots.md.join(UNUSED_ORIGINALS).exists());
+        // As in Python, the dropped plan's stage is left to the abandoned-stage cleanup.
+        assert_eq!(remove_stages(&roots.md, &BTreeSet::new()).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_plan_without_a_stage_rolls_back_only_when_the_old_text_proves_it() {
+        let (_tmp, roots) = store();
+        let first = staged(&roots, "a.md", b"# old\n", b"old original");
+        fs::write(roots.md.join(".pending.json"), encode(std::slice::from_ref(&first))).unwrap();
+        recover(&roots, Recovery::default()).unwrap();
+        let mut second = staged(&roots, "a.md", b"# new\n", b"new original");
+        second.old = Some(first.row.clone());
+        fs::remove_dir_all(roots.md.join(&second.stage)).unwrap();
+        fs::write(roots.md.join(".pending.json"), encode(std::slice::from_ref(&second))).unwrap();
+        recover(&roots, Recovery::default()).unwrap();
+        // The destination still holds the old, different text: nothing was published, so the plan is dropped.
+        assert!(!roots.md.join(".pending.json").exists());
+        let rows = read_manifest(&roots.md.join("docs/acme/widget/v1.0/manifest.tsv"), true).unwrap();
+        assert_eq!(rows.values().collect::<Vec<_>>(), vec![&first.row]);
+        assert!(!roots.raw.join(&second.row.raw_path[4..]).exists());
+        assert!(roots.raw.join(&first.row.raw_path[4..]).exists());
+    }
 }
