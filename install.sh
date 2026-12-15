@@ -86,10 +86,6 @@ settle() {  # finish or undo an earlier run's switch-over; only ever under the l
   if [ -e "$up/committed" ]; then mv "$up" "$folder/.upgrade.done"; rm -rf "$folder/.upgrade.done"
   elif [ -d "$up" ]; then restore; echo "An earlier install stopped part-way; put the previous version back."; fi
 }
-if [ "$check" = 0 ] && [ -f "$state" ] && { [ -e "$up" ] || [ -e "$folder/.upgrade.done" ]; }; then
-  take_lock
-  settle
-fi
 state_seen=$(cat "$state" 2>/dev/null || true)  # checked again under the lock, in case another run changed it
 if [ -f "$state" ]; then
   for key in folder mode host port service upload; do
@@ -125,6 +121,39 @@ elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder" | gr
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
+refuse_if_busy() {  # an upgrade (or settling one) needs nothing of this install running
+  [ -e "$folder/bin/docrag" ] || [ -e "$up" ] || return 0
+  if [ ! -d "${DOCRAG_SYSTEMD_RUN:-/run/systemd/system}" ]; then active=inactive  # not booted with systemd (a container): no service runs
+  elif [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
+  else active=$(systemctl is-active docrag.service 2>/dev/null) || true; fi
+  case "$active" in
+    inactive|failed) ;;  # only a confirmed stop counts
+    '') fail "Couldn't ask systemd whether the docrag service is running. Log in as $(id -un) over SSH (su and sudo -iu don't start a user service manager), then run install.sh again." ;;
+    *) fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
+  esac
+  # A program from the folder shows up by its command line, by the files it has mapped (the reader, libraries in
+  # the venv), or, when started with a relative path, by its command line and working folder together.
+  # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
+  busy=$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" /proc/[0-9]*/cmdline 2>/dev/null || true)  # -a: NUL-separated
+  [ -n "$busy" ] || busy=$(grep -lsF -e "$folder/venv/" -e "$folder/bin/" /proc/[0-9]*/maps 2>/dev/null || true)
+  if [ -z "$busy" ]; then
+    for proc in /proc/[0-9]*; do
+      mapfile -d '' words < "$proc/cmdline" 2>/dev/null || continue
+      case "${words[*]:-}" in *bin/docrag*|*venv/bin/*) ;; *) continue ;; esac
+      case "$(readlink "$proc/cwd" 2>/dev/null)" in "$folder"|"$folder"/*) busy=$proc; break ;; esac
+    done
+  fi
+  if [ -n "$busy" ]; then
+    fail "docrag from $folder is still running (a server started with start.sh, docrag ingest or docrag-ingest). Stop it or let it finish, then run install.sh again."
+  fi
+}
+# An upgrade that stopped part-way is settled once the record is known good (not damaged, not a copy), under the
+# lock and with nothing from the folder running, but before this version's own checks, which may refuse.
+if [ "$check" = 0 ] && [ -n "$state_seen" ] && { [ -e "$up" ] || [ -e "$folder/.upgrade.done" ]; }; then
+  take_lock
+  refuse_if_busy
+  settle
+fi
 case "$host" in ''|*[!A-Za-z0-9.:-]*) fail "--host must be an address such as 127.0.0.1 or 0.0.0.0, not '$host'." ;; esac
 case "$port" in ''|*[!0-9]*) fail "--port must be a number from 1024 to 65535, not '$port'." ;; esac
 [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "--port must be from 1024 to 65535 so no root is needed, not $port."
@@ -263,7 +292,7 @@ fi
 user_bus=1
 if [ "$service" = user ] && ! systemctl --user show-environment >/dev/null 2>&1; then
   user_bus=0
-  need "A user service manager for $me. Log in as $me over SSH or at the console (su and sudo -iu don't start one), or use --service system."
+  need "A user service manager for $me. Log in as $me over SSH or at the console (su and sudo -iu don't start one)$([ -n "$state_seen" ] && echo ', or install into a new folder with --service system' || echo ', or use --service system')."
 fi
 if [ "$service" = user ]; then
   if [ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" != yes ]; then
@@ -350,32 +379,8 @@ fi
 if [ -z "$state_seen" ] && [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running -e .docrag-install.tmp)" ]; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
-[ -z "$state_seen" ] || settle  # again under the lock: another run may have stopped since the first look
-if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may be running
-  if [ ! -d "${DOCRAG_SYSTEMD_RUN:-/run/systemd/system}" ]; then active=inactive  # not booted with systemd (a container): no service runs
-  elif [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
-  else active=$(systemctl is-active docrag.service 2>/dev/null) || true; fi
-  case "$active" in
-    inactive|failed) ;;  # only a confirmed stop counts
-    '') fail "Couldn't ask systemd whether the docrag service is running. Log in as $me over SSH (su and sudo -iu don't start a user service manager), then run install.sh again." ;;
-    *) fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
-  esac
-  # A program from the folder shows up by its command line, by the files it has mapped (the reader, libraries in
-  # the venv), or, when started with a relative path, by its command line and working folder together.
-  # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
-  busy=$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" /proc/[0-9]*/cmdline 2>/dev/null || true)  # -a: NUL-separated
-  [ -n "$busy" ] || busy=$(grep -lsF -e "$folder/venv/" -e "$folder/bin/" /proc/[0-9]*/maps 2>/dev/null || true)
-  if [ -z "$busy" ]; then
-    for proc in /proc/[0-9]*; do
-      mapfile -d '' words < "$proc/cmdline" 2>/dev/null || continue
-      case "${words[*]:-}" in *bin/docrag*|*venv/bin/*) ;; *) continue ;; esac
-      case "$(readlink "$proc/cwd" 2>/dev/null)" in "$folder"|"$folder"/*) busy=$proc; break ;; esac
-    done
-  fi
-  if [ -n "$busy" ]; then
-    fail "docrag from $folder is still running (a server started with start.sh, docrag ingest or docrag-ingest). Stop it or let it finish, then run install.sh again."
-  fi
-fi
+refuse_if_busy
+[ -z "$state_seen" ] || settle  # again under the lock, with nothing running: another run may have stopped since
 record=$(printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s' \
   "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload")
 write_record() { printf '%s\n' "$record" > "$state.tmp"; mv -f "$state.tmp" "$state"; }  # whole or not at all
@@ -388,9 +393,9 @@ for item in docs templates plugin; do  # share/ is replaced on every upgrade
 done
 
 keep() {  # write a file only if it isn't there, so later edits survive upgrades; whole or not at all
-  rm -f "$1.tmp"
+  rm -f "$1.install-sh-tmp"  # a name only install.sh uses
   if [ -e "$1" ]; then printf 'Kept your %s\n' "$1"
-  else cat > "$1.tmp"; chmod "$2" "$1.tmp"; mv "$1.tmp" "$1"; printf 'Wrote %s\n' "$1"; fi
+  else cat > "$1.install-sh-tmp"; chmod "$2" "$1.install-sh-tmp"; mv "$1.install-sh-tmp" "$1"; printf 'Wrote %s\n' "$1"; fi
 }
 
 keep "$folder/env.sh" 0600 <<EOF
@@ -426,10 +431,13 @@ ingest=; [ "$reader_only" = 1 ] || ingest="ingest_command = [\"$folder/bin/docra
 [ -z "$docmill" ] || ingest="$ingest
 converter = \"docmill\"
 docmill_binary = \"$docmill\""
+if [ "$glibc_bundle" = 0 ]; then search_line="search = false               # this build has no local search; the linux-x86_64-glibc bundle has it"
+elif [ "$reader_only" = 1 ]; then search_line="search = false               # true once the writer's host has built an index (docrag-ingest index)"
+else search_line="search = false               # true once you have built an index: bin/docrag-ingest index"; fi
 keep "$folder/docrag.toml" 0640 <<EOF
 # docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.
 $(printf '%-29s' "allow_upload = $upload")# true: anyone who can reach the server may add documents (no logins)
-$([ "$reader_only" = 1 ] && echo 'search = false               # true once the writer'"'"'s host has built an index (docrag-ingest index)' || echo 'search = false               # true once you have built an index: bin/docrag-ingest index')
+$search_line
 max_conversions = 4          # about 4 GB of RAM each
 $ingest
 
@@ -572,5 +580,5 @@ fi
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
 case "$host" in 0.0.0.0) local_host=127.0.0.1 ;; ::) local_host='[::1]' ;; *:*) local_host="[$host]" ;; *) local_host=$host ;; esac
 echo "    Check it:  curl http://$local_host:$port/v1/health"
-echo "  docrag is on PATH only after  . $folder/env.sh  (add it to your shell profile for the CLI and plugin)."
+echo "  For the CLI and plugin in your shell, add to your profile:  export PATH=\"$folder/bin:\$PATH\" DOCRAG_CONFIG=$folder/docrag.toml"
 echo "  To change the address, port or environment, edit $folder/start.sh or env.sh and run: $ctl restart docrag.service"

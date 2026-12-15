@@ -756,7 +756,7 @@ def test_kept_files_are_written_whole_and_recovery_comes_before_the_checks(tmp_p
     real = shutil.which("chmod")
     tools = tmp_path / "failing-chmod"
     tools.mkdir()
-    (tools / "chmod").write_text(f'#!/bin/sh\ncase "$2" in */start.sh.tmp) exit 1 ;; esac\nexec {real} "$@"\n')
+    (tools / "chmod").write_text(f'#!/bin/sh\ncase "$2" in */start.sh.install-sh-tmp) exit 1 ;; esac\nexec {real} "$@"\n')
     (tools / "chmod").chmod(0o755)
     r = run(b, ["--reader-only", "--service", "system", str(fresh)], {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"})
     assert r.returncode != 0 and not (fresh / "start.sh").exists()  # never a half-written start.sh
@@ -815,3 +815,34 @@ exec {real} "$@"
     r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
     assert r.returncode == 0, r.stderr
     assert "sudo tee /etc/sudoers.d/docrag" in (fresh / "IT-REQUEST.txt").read_text()
+
+
+def test_nothing_is_settled_before_the_record_is_trusted_and_the_service_stopped(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    (folder / ".upgrade" / "prev" / "venv").mkdir(parents=True)  # an older writer kept by a stopped upgrade
+
+    record = (folder / ".docrag-install").read_text()
+    (folder / ".docrag-install").write_text("")  # a damaged record: refuse, and touch nothing
+    r = run(b, [str(folder)], path_env)
+    assert r.returncode == 1 and "is damaged" in r.stderr and marker.exists() and (folder / ".upgrade").exists()
+    (folder / ".docrag-install").write_text(record)
+
+    copy = tmp_path / "copy"  # a copy of the install: refuse, and touch nothing in it
+    shutil.copytree(folder, copy, symlinks=True)
+    (copy / ".upgrade.done").mkdir()
+    r = run(b, [str(copy)], path_env)
+    assert r.returncode == 1 and "is a copy" in r.stderr
+    assert (copy / ".upgrade.done").exists() and (copy / ".upgrade").exists() and (copy / "venv" / "working").exists()
+
+    tools = tmp_path / "running-systemd-bin"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *is-active*) echo active ;; esac\nexit 0\n')
+    (tools / "systemctl").chmod(0o755)
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode == 1 and "service is active" in r.stderr
+    assert marker.exists() and (folder / ".upgrade" / "prev" / "venv").exists()  # nothing swapped under it
+
+    r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})  # once stopped, the old writer comes back
+    assert "An earlier install stopped part-way" in r.stdout and not (folder / ".upgrade").exists()

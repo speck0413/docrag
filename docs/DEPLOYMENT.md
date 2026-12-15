@@ -66,6 +66,8 @@ For optional features, quote the exact wheel path with `[search]` or `[captions]
 The Linux bundles hold `install.sh`, which installs the server into a folder you own. Everything lives there
 and runs as you: the programs, the Python writer, the store, models, temporary files and the start script.
 Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT.
+`install.sh` is new in 0.4.1. Rehearse an upgrade on a pilot host (stop, re-run, start, add a document)
+before upgrading a production server with it.
 
 ```bash
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
