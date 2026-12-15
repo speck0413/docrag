@@ -40,7 +40,7 @@ def both(tmp_path: Path, name: str, ocr_words: bool, md_name: str = "sub/a b.md.
 
 
 @pytest.mark.parametrize("ocr_words", [False, True])
-@pytest.mark.parametrize("name", ["paged", "flat", "stations"])
+@pytest.mark.parametrize("name", ["paged", "flat", "lists", "stations"])
 def test_rust_export_matches_python(tmp_path, monkeypatch, name, ocr_words):
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
     py, rs, py_stage, rs_stage = both(tmp_path, name, ocr_words)
@@ -68,6 +68,11 @@ def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     flat, _, _, _ = both(tmp_path / "flat", "flat", False)
     assert "\n\nDiagram one\nwith\\_two lines\n\n" in flat and "- a) a) lettered\n2. unmarked\n" in flat
     assert flat.endswith("\n\n## Figures\n\n![fig_002](<a%20b_assets/fig_002.png>)\n")
+    # Blocks inside a list item: indented to the item's content column, with a blank line before the next item.
+    lists, _, _, _ = both(tmp_path / "lists", "lists", False)
+    assert "- Start the pool:\n\n  ```\n  SQL> execute start_pool;\n    indented\n  ```\n\n- A plain item\n" in lists
+    assert "\n  - sub one\n  - sub two\n\n    ```\n    deep code\n    ```\n\n  A closing paragraph  \n" in lists
+    assert "10. Tenth\n\n    ```\n    ten\n    ```\n\n- b) Lettered\n\n  Lettered body.\n\n3. \n   ```\n" in lists
 
 
 def test_rust_zst_matches_the_store(tmp_path):

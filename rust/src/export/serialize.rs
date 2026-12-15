@@ -14,6 +14,9 @@
 //! - Fix: captions and footnotes of a table, picture or code item are written only with that item and without
 //!   their own formatting or hyperlink, as docling-core's `serialize_captions` and `serialize_footnotes` do
 //!   (docling-core skips them where they sit in the body tree).
+//! - Fix: blocks inside a list item (code, a table, a paragraph, a sub-list next to them) are written after the
+//!   item's text, indented to its content column with blank lines around them, as docling-core's
+//!   `_serialize_list_continuations` does, instead of flush left.
 use serde_json::Value as V;
 use std::collections::{BTreeMap, HashSet};
 
@@ -110,6 +113,18 @@ fn fence(s: &str, min: usize) -> String {
 }
 // The pinned tabulate counts Unicode scalars (including format controls).
 // Use Python-style digit separators for alignment only. Never reformat a value.
+/// Python's `textwrap.indent`: prefix every line that is not only whitespace.
+fn indent(text: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.chars().any(|c| !super::py_space(c)) {
+            out.push_str(prefix)
+        }
+        out.push_str(line)
+    }
+    out
+}
+
 fn numeric(s: &str) -> bool {
     let bytes = s.as_bytes();
     for (i, &b) in bytes.iter().enumerate() {
@@ -201,6 +216,8 @@ struct Writer<'a> {
     seen: HashSet<&'a str>,
     /// Captions and footnotes of any item reachable from the body (docling-core `_captions_of_some_item`).
     attached: HashSet<&'a str>,
+    /// The last list item written had blocks after its text: docling-core leaves a blank line before the next item.
+    gap: bool,
 }
 impl<'a> Writer<'a> {
     fn resolve(&self, r: &V) -> Option<&'a V> {
@@ -303,8 +320,6 @@ impl<'a> Writer<'a> {
         } else {
             None
         };
-        let in_item = owner.is_some_and(|p| p["label"] == "list_item");
-        let before = if in_item && before == "\n" { "\n\n" } else { before };
         let start = out.text.len();
         let sep = |out: &Render| {
             if out.text.len() == start {
@@ -375,6 +390,7 @@ impl<'a> Writer<'a> {
             let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
             value = format!("{} {}", "#".repeat(k), value.replace("  \n", " "))
         }
+        let consumed = children.len() < array(&n["children"]).len();
         if label == "list_item" {
             let marker = string(&n["marker"]);
             let m = if matches!(marker, "-" | "+" | "*")
@@ -389,19 +405,41 @@ impl<'a> Writer<'a> {
                 "-".into()
             };
             let pad = "    ".repeat(level);
+            // docling-core `_serialize_list_continuations`: unless every child is a list, all children are blocks
+            // written after the text at the content column (the first marker's width plus one).
+            let blocks = children.iter().filter_map(|r| self.resolve(r)).any(|c| {
+                !matches!(string(&c["label"]), "list" | "ordered_list") && !self.seen.contains(string(&c["self_ref"]))
+            });
+            if blocks {
+                let column = " ".repeat(m.split(' ').next().unwrap_or("").len() + 1);
+                let kids: Vec<&V> = children.iter().filter_map(|r| self.resolve(r)).collect();
+                let parts: Vec<String> = kids
+                    .into_iter()
+                    .map(|c| self.detached(c, depth + 1, false, 0))
+                    .filter(|t| !t.is_empty())
+                    .map(|t| indent(&t, &column))
+                    .collect();
+                self.gap = false;
+                let first_sep = if string(&n["text"]).is_empty() && !consumed { "\n" } else { "\n\n" };
+                let item = format!("{m} {value}{first_sep}{}", parts.join("\n\n"));
+                out.emit(sep(out), &indent(&item, &pad), page);
+                self.gap = true;
+                return;
+            }
             let empty_parent = owner.is_some_and(|p| {
                 p["children"][0]["$ref"] == n["self_ref"] && self.resolve(&p["parent"]).is_some_and(|g| g["label"] == "list")
             });
             let first = if empty_parent && level > 0 { format!("{}-   ", "    ".repeat(level - 1)) } else { pad.clone() };
             value = format!("{first}{m} {}", value.replace('\n', &format!("\n{pad}")))
-        } else if !value.is_empty() && owner.is_some_and(|p| p["label"] == "list" || in_item) {
-            let pad = " ".repeat(level * 4 + usize::from(in_item) * 2);
+        } else if !value.is_empty() && owner.is_some_and(|p| p["label"] == "list") {
+            let pad = " ".repeat(level * 4);
             value = format!("{pad}{}", value.replace('\n', &format!("\n{pad}")))
         }
         if !value.is_empty() {
             out.emit(sep(out), &value, page);
         }
         let trailing = if label == "code" { array(&n["captions"]) } else { &[] };
+        let list = matches!(label, "list" | "ordered_list");
         for (r, role) in array(&n["footnotes"])
             .iter()
             .chain(trailing)
@@ -410,8 +448,13 @@ impl<'a> Writer<'a> {
         {
             if let Some(child) = self.resolve(r) {
                 let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
-                self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, sep(out), role, out)
+                let gap = std::mem::take(&mut self.gap) && list && out.text.len() != start;
+                let before = if gap { "\n\n" } else { sep(out) };
+                self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, before, role, out)
             }
+        }
+        if list {
+            self.gap = false
         }
     }
 }
@@ -443,6 +486,7 @@ fn render(doc: &V, placeholder: &str, by_page: bool) -> Render {
         placeholder,
         seen: HashSet::new(),
         attached,
+        gap: false,
         office: mime.contains("presentationml") || mime.contains("spreadsheetml"),
         part_number: 0,
     }

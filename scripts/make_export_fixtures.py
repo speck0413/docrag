@@ -2,8 +2,8 @@
 
 Each graph exercises parts of `ingest.py` `_export`: pages (one empty), picture placement in and out of the body
 tree, skipped small pictures, captions and footnotes with formatting, a hyperlink and line breaks, a list that mixes
-enumerated and plain items, OCR text children, a table, a code block holding a literal page marker, and text that
-needs escaping.
+enumerated and plain items, OCR text children, a table, a code block holding a literal page marker, text that needs
+escaping, and list items holding blocks.
 `stations.json` is Docling's own graph of tests/fixtures/stations.pdf (needs Docling and its cached models).
 
     uv run python scripts/make_export_fixtures.py [--stations]
@@ -73,6 +73,40 @@ def flat() -> DoclingDocument:
     return doc
 
 
+def lists() -> DoclingDocument:
+    """List items that hold blocks (code, a table, a paragraph, a sub-list), as docmill makes from HTML."""
+    doc = DoclingDocument(name="lists")
+    doc.add_text(DocItemLabel.TEXT, "Steps:")
+    outer = doc.add_group(label=GroupLabel.LIST)
+    first = doc.add_list_item("Start the pool:", enumerated=False, marker="", parent=outer)
+    doc.add_code("SQL> execute start_pool;\n  indented", parent=first)
+    doc.add_list_item("A plain item", enumerated=False, marker="", parent=outer)
+    rich = doc.add_list_item("", enumerated=False, marker="", parent=outer)
+    run = doc.add_group(label=GroupLabel.INLINE, parent=rich)
+    doc.add_text(DocItemLabel.TEXT, "Use ", parent=run)
+    doc.add_code("x_y", parent=run)
+    doc.add_text(DocItemLabel.TEXT, " then:", parent=run)
+    cells = [TableCell(text=t, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                       end_col_offset_idx=c + 1, column_header=r == 0)
+             for r, row in enumerate([["Flag", "Use"], ["-v", "verbose"]]) for c, t in enumerate(row)]
+    doc.add_table(data=TableData(num_rows=2, num_cols=2, table_cells=cells), parent=rich)
+    sub = doc.add_group(label=GroupLabel.LIST, parent=rich)
+    doc.add_list_item("sub one", enumerated=False, marker="", parent=sub)
+    deep = doc.add_list_item("sub two", enumerated=False, marker="", parent=sub)
+    doc.add_code("deep code", parent=deep)
+    doc.add_text(DocItemLabel.TEXT, "A closing paragraph\nover two lines.", parent=rich)
+    doc.add_list_item("Last item", enumerated=False, marker="", parent=outer)
+    numbered = doc.add_group(label=GroupLabel.LIST)
+    ten = doc.add_list_item("Tenth", enumerated=True, marker="10.", parent=numbered)
+    doc.add_code("ten", parent=ten)
+    lettered = doc.add_list_item("Lettered", enumerated=True, marker="b)", parent=numbered)
+    doc.add_text(DocItemLabel.TEXT, "Lettered body.", parent=lettered)
+    empty = doc.add_list_item("", enumerated=True, marker="", parent=numbered)
+    doc.add_code("only a block", parent=empty)
+    doc.add_text(DocItemLabel.TEXT, "After the lists.")
+    return doc
+
+
 def stations() -> DoclingDocument:
     sys.path.insert(0, str(OUT.parents[2] / "src"))
     from docrag_ingest import ingest
@@ -82,7 +116,7 @@ def stations() -> DoclingDocument:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    docs = {"paged": paged, "flat": flat}
+    docs = {"paged": paged, "flat": flat, "lists": lists}
     if "--stations" in sys.argv:
         docs["stations"] = stations
     for name, make in docs.items():
