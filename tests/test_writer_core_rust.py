@@ -385,7 +385,7 @@ def test_stage_cleanup_matches_python(tmp_path: Path, env: dict) -> None:
         removed = store.clean_stages(copy / "md", copy / "raw")
     result = rust("clean-stages", base, env)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {"removed": removed}
+    assert removed == 10 and json.loads(result.stdout) == {"removed": removed}  # 3 stages, 3 temporaries, 4 folders
     assert tree(base) == tree(copy)
     assert (version / ".not-a-stage").is_dir() and (base / "raw/docs/acme/widget/keep-me").is_dir()
 
@@ -430,3 +430,50 @@ def test_a_rust_writer_waits_for_a_python_publication(tmp_path: Path, env: dict)
     finally:
         lock.__exit__()
     assert writer.wait(timeout=60) == 0, writer.stderr.read()
+
+
+def test_rust_finishes_python_publications_with_figures(tmp_path: Path, env: dict, monkeypatch) -> None:
+    base = tmp_path / "s"
+    (base / "md").mkdir(parents=True)
+
+    def converter(figures: dict[str, bytes]):
+        def convert(stage: Path, md_name: str):
+            assets = stage / (store.assets_stem(md_name) + "_assets")
+            assets.mkdir()
+            for name, data in figures.items():
+                (assets / name).write_bytes(data)
+            return "# Report\n" + "".join(f"![]({assets.name}/{n})\n" for n in figures), "fake-1"
+        return convert
+
+    def add(data: bytes, figures: dict[str, bytes], **opts):
+        o = store.replace(OPTS, **opts)
+        with store.archive_directory(base / "archive"):
+            return store.ingest_file(base / "md", base / "raw", "r.pdf", data, o, converter(figures))
+
+    first = add(b"%PDF one", {"fig_001.png": b"one", "fig_002.png": b"two"})
+    assets = base / "md/docs/acme/widget/v1.0/r_assets"
+    assert sorted(p.name for p in assets.iterdir()) == ["fig_001.png", "fig_002.png"]
+    with monkeypatch.context() as patch:
+        crash_after_journal(patch)
+        with pytest.raises(Crash):
+            add(b"%PDF two", {"fig_001.png": b"new"}, replace=True)
+    plan = json.loads((base / "md/.pending.json").read_bytes())
+    assert plan["figures"] and plan["had_assets"] and plan["figure_set"]
+    done = rust("recover", base, env)
+    assert done.returncode == 0, done.stderr
+    assert {p.name: p.read_bytes() for p in assets.iterdir()} == {"fig_001.png": b"new"}
+    row = store.load_all_manifests(base / "md")[first["path"]]
+    assert store.read_text_maybe_zst(base / "md" / row.md_path, row).startswith("# Report\n")
+    assert row.raw_sha256 == store.sha256_hex(b"%PDF two") and not list((base / "md").rglob(".ingest-stage.*"))
+
+    # A stage whose figures changed after journalling is never published: the plan stays journalled.
+    with monkeypatch.context() as patch:
+        crash_after_journal(patch)
+        with pytest.raises(Crash):
+            add(b"%PDF three", {"fig_001.png": b"third"}, replace=True)
+    plan = json.loads((base / "md/.pending.json").read_bytes())
+    (base / "md" / plan["stage"] / "r_assets/fig_001.png").write_bytes(b"tampered")
+    kept = rust("recover", base, env)
+    assert kept.returncode == 1 and "remains journalled" in kept.stderr
+    assert {p.name: p.read_bytes() for p in assets.iterdir()} == {"fig_001.png": b"new"}
+    assert (base / "md/.pending.json").exists()
