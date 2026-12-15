@@ -477,3 +477,66 @@ def test_rust_finishes_python_publications_with_figures(tmp_path: Path, env: dic
     assert kept.returncode == 1 and "remains journalled" in kept.stderr
     assert {p.name: p.read_bytes() for p in assets.iterdir()} == {"fig_001.png": b"new"}
     assert (base / "md/.pending.json").exists()
+
+
+def _lose_stage(base: Path, plan: dict) -> None:
+    shutil.rmtree(base / "md" / plan["stage"])
+
+
+def _publish_then_lose_stage(base: Path, plan: dict) -> None:
+    dest = base / "md" / plan["row"]["md_path"]
+    os.replace(base / "md" / plan["stage"] / ".doc", dest)
+    shutil.rmtree(base / "md" / plan["stage"])
+
+
+def _tamper_markdown(base: Path, plan: dict) -> None:
+    import zstandard
+
+    (base / "md" / plan["stage"] / ".doc").write_bytes(zstandard.ZstdCompressor().compress(b"# tampered\n"))
+
+
+def _lose_original(base: Path, plan: dict) -> None:
+    original = base / plan["row"]["raw_path"]
+    original.chmod(0o600)
+    original.unlink()
+
+
+def _occupy_destination(base: Path, plan: dict) -> None:
+    if plan["old"]:
+        pytest.skip("a replacement's destination holds the old document")
+    (base / "md" / plan["row"]["md_path"] / "occupied").mkdir(parents=True)
+
+
+def _impossible_name(base: Path, plan: dict) -> None:
+    pending = base / "md/.pending.json"
+    plan["row"]["md_path"] = "docs/acme/widget/v1.0/" + "n" * 300 + ".md.zst"
+    plan["old"] = None
+    pending.write_text(json.dumps(plan))
+
+
+@pytest.mark.parametrize("fault", [None, _lose_stage, _publish_then_lose_stage, _tamper_markdown, _lose_original,
+                                   _occupy_destination, _impossible_name])
+@pytest.mark.parametrize("replace", [False, True])
+def test_rust_and_python_replay_faults_alike(tmp_path: Path, env: dict, monkeypatch, fault, replace) -> None:
+    """The same damaged journal, replayed by each writer, ends in the same store and the same success or failure."""
+    base = tmp_path / "rs"
+    (base / "md").mkdir(parents=True)
+    python_add(base, "a.md", b"# A\nold\n")
+    with monkeypatch.context() as patch:
+        crash_after_journal(patch)
+        with pytest.raises(Crash):
+            python_add(base, "a.md" if replace else "b.md", b"# A\nnew\n", replace=replace)
+    plan = json.loads((base / "md/.pending.json").read_bytes())
+    if fault:
+        fault(base, plan)
+    copy = tmp_path / "py"
+    shutil.copytree(base, copy, symlinks=True)
+    try:
+        with store.archive_directory(copy / "archive"):
+            store.recover_add(copy / "md", copy / "raw")
+        python_ok = True
+    except (ValueError, OSError):
+        python_ok = False
+    result = rust("recover", base, env)
+    assert (result.returncode == 0) == python_ok, result.stderr
+    assert tree(base) == tree(copy)
