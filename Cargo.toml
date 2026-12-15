@@ -1,6 +1,6 @@
 [package]
 name = "docrag"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 license = "MIT"
 description = "Documentation store for AI agents: grep, read, figures, citations and semantic search over local folders and docrag servers"

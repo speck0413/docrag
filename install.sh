@@ -395,7 +395,10 @@ record=$(printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nu
 write_record() { printf '%s\n' "$record" > "$state.tmp"; mv -f "$state.tmp" "$state"; }  # whole or not at all
 # A first install writes its record now, so a retry knows the folder; an upgrade changes it with the programs.
 [ -n "$state_seen" ] || write_record
-mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
+mkdir -p "$folder/bin" "$folder/share" "$folder/cache"
+# Only a first run makes room for its store (init makes the folders in it). A later run never recreates store
+# folders, which could hide an unmounted disk.
+[ -n "$state_seen" ] || [ "$reader_only" = 1 ] || mkdir -p "$folder/store"
 mkdir -p "$folder/tmp" && chmod 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
   [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -R "$bundle/$item" "$folder/share/$item"; }
@@ -551,6 +554,19 @@ trap - ERR INT TERM HUP
 # One rename takes the whole transaction out of reach of recovery before anything in it is deleted.
 mv "$up" "$folder/.upgrade.done"
 rm -rf "$folder/.upgrade.done" "$folder/tmp/requirements.txt"
+# The first run has the writer create the folder's own store, so the service starts before the first document.
+# A later run never creates one, because only the person at the machine can tell a store that was never made
+# (a first install that stopped early) from one whose disk is not mounted. It prints the command instead.
+store_problem=''
+init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag-ingest' --config '$folder/docrag.toml' init"
+if [ "$reader_only" = 0 ] && [ -z "$state_seen" ]; then
+  if ! out=$(env -u DOCRAG_CONFIG "$folder/bin/docrag-ingest" init --md "$folder/store/md" --raw "$folder/store/raw" \
+      --archive "$folder/store/archive" 2>&1 >/dev/null); then
+    store_problem="Creating the store in $folder/store failed: ${out##*$'\n'} Fix that, then run: $init_cmd"
+  fi
+elif [ "$reader_only" = 0 ] && [ ! -e "$folder/store/md/.docrag-owner" ] && grep -q '^md_dir = "store/md"' "$folder/docrag.toml"; then
+  store_problem="$folder/store/md holds no docrag store. If the store's disk isn't mounted, mount it and run install.sh again. Only if this is a new store (a first install that stopped early, or a 0.4.1 install with no documents yet), create it with: $init_cmd"
+fi
 unit_text > "$unit"
 if [ "$service" = user ] && [ "$user_bus" = 1 ]; then
   if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
@@ -574,8 +590,9 @@ report
 echo
 echo "Next:"
 [ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT."
-if [ "$reader_only" = 0 ] && [ -z "$(ls -A "$folder/store/md" 2>/dev/null)" ]; then
-  echo "  - Add a first document; this marks the store as yours:"
+[ -z "$store_problem" ] || echo "  - $store_problem"
+if [ "$reader_only" = 0 ] && [ -e "$folder/store/md/.docrag-owner" ] && [ -z "$(ls "$folder/store/md" 2>/dev/null)" ]; then
+  echo "  - Add documents (the service also starts on the empty store):"
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
 elif [ "$reader_only" = 1 ]; then
   echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
@@ -584,8 +601,8 @@ elif [ "$reader_only" = 1 ]; then
 fi
 if [ ${#missing[@]} -gt 0 ]; then
   echo "  - Fix what is listed under Missing, then run install.sh again before starting the service."
-  exit 1
 fi
+[ ${#missing[@]} -eq 0 ] && [ -z "$store_problem" ] || exit 1
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
 case "$host" in 0.0.0.0) local_host=127.0.0.1 ;; ::) local_host='[::1]' ;; *:*) local_host="[$host]" ;; *) local_host=$host ;; esac
 echo "    Check it:  curl http://$local_host:$port/v1/health"

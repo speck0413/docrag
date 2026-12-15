@@ -488,6 +488,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Replace a version that exists with different content (the old original is archived)")
     _common(p, needs_version=True)
 
+    p = sub.add_parser("init", help="Create an empty store (or confirm an existing one), so a server can start before the first document")
+    p.add_argument("--md", help="Override md_dir in the selected store")
+    p.add_argument("--raw", help="Override raw_dir in the selected store")
+
     p = sub.add_parser("clean-stages", help="Remove abandoned stages only after stopping all writers on every host")
     p.add_argument("--md", help="Override md_dir in the selected store")
     p.add_argument("--raw", help="Override raw_dir in the selected store")
@@ -584,10 +588,10 @@ def _run(args, configs, flush=None, output=None):
     cfg = _load_config(configs[0] if configs else None)
     md, raw, archive = _store_paths(cfg, args.md, args.raw, args.archive)
     with store.archive_directory(archive):
-        return _execute(args, cfg, md, raw, flush, output)
+        return _execute(args, cfg, md, raw, flush, output, archive)
 
 
-def _execute(args, cfg, md, raw, flush, output):
+def _execute(args, cfg, md, raw, flush, output, archive=None):
     categories = cfg.get("categories", store.CATEGORIES)
     if hasattr(args, "category") and args.category not in categories:
         raise ValueError(f"Unknown category '{args.category}'. Configured categories: {', '.join(categories) or 'none'}. "
@@ -603,6 +607,11 @@ def _execute(args, cfg, md, raw, flush, output):
             store.recover(md.resolve(), raw.resolve())
         rebuilt, fresh = search.index_store(md)
         _emit({"indexed": rebuilt, "up_to_date": fresh})
+        return 0
+
+    if args.cmd == "init":
+        store.init_store(md, raw, archive)
+        _emit({"store": str(md.resolve())}, output)
         return 0
 
     if args.cmd == "clean-stages":

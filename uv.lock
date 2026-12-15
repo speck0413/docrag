@@ -403,7 +403,7 @@ standard = [
 
 [[package]]
 name = "docrag-ingest"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "docling" },

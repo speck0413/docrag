@@ -1,8 +1,35 @@
 # Changelog
 
+## 0.4.2
+
+2026-12-15
+
+Markdown output is unchanged from 0.4.0, so the 0.4.0 benchmark stands. The store format is unchanged too: `init`
+writes the same markers as a first `add`.
+
+- **A new server starts on an empty store.** `docrag-ingest init` creates an empty store (or confirms an
+  existing one), with the same format and ownership markers the first `add` writes. The server still refuses a
+  folder with no store, such as an unmounted share, and now says to run `docrag-ingest init` on the machine
+  that writes the store.
+- **`init` only makes new stores.** It refuses a folder that already holds other files (hidden ones included;
+  on a new disk use a folder inside it, not its top level), a link to a missing folder, and a missing parent
+  folder. It cannot tell an empty mount point from a new folder, so check that a share is mounted before
+  running it.
+- **`install.sh` creates the store on its first run only,** so the service starts before the first document. A
+  later run never creates store folders or a store, because only the person at the machine can tell a store
+  that was never made from one whose disk is not mounted. It exits 1 and prints the exact command to create
+  it, for a first install that stopped early or a 0.4.1 install with no documents yet.
+- **Search on a new store** says it has no documents yet, until the first one is added and indexed. It never
+  answers with a silent empty result.
+- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases. Also:
+  - `init` in an unmarked folder that holds a hand-made `.claim.json` or `.ingest.lock` with unusual contents can
+    replace those files (only under an injected disk error, for the lock). Run `init` on new, empty folders.
+  - On a new server with search on and no documents, `/v1/search` answers HTTP 500 with "no documents yet", and a
+    federated search with a new, empty member reports partial results.
+
 ## 0.4.1
 
-Unreleased
+2026-12-15
 
 Markdown output, the store format and search are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
 
@@ -42,8 +69,8 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   `ingest_command` named with its extension (`docrag-ingest.exe`) is now found on `PATH`.
 - **Known limits in 0.4.1:**
   - `install.sh` is new: use it for fresh installs. Before upgrading a server with it, rehearse on a pilot host.
-    0.4.2 will fix the upgrade edge cases still open: a retry after an interrupted upgrade whose recorded
-    settings were edited by hand.
+    A later patch will fix the upgrade edge cases still open: a retry after an interrupted upgrade whose
+    recorded settings were edited by hand. (Still open in 0.4.2.)
   - An MCP `grep` over a very large number of matches builds every match before trimming the preview, so it can
     use a lot of memory (about 220 MiB for a million matches). Narrow the pattern or paths. (Since 0.4.0.)
   - `docrag ingest archive.zip --name notes.md` against a server stores the archive under that name instead of

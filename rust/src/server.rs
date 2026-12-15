@@ -180,7 +180,7 @@ pub fn run(mut cfg: ServerCfg, host: &str, port: u16) -> Result<(), String> {
             None
         }
         Some(store::StoreIdentity::Legacy(metadata)) => Some(metadata),
-        None => return Err(format!("Cannot identify a store at md_dir {}. Check the mount and configuration. For a new store, run docrag-ingest add first.", cfg.md.display())),
+        None => return Err(format!("Cannot identify a store at md_dir {}. Check the mount and configuration. For a new store, run docrag-ingest init on the machine that writes it.", cfg.md.display())),
     };
     let addr = format!("{host}:{port}");
     if cfg.allow_upload {

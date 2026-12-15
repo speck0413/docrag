@@ -3,7 +3,7 @@
 
 import os
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 # ONNX Runtime (search embeddings, OCR) sends usage telemetry to Microsoft unless this is set. docrag makes no
 # network calls of its own beyond the sources an operator names, so keep it off unless the operator chose otherwise.

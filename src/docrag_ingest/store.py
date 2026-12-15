@@ -766,6 +766,9 @@ class Lock:
         self.file.close()
 
 
+FORMAT = b"0.4.0\n"  # md/.docrag-format
+
+
 def check_format(md_root: Path) -> None:
     """Called under the persistent writer lock before any store mutation."""
     marker = contained(md_root, ".docrag-format")
@@ -773,9 +776,9 @@ def check_format(md_root: Path) -> None:
         version = marker.read_bytes()
     except FileNotFoundError as exc:
         _confirmed_missing(marker, exc)  # never write the marker over one a share misreported
-        atomic_write(marker, b"0.4.0\n")
+        atomic_write(marker, FORMAT)
         return
-    if version != b"0.4.0\n":
+    if version != FORMAT:
         raise ValueError("Unknown store format. Use a writer matching this store.")
 
 
@@ -845,14 +848,18 @@ def check_input_folder(folder: Path, md: Path, raw: Path) -> None:
             raise ValueError(f"Store folder {root} is inside the input tree. Move the store outside the input folder and retry.")
 
 
-def validate_roots(md_root: Path, raw_root: Path) -> None:
+def separate_roots(md_root: Path, raw_root: Path) -> None:
     raw = raw_root.resolve()
     roots = (md_root.resolve(), raw, archive_root(raw).resolve())
     for i, root in enumerate(roots):
         for other in roots[:i]:
             if root.is_relative_to(other) or other.is_relative_to(root):
                 raise ValueError(f"Store roots overlap at {root} and {other}. Choose separate Markdown, raw and archive folders.")
-    ownership(roots[0], raw)
+
+
+def validate_roots(md_root: Path, raw_root: Path) -> None:
+    separate_roots(md_root, raw_root)
+    ownership(md_root.resolve(), raw_root.resolve())
 
 
 def ownership(md: Path, raw: Path, *, claim: bool = False) -> None:
@@ -2126,6 +2133,65 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
             removed += 1
         dirs.clear()
     return removed
+
+
+_LOCK_TEXT = re.compile(rb"( host=\S* pid=\d+ time=[0-9.e+-]+)?")
+
+
+def _only_leftovers(role: str, root: Path, held: bool = False) -> bool:
+    """An unmarked root may hold only what an interrupted init or first add leaves behind, each checked by type and
+    contents, never opened for writing: anything else may be someone's files."""
+    for entry in root.iterdir():
+        name, plain = entry.name, entry.is_file() and not entry.is_symlink()
+        if re.fullmatch(r"\.stage-[0-9a-f]{32}", name):
+            ok = plain
+        elif name == (".ingest.lock" if role == "md" else ".owner.lock"):
+            # The md lock this init holds is its own (and Windows refuses to read a locked file).
+            ok = plain and ((held and role == "md") or _LOCK_TEXT.fullmatch(entry.read_bytes()) is not None)
+        elif role == "md" and name == ".docrag-format":
+            ok = plain and entry.read_bytes() == FORMAT
+        elif role == "md" and name == ".claim.json":
+            ok = plain
+        else:
+            ok = False
+        if not ok:
+            return False
+    return True
+
+
+def _refuse_foreign(roots: dict[str, Path], held: bool = False) -> None:
+    for role, root in roots.items():
+        if root.is_dir() and not (root / ".docrag-owner").exists() and not _only_leftovers(role, root, held):
+            raise ValueError(f"{root} already holds files but no docrag store. Choose an empty folder for a new store; "
+                             "on a new disk, use a folder inside it, not its top level (which holds lost+found).")
+
+
+def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
+    """Create an empty store, or confirm an existing one, so a server can start before the first document.
+    The three paths are checked as given, before any link is followed or any file is opened for writing."""
+    roots = {"md": md_root, "raw": raw_root, "archive": archive}
+    with archive_directory(archive):
+        separate_roots(md_root, raw_root)
+        for root in roots.values():
+            if root.is_symlink() and not root.exists():
+                raise ValueError(f"{root} links to a missing folder. Mount or create it, then retry.")
+            if not root.parent.is_dir():
+                # Never make a store's parents: a missing parent is more likely an unmounted share than a new store.
+                raise ValueError(f"{root.parent} does not exist. Mount or create it, then retry.")
+            if root.exists() and not root.is_dir():
+                raise ValueError(f"{root} is not a folder. Choose an empty folder for a new store.")
+        _refuse_foreign(roots)
+        for root in roots.values():
+            root.mkdir(exist_ok=True)
+        md, raw = md_root.resolve(strict=True), raw_root.resolve()
+        validate_roots(md, raw)
+        with Lock(md / ".ingest.lock"):
+            # Again under the lock, just before the claim: a check that misread a share earlier cannot let a folder
+            # with someone's files through.
+            _refuse_foreign(roots, held=True)
+            check_format(md)
+            recover(md, raw)
+            ownership(md, raw, claim=True)
 
 
 def recover_add(md: Path, raw: Path) -> None:
