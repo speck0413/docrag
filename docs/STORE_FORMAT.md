@@ -24,12 +24,13 @@ Each store owns its Markdown, originals and archive roots exclusively. Before up
 stop writers and split any shared originals and archives into independent copies, one
 pair per store. Configure separate raw_dir and archive_dir paths for each store. Verify each manifest against its copy before resuming.
 
-The first publication assigns an unmarked store a random 32-digit lowercase hex ID.
+The first publication, or `docrag-ingest init` on empty folders, assigns an unmarked store a random 32-digit lowercase hex ID.
 Each root has a hidden `.docrag-owner` file containing its role (`md`, `raw` or
 `archive`), a space, the ID and a newline. Initial claims use persistent `.owner.lock`
 files in raw and archive under the Markdown writer lock. A mismatch blocks publication,
 recovery and cleanup. Preserve markers when moving or restoring the whole store.
-Servers started without ownership markers serve reads only until a local add claims the roots and the server restarts.
+An empty store made by `init` has the format and ownership markers and no documents; readers list it as empty.
+Servers started without ownership markers serve reads only until a local add claims the roots and the server restarts (`init` refuses a folder that already holds documents).
 The server passes the validated owner ID to the writer for managed uploads.
 All three markers must match that ID before publication. An upload with an expected ID cannot claim roots.
 Only a completely unmarked triple can be claimed. During the initial claim,

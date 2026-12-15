@@ -222,6 +222,15 @@ jobs:
           grep -q "ExecStart=.*bash $f/start.sh" "$f/docrag.service"
           grep -q "^User=$("${as[@]}" id -un)$" "$f/docrag.service"
           if [ ${#extra[@]} -gt 0 ]; then "$f/venv/bin/python" -c 'import importlib.util as u; assert not u.find_spec("docling") and not u.find_spec("torch")'; fi
+          # The install created the store, so the service starts before the first document.
+          "${as[@]}" bash "$f/start.sh" & pid=$!
+          for _ in $(seq 100); do curl -fsS http://127.0.0.1:18321/v1/health && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:18321/v1/health | grep -q '"ok":true'
+          # Stop the server itself, not just the runuser wrapper, so the upgrade below finds nothing running.
+          kill "$pid"; wait "$pid" || true
+          pkill -f "^$f/bin/docrag serve" || true
+          for _ in $(seq 50); do pgrep -f "^$f/bin/docrag serve" > /dev/null || break; sleep 0.2; done
+          ! pgrep -f "^$f/bin/docrag serve"
           note="$home/note.md"; [ ${#extra[@]} -eq 0 ] || note="$home/note.html"  # HTML goes through docmill
           printf '# Note\nUVLO_THRESHOLD 2.7 V\n' | "${as[@]}" tee "$note" > /dev/null
           "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1

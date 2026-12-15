@@ -111,4 +111,6 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
   - **Then:** port the writer (publication and recovery, Markdown export from DoclingDocument JSON, archives,
     index building, syncs) to Rust behind the same `docs/STORE_FORMAT.md`, with byte-identical Markdown so
     citations do not move.
+  - The port keeps `docrag-ingest init`'s behaviour (`store.init_store`): claim only empty roots, recheck
+    them under the `md/` lock, and never create missing parent folders.
 - Tabled for later: granite-docling v2 on extracted figures, and captions by default.

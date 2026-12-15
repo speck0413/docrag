@@ -671,7 +671,17 @@ fn search_snapshot(md_root: &Path, originals: &store::Originals, query_vec: &[f3
         warnings.push(warning);
     }
     if folders.is_empty() && warnings.is_empty() {
-        return Err(REBUILD.into());
+        // A marked store with no files at all is new: indexing cannot help until it has a document.
+        let new_store = matches!(store::identify(&root_abs), Some(store::StoreIdentity::Managed(_)))
+            && walkdir::WalkDir::new(&root_abs)
+                .into_iter()
+                .filter_entry(|e| e.depth() == 0 || !store::is_hidden(&e.file_name().to_string_lossy()))
+                .all(|e| e.is_ok_and(|e| !e.file_type().is_file()));
+        return Err(if new_store {
+            "The store has no documents yet, so there is nothing to search. Add one with docrag-ingest add, then run docrag-ingest index.".into()
+        } else {
+            REBUILD.into()
+        });
     }
     if !warnings.is_empty() && counts.is_empty() {
         return Err(warnings.join("\n"));

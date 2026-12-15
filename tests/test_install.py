@@ -296,7 +296,7 @@ def test_installed_files_are_not_world_readable(tmp_path: Path, env: dict[str, s
     assert run(b, ["--reader-only", "--service", "system", str(folder)], {**env}).returncode == 0
     assert (folder / "env.sh").stat().st_mode & 0o777 == 0o600
     assert (folder / "docrag.toml").stat().st_mode & 0o007 == 0
-    assert (folder / "store" / "md").stat().st_mode & 0o007 == 0
+    assert not (folder / "store").exists()  # a reader keeps no store of its own
     assert "umask 027" in (folder / "env.sh").read_text()
 
 
@@ -364,7 +364,7 @@ case "$1" in
         venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0 ;;
         pip) [ -z "${FAKE_PIP_FAIL:-}" ] || { echo "pip: no network" >&2; exit 1; }
              [ -z "${FAKE_PIP_SLOW:-}" ] || { touch "$FAKE_PIP_SLOW"; sleep 60; }
-             printf '#!/bin/sh\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
+             printf '#!/bin/sh\necho "$*" >> "${FAKE_WRITER_LOG:-/dev/null}"\n[ -z "${FAKE_INIT_FAIL:-}" ] || [ "$1" != init ] || { echo "the share is read-only" >&2; exit 1; }\n[ -z "${REAL_WRITER:-}" ] || exec $REAL_WRITER "$@"\n[ "$1" != init ] || { mkdir -p "$3" "$5" "$7" && touch "$3/.docrag-owner"; }\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
              chmod +x "$(dirname "$0")/docrag-ingest"; exit 0 ;;
       esac ;;
 esac
@@ -372,7 +372,7 @@ exit 0
 """
 
 
-def writer_install(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path, dict[str, str]]:
+def writer_install(tmp_path: Path, env: dict[str, str], keep_config: bool = False) -> tuple[Path, Path, dict[str, str]]:
     b = bundle(tmp_path)
     tools = tmp_path / "python-bin"
     tools.mkdir()
@@ -380,11 +380,64 @@ def writer_install(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path, dic
     (tools / "python3.12").chmod(0o755)
     version = subprocess.run([str(b / "docrag"), "--version"], capture_output=True, text=True).stdout.split()[1]
     path_env = {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}", "FAKE_WRITER_VERSION": version}
-    path_env.pop("DOCRAG_CONFIG", None)
+    if not keep_config:
+        path_env.pop("DOCRAG_CONFIG", None)
     folder = tmp_path / "docrag"
     r = run(b, ["--service", "system", str(folder)], path_env)
     assert r.returncode == 0, r.stdout + r.stderr
     return b, folder, path_env
+
+
+def test_only_a_first_install_creates_the_store_and_never_over_a_missing_mount(tmp_path: Path, env: dict[str, str]):
+    import sys
+
+    log = tmp_path / "writer.log"
+    real = {**env, "FAKE_WRITER_LOG": str(log), "REAL_WRITER": f"{sys.executable} -m docrag_ingest",
+            "DOCRAG_CONFIG": str(tmp_path / "stale.toml")}  # the caller's config never reaches the writer
+    b, folder, path_env = writer_install(tmp_path, real, keep_config=True)
+    store = folder / "store"
+    assert log.read_text() == f"init --md {store}/md --raw {store}/raw --archive {store}/archive\n"
+    owner = (store / "md/.docrag-owner").read_bytes()
+    assert all((store / role).stat().st_mode & 0o007 == 0 for role in ("md", "raw", "archive"))
+    assert all((store / role / ".docrag-owner").is_file() for role in ("raw", "archive"))
+    r = run(b, [str(folder)], path_env)  # an upgrade leaves a marked store alone
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Add documents (the service also starts on the empty store)" in r.stdout
+    assert log.read_text().count("init") == 1 and (store / "md/.docrag-owner").read_bytes() == owner
+    (store / "md").rename(tmp_path / "unmounted")  # the store's disk is missing: an empty mount point
+    (store / "md").mkdir()
+    r = run(b, [str(folder)], path_env)
+    assert r.returncode == 1 and "holds no docrag store. If the store's disk isn't mounted, mount it" in r.stdout
+    assert not list((store / "md").iterdir()) and log.read_text().count("init") == 1
+    assert "docrag store" not in (folder / "IT-REQUEST.txt").read_text()
+
+
+def test_a_failed_first_store_is_reported_as_a_failure_not_for_it(tmp_path: Path, env: dict[str, str]):
+    import sys
+
+    b = bundle(tmp_path)
+    tools = tmp_path / "python-bin"
+    tools.mkdir()
+    (tools / "python3.12").write_text(FAKE_PYTHON)
+    (tools / "python3.12").chmod(0o755)
+    version = subprocess.run([str(b / "docrag"), "--version"], capture_output=True, text=True).stdout.split()[1]
+    path_env = {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}", "FAKE_WRITER_VERSION": version,
+                "FAKE_INIT_FAIL": "1"}
+    folder = tmp_path / "docrag"
+    r = run(b, ["--service", "system", str(folder)], path_env)
+    assert r.returncode == 1
+    assert f"Creating the store in {folder}/store failed: the share is read-only" in r.stdout
+    cmd = f"mkdir -p '{folder}/store' && '{folder}/bin/docrag-ingest' --config '{folder}/docrag.toml' init"
+    assert f"Fix that, then run: {cmd}" in r.stdout
+    assert "read-only" not in (folder / "IT-REQUEST.txt").read_text() and "Start it" not in r.stdout
+    log = tmp_path / "writer.log"  # a retry never makes the store itself: it cannot tell new from unmounted
+    retry = run(b, [str(folder)], {**path_env, "FAKE_INIT_FAIL": "", "FAKE_WRITER_LOG": str(log)})
+    assert retry.returncode == 1 and not log.exists()
+    assert f"Only if this is a new store (a first install that stopped early" in retry.stdout and cmd in retry.stdout
+    made = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True,
+                          env={**path_env, "FAKE_INIT_FAIL": "", "REAL_WRITER": f"{sys.executable} -m docrag_ingest"})
+    assert made.returncode == 0, made.stderr  # the printed command works as printed
+    assert run(b, [str(folder)], {**path_env, "FAKE_INIT_FAIL": ""}).returncode == 0
 
 
 def test_the_writer_keeps_a_given_config_and_refuses_to_run_from_a_copy(tmp_path: Path, env: dict[str, str]):

@@ -57,7 +57,7 @@ Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 On Windows, run these PowerShell commands in the download folder, adjusting the filename for the release.
 
 ```powershell
-$file = 'docrag-0.4.1-windows-x86_64.zip'
+$file = 'docrag-0.4.2-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
@@ -143,6 +143,7 @@ including supplemental stores. They check remote availability only when you run 
 ## Adding documents
 
 ```bash
+docrag-ingest init --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive   # a new, empty store: a server starts on it
 docrag ingest datasheet.pdf specs/ --vendor ti --tool tmp102 --version A          # needs allow_upload = true
 docrag-ingest add datasheet.pdf --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive --vendor ti --tool tmp102 --version A   # same, directly
 docrag ingest bundle.zip --category internal --vendor acme --tool widget --version 2026-12                      # a zip is ingested like a folder

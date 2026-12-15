@@ -1036,7 +1036,7 @@ impl Engine {
     fn filtered(&self, filters: &Filters, versions: &[String], all: bool) -> Result<Plan<'_>, String> {
         if let [Source::Local { md_dir, .. }] = self.sources.as_slice() {
             if matches!(md_dir.try_exists(), Ok(false)) {
-                return Err(format!("No store at md_dir {}. Check the path and mount. For a new store, ingest a document first with docrag-ingest add.", md_dir.display()));
+                return Err(format!("No store at md_dir {}. Check the path and mount. For a new store, run docrag-ingest init on the machine that writes it.", md_dir.display()));
             }
         }
         let mut items = Vec::new();

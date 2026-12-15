@@ -100,6 +100,133 @@ def test_server_ingest_from_client(tmp_path: Path, env: dict, serve) -> None:
     assert "changed" in docrag(["read", "docs/acme/widget/v1.0/a.md.zst"], client, env).stdout
 
 
+def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serve) -> None:
+    from conftest import RUST, ingest
+    import subprocess
+
+    cfg = write_cfg(tmp_path / "server", md=tmp_path / "server/store/md", allow_upload=True)
+    (tmp_path / "server/store").mkdir()
+    refused = subprocess.run([str(RUST), "serve", "--port", "0"], cwd=cfg, env=env, capture_output=True, text=True,
+                             timeout=60, stdin=subprocess.DEVNULL)
+    assert refused.returncode and "run docrag-ingest init on the machine that writes it" in refused.stderr
+    first = ingest(["init"], cfg, env)
+    assert first.returncode == 0, first.stderr
+    assert json.loads(first.stdout) == {"store": str((tmp_path / "server/store/md").resolve())}
+    owner = (tmp_path / "server/store/md/.docrag-owner").read_bytes()
+    for role in ("raw", "archive"):
+        assert (tmp_path / f"server/store/{role}/.docrag-owner").read_bytes() == role.encode() + owner[2:]
+    assert (tmp_path / "server/store/md/.docrag-format").read_bytes() == b"0.4.0\n"
+    assert ingest(["init"], cfg, env).returncode == 0  # again: the same store, the same ID
+    assert (tmp_path / "server/store/md/.docrag-owner").read_bytes() == owner
+    srv = serve(cfg)
+    assert srv.get("/v1/health") == (200, {"ok": True, "ingest": True, "search": False})
+    client = write_cfg(tmp_path / "client", url=srv.url, allow_upload=True, ingest_command=None)
+    listed = docrag(["ls"], client, env)
+    assert listed.returncode == 0, listed.stderr
+    r = docrag(args(make_files(tmp_path) / "a.md"), client, env)
+    assert r.returncode == 0, r.stderr
+    assert "Vcc 3.3 V" in docrag(["grep", "Vcc"], client, env).stdout
+    assert ingest(["init"], cfg, env).returncode == 0  # a store with documents is confirmed, not changed
+    assert (tmp_path / "server/store/md/.docrag-owner").read_bytes() == owner
+    nested = ingest(["init", "--md", str(tmp_path / "n/md"), "--raw", str(tmp_path / "n/md/raw"),
+                     "--archive", str(tmp_path / "n/archive")], cfg, env)
+    assert nested.returncode == 1 and "Store roots overlap" in nested.stderr and not (tmp_path / "n").exists()
+    srv.stop()
+    empty = write_cfg(tmp_path / "empty", md=tmp_path / "empty/store/md", search=True)
+    (tmp_path / "empty/store").mkdir()
+    assert ingest(["init"], empty, env).returncode == 0
+    (tmp_path / "staged/md").mkdir(parents=True)  # a writer killed before its first rename left its stage file
+    (tmp_path / "staged/md" / (".stage-" + "0" * 32)).write_bytes(b"")
+    assert ingest(["init"], write_cfg(tmp_path / "staged", md=tmp_path / "staged/md"), env).returncode == 0
+
+    unrelated = tmp_path / "unrelated/md"  # a folder with other files is never adopted as a store
+    unrelated.mkdir(parents=True)
+    (unrelated / "random.txt").write_text("not a store\n")
+    other = write_cfg(tmp_path / "unrelated", md=unrelated)
+    adopted = ingest(["init"], other, env)
+    assert adopted.returncode == 1 and "already holds files but no docrag store" in adopted.stderr
+    assert sorted(p.name for p in unrelated.iterdir()) == ["random.txt"] and not (tmp_path / "unrelated/raw").exists()
+    gone = write_cfg(tmp_path / "gone", md=tmp_path / "gone/share/store/md")  # the share is not mounted
+    missing = ingest(["init"], gone, env)
+    assert missing.returncode == 1 and "does not exist. Mount or create it" in missing.stderr
+    assert not (tmp_path / "gone/share").exists()
+    (tmp_path / "dangling").mkdir()
+    (tmp_path / "dangling/md").symlink_to(tmp_path / "nowhere")
+    dangling = ingest(["init"], write_cfg(tmp_path / "dangling", md=tmp_path / "dangling/md"), env)
+    assert dangling.returncode == 1 and "links to a missing folder" in dangling.stderr
+    dot = tmp_path / "dot/md"  # hidden files count too
+    (dot / ".git").mkdir(parents=True)
+    (dot / ".env").write_text("SECRET=1\n")
+    hidden = ingest(["init"], write_cfg(tmp_path / "dot", md=dot), env)
+    assert hidden.returncode == 1 and "already holds files but no docrag store" in hidden.stderr
+    assert sorted(p.name for p in dot.iterdir()) == [".env", ".git"]
+    (tmp_path / "arch").mkdir()  # the archive root is checked as given, before its link is followed
+    (tmp_path / "arch/archive").symlink_to(tmp_path / "absent")
+    linked = ingest(["init", "--archive", str(tmp_path / "arch/archive")],
+                    write_cfg(tmp_path / "arch", md=tmp_path / "arch/md"), env)
+    assert linked.returncode == 1 and "links to a missing folder" in linked.stderr
+    assert not (tmp_path / "absent").exists() and not (tmp_path / "arch/md").exists()
+    (tmp_path / "bad/md").mkdir(parents=True)
+    (tmp_path / "bad/md/.docrag-format").write_bytes(b"garbage")
+    bad = ingest(["init"], write_cfg(tmp_path / "bad", md=tmp_path / "bad/md"), env)
+    assert bad.returncode == 1 and "already holds files but no docrag store" in bad.stderr
+
+
+def test_init_never_writes_over_files_it_did_not_make(tmp_path: Path, monkeypatch) -> None:
+    from docrag_ingest import store
+
+    roots = tmp_path / "md", tmp_path / "raw", tmp_path / "archive"
+    roots[0].mkdir()
+    (roots[0] / "notes.md").write_text("someone's notes\n")
+    real = Path.is_dir
+    misread = []
+
+    calls = []
+
+    def flaky(path):  # a share misreports the folder once, in the first emptiness check: the one under the lock
+        if path == roots[0]:  # must still refuse
+            calls.append(path)
+            if len(calls) == 2:
+                misread.append(path)
+                return False
+        return real(path)
+
+    monkeypatch.setattr(Path, "is_dir", flaky)
+    with pytest.raises(ValueError, match="already holds files but no docrag store"):
+        store.init_store(*roots)
+    assert misread and not (roots[0] / ".docrag-owner").exists() and not (roots[0] / ".docrag-format").exists()
+    monkeypatch.undo()
+    for planted in ({".ingest.lock": b"my build lock\n"}, {".stage-" + "0" * 32: None}):
+        md = tmp_path / f"p{len(planted[next(iter(planted))] or b'')}" / "md"
+        md.mkdir(parents=True)
+        for name, data in planted.items():
+            (md / name).write_bytes(data) if data is not None else (md / name).mkdir()
+        with pytest.raises(ValueError, match="already holds files but no docrag store"):
+            store.init_store(md, md.parent / "raw", md.parent / "archive")
+        if ".ingest.lock" in planted:
+            assert (md / ".ingest.lock").read_bytes() == b"my build lock\n"  # never opened for writing
+    custom = tmp_path / "custom"  # a direct caller's own archive gets the archive marker
+    (custom / "store").mkdir(parents=True)
+    store.init_store(custom / "store/md", custom / "store/raw", custom / "elsewhere")
+    assert (custom / "elsewhere/.docrag-owner").read_bytes().startswith(b"archive ")
+    assert not (custom / "store/archive").exists()
+
+
+def test_search_on_a_new_store_asks_for_the_first_index(tmp_path: Path, env: dict) -> None:
+    from conftest import ingest
+
+    (tmp_path / "blank/md").mkdir(parents=True)  # an unmounted mount point: empty, unmarked
+    blank = write_cfg(tmp_path / "blank", md=tmp_path / "blank/md", search=True)
+    r = docrag(["search", "Vcc"], blank, env)
+    assert r.returncode == 1 and "docrag-ingest index" in r.stderr
+    fresh = write_cfg(tmp_path / "fresh", md=tmp_path / "fresh/store/md", search=True)
+    (tmp_path / "fresh/store").mkdir()
+    assert ingest(["init"], fresh, env).returncode == 0
+    r = docrag(["search", "Vcc"], fresh, env)  # loud until a document is indexed, never a silent empty answer
+    assert r.returncode == 1 and "0 results" not in r.stdout and "has no documents yet" in r.stderr
+    assert "has no documents yet" not in docrag(["search", "Vcc"], blank, env).stderr  # unmarked: not a new store
+
+
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:
     ro = serve(server_store(tmp_path / "ro"))
     assert ro.post("/v1/ingest", upload("a.md", b"# A\n"))[0] == 403
