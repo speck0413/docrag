@@ -25,7 +25,8 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
 - **Folders and records:** it installs only into a new or empty folder, or one it made (never a copy), refuses
   folders it can't list, paths with spaces or quotes, and damaged records, and checks the record again under
   its lock. It refuses root and keeps files private (umask 027).
-- **Root steps for IT** come in one request in `IT-REQUEST.txt`, including the system unit's text. `--check`
+- **Root steps for IT** come in one request in `IT-REQUEST.txt`, including the system unit's text and, for a
+  system service, a sudoers rule so you can start, stop and restart it (and so upgrade) yourself. `--check`
   exits 1 while anything is missing or left for IT (a firewall step alone doesn't count), including a user
   service manager, which `su` and `sudo -iu` don't start. A stopped first run prints the exact command to repeat.
 - **The services:** upgrades go ahead only when systemd confirms the service is stopped, a failed user-service
@@ -37,7 +38,8 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
 - **docmill installs** are for evaluation, and `--docmill` may name a new path on upgrades.
 - `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
   writer's limits always match the reader's.
-- `/v1/health` reports `"ingest": true` only when the writer is an executable file.
+- `/v1/health` reports `"ingest": true` only when this account may run the writer. On Windows, an
+  `ingest_command` named with its extension (`docrag-ingest.exe`) is now found on `PATH`.
 
 ## 0.4.0
 

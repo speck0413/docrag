@@ -81,11 +81,14 @@ take_lock() {  # one install.sh at a time per folder; the lock file stays, the O
   fi
   locked=1
 }
-if [ "$check" = 0 ] && [ -d "$folder" ] && { [ -e "$up" ] || [ -e "$folder/.upgrade.done" ]; }; then
-  take_lock
+settle() {  # finish or undo an earlier run's switch-over; only ever under the lock, in a folder with our record
   rm -rf "$folder/.upgrade.done"  # a committed upgrade whose cleanup was cut short: only leftovers
   if [ -e "$up/committed" ]; then mv "$up" "$folder/.upgrade.done"; rm -rf "$folder/.upgrade.done"
   elif [ -d "$up" ]; then restore; echo "An earlier install stopped part-way; put the previous version back."; fi
+}
+if [ "$check" = 0 ] && [ -f "$state" ] && { [ -e "$up" ] || [ -e "$folder/.upgrade.done" ]; }; then
+  take_lock
+  settle
 fi
 state_seen=$(cat "$state" 2>/dev/null || true)  # checked again under the lock, in case another run changed it
 if [ -f "$state" ]; then
@@ -118,7 +121,7 @@ if [ -f "$state" ]; then
   reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
   host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
   docmill=${docmill:-${was_docmill:-}} upload=${was_upload:-false}
-elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running)" ]; }; then
+elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running -e .docrag-install.tmp)" ]; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
 reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
@@ -276,8 +279,9 @@ UNIT"
        "sudo systemctl daemon-reload"
        "sudo systemctl enable docrag.service")
 fi
-if [ "$service" = system ]; then
-  notes+=("To let $me restart the service after editing start.sh, IT can add to sudoers (visudo): $me ALL=(root) NOPASSWD: /usr/bin/systemctl restart docrag.service, /usr/bin/systemctl stop docrag.service, /usr/bin/systemctl start docrag.service")
+sudoers=()  # for a system service: lets $me start, stop and restart it (and so upgrade) without IT each time
+if [ "$service" = system ] && ! sudo -n -l /usr/bin/systemctl restart docrag.service >/dev/null 2>&1; then
+  sudoers=("printf '%s\\n' '$me ALL=(root) NOPASSWD: /usr/bin/systemctl start docrag.service, /usr/bin/systemctl stop docrag.service, /usr/bin/systemctl restart docrag.service' | sudo tee /etc/sudoers.d/docrag > /dev/null && sudo chmod 0440 /etc/sudoers.d/docrag && sudo visudo -c")
 fi
 if [ -f "$folder/start.sh" ]; then  # a re-run keeps start.sh, so report what it actually uses
   host=$(grep -o -- '--host [A-Za-z0-9.:-]*' "$folder/start.sh" | tail -1 | cut -d' ' -f2) || true
@@ -293,8 +297,8 @@ case "$host" in 127.0.0.1|localhost|::1) ;; *)
     firewall=("sudo ufw allow $port/tcp")
   fi ;;
 esac
-required_it=${#it[@]}
-it+=(${firewall[@]+"${firewall[@]}"})
+required_it=${#it[@]}  # the sudoers rule and the firewall are wanted, but the server can run without them
+it+=(${sudoers[@]+"${sudoers[@]}"} ${firewall[@]+"${firewall[@]}"})
 if [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 400 MB from pypi.org and files.pythonhosted.org. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
 elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
@@ -343,9 +347,10 @@ rm -f "$state.tmp"  # a record write that an earlier run didn't finish
 if [ "$(cat "$state" 2>/dev/null || true)" != "$state_seen" ]; then
   fail "Another install.sh changed $folder while this one was checking it. Run this again to use what it installed."
 fi
-if [ -z "$state_seen" ] && [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running)" ]; then
+if [ -z "$state_seen" ] && [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running -e .docrag-install.tmp)" ]; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
+[ -z "$state_seen" ] || settle  # again under the lock: another run may have stopped since the first look
 if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may be running
   if [ ! -d "${DOCRAG_SYSTEMD_RUN:-/run/systemd/system}" ]; then active=inactive  # not booted with systemd (a container): no service runs
   elif [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
@@ -445,7 +450,7 @@ rollback() {
   exit 1
 }
 trap rollback ERR INT TERM HUP
-mkdir -p "$up/new" "$up/prev" "$up/absent"
+mkdir "$up" && mkdir "$up/new" "$up/prev" "$up/absent"  # always a fresh transaction, never another run's
 # The checks below stay at top level: a failure inside a function would exit without the rollback.
 cp "$bundle/docrag" "$up/new/docrag"
 chmod 0755 "$up/new/docrag"

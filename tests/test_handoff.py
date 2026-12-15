@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
-import os
 import json
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 from conftest import INGEST, docrag, empty_store, write_cfg
 
@@ -1082,3 +1084,13 @@ def test_remote_folder_with_repetitive_log(tmp_path, env, serve):
     assert result.returncode == 0, result.stderr
     assert len(json.loads(result.stdout)["results"]) == 2
     assert "LASTLINE" in docrag(["grep", "LASTLINE"], client, env).stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="PATHEXT lookup is Windows only")
+def test_a_writer_named_with_its_extension_is_found_on_path(tmp_path: Path, env: dict, serve) -> None:
+    bin_dir = tmp_path / "writer-bin"
+    bin_dir.mkdir()
+    (bin_dir / "fakewriter.exe").write_bytes(b"MZ")
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    srv = serve(server_store(tmp_path / "s", allow_upload=True, ingest_command=["fakewriter.exe"]))
+    assert srv.get("/v1/health")[1]["ingest"] is True

@@ -38,6 +38,8 @@ def run(b: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedPr
             for name in ("systemctl", "loginctl"):
                 (tools / name).write_text('#!/bin/sh\ncase "$*" in *is-active*) echo inactive; exit 3 ;; esac\nexit 0\n')
                 (tools / name).chmod(0o755)
+            (tools / "sudo").write_text("#!/bin/sh\nexit 1\n")  # never the real sudo: no rules for this user
+            (tools / "sudo").chmod(0o755)
         env = {**env, "PATH": f"{tools}{os.pathsep}{env.get('PATH', '')}"}
     home = b.parent / "home"  # never the developer's own config or user units
     home.mkdir(exist_ok=True)
@@ -202,6 +204,7 @@ def fake_systemd(tmp_path: Path, other_unit: str = "") -> tuple[Path, Path]:
     (tools / "systemctl").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncase "$*" in *" cat "*) {cat} ;; '
                                      f'*is-active*) echo inactive; exit 3 ;; esac\nexit 0\n')
     (tools / "loginctl").write_text("#!/bin/sh\necho no\n")
+    (tools / "sudo").write_text("#!/bin/sh\nexit 1\n")
     for tool in tools.iterdir():
         tool.chmod(0o755)
     return tools, log
@@ -774,3 +777,41 @@ def test_kept_files_are_written_whole_and_recovery_comes_before_the_checks(tmp_p
     r = run(b, [str(dm)], path_env)
     assert r.returncode == 1 and "is not an executable file" in r.stderr
     assert marker.read_text() == "the installed writer" and not (dm / ".upgrade").exists()
+
+
+def test_recovery_only_in_its_own_folder_and_under_the_lock(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    foreign = tmp_path / "foreign"  # not a docrag install: its .upgrade folders are someone else's
+    for name in (".upgrade", ".upgrade.done"):
+        (foreign / name).mkdir(parents=True)
+        (foreign / name / "sentinel").write_text("keep me")
+    r = run(b, ["--reader-only", "--service", "system", str(foreign)], env)
+    assert r.returncode == 1 and "didn't put there" in r.stderr
+    assert (foreign / ".upgrade" / "sentinel").exists() and (foreign / ".upgrade.done" / "sentinel").exists()
+
+    # An upgrade stopped by another run after this one's first look: settled under the lock, never reused.
+    (tmp_path / "w").mkdir()
+    b2, folder, path_env = writer_install(tmp_path / "w", env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    real = shutil.which("flock")
+    tools = tmp_path / "late-flock"
+    tools.mkdir()
+    (tools / "flock").write_text(f"""#!/bin/sh
+f={folder}
+mkdir -p "$f/.upgrade/prev" && mv "$f/venv" "$f/.upgrade/prev/venv" && mkdir -p "$f/venv/bin"
+exec {real} "$@"
+""")
+    (tools / "flock").chmod(0o755)
+    r = run(b2, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1", "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode != 0 and marker.read_text() == "the installed writer"
+    assert not (folder / ".upgrade").exists()
+
+    # A first install stopped while writing its record can simply be run again.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / ".install.lock").touch()
+    (fresh / ".docrag-install.tmp").write_text("folder=")
+    r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
+    assert r.returncode == 0, r.stderr
+    assert "sudo tee /etc/sudoers.d/docrag" in (fresh / "IT-REQUEST.txt").read_text()

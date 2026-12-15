@@ -99,8 +99,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
 - **Changing the unit** (for example to wait for another mount): use a drop-in, which upgrades keep, not the
   unit file, which they rewrite. `systemctl --user edit docrag.service` (or `sudo systemctl edit docrag.service`),
   then add `[Unit]` and `RequiresMountsFor=/the/store`.
-- **The system service** runs as you, never as root. To restart it without a password, IT can allow
-  `systemctl restart docrag.service` for you in sudoers; `IT-REQUEST.txt` gives the line.
+- **The system service** runs as you, never as root. `IT-REQUEST.txt` asks IT for a sudoers rule that lets you
+  start, stop and restart it without a password, which upgrades need; without it, each start goes through IT.
 - **Upgrading:** stop the service, any server started with `start.sh`, and any `docrag ingest` or `docrag-ingest`
   runs (install.sh refuses while a program from the folder runs), extract
   the new bundle, run its `./install.sh /data/docrag`, then start the service. A re-run reuses the first install's choices (mode,

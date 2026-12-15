@@ -59,10 +59,11 @@ fn on_path(program: &str) -> bool {
         return runnable(Path::new(program));
     }
     let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or(".EXE;.CMD;.BAT".into())
-            .split(';')
-            .map(|e| e.to_lowercase())
+        // A name that already has an extension ("docrag-ingest.exe") is tried as given first.
+        let given = Path::new(program).extension().map(|_| String::new());
+        given
+            .into_iter()
+            .chain(std::env::var("PATHEXT").unwrap_or(".EXE;.CMD;.BAT".into()).split(';').map(|e| e.to_lowercase()))
             .collect()
     } else {
         vec![String::new()]
