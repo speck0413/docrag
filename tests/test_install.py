@@ -352,7 +352,7 @@ FAKE_PYTHON = r"""#!/bin/sh
 # pip writes a docrag-ingest that reports its configuration (or fails when FAKE_PIP_FAIL is set).
 case "$1" in
   -c) exit 0 ;;
-  -I) cat > /dev/null; exit 0 ;;
+  -I) [ "$2" = -c ] && { [ "${FAKE_WRITER_VERSION:?}" = "$4" ]; exit $?; }; cat > /dev/null; exit 0 ;;
   -m) case "$2" in
         venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0 ;;
         pip) [ -z "${FAKE_PIP_FAIL:-}" ] || { echo "pip: no network" >&2; exit 1; }
@@ -371,7 +371,8 @@ def writer_install(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path, dic
     tools.mkdir()
     (tools / "python3.12").write_text(FAKE_PYTHON)
     (tools / "python3.12").chmod(0o755)
-    path_env = {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}"}
+    version = subprocess.run([str(b / "docrag"), "--version"], capture_output=True, text=True).stdout.split()[1]
+    path_env = {**env, "PATH": f"{tools}{os.pathsep}{env['PATH']}", "FAKE_WRITER_VERSION": version}
     path_env.pop("DOCRAG_CONFIG", None)
     folder = tmp_path / "docrag"
     r = run(b, ["--service", "system", str(folder)], path_env)
@@ -605,3 +606,58 @@ def test_a_stopping_service_blocks_upgrades_and_an_open_port_needs_no_firewall_s
     assert r.returncode == 0 and "firewall-cmd" not in r.stdout, r.stdout  # IT already opened it
     r = run(b, ["--check", "--reader-only", "--host", "0.0.0.0", "--port", "8401", str(fresh)], tool_env)
     assert r.returncode == 0 and "sudo firewall-cmd --permanent --add-port=8401/tcp" in r.stdout
+
+
+def test_a_new_writer_must_match_the_reader_and_docmill_may_move(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    r = run(b, [str(folder)], {**path_env, "FAKE_WRITER_VERSION": "0.0.1"})  # pip left an older writer
+    assert r.returncode != 0 and "previous version is still in place" in r.stderr
+    assert marker.read_text() == "the installed writer"
+
+    r = run(b, ["--service", "user", str(folder)], path_env)
+    assert r.returncode == 1 and "install into a new folder" in r.stderr and "Edit start.sh" not in r.stderr
+    record = (folder / ".docrag-install").read_text()
+    (folder / ".docrag-install.tmp").write_text("partial")  # a record write that was cut off
+    assert run(b, [str(folder)], path_env).returncode == 0
+    assert (folder / ".docrag-install").read_text() == record and not (folder / ".docrag-install.tmp").exists()
+
+    dm = tmp_path / "docmill-install"
+    old, new = tmp_path / "old-docmill", tmp_path / "new-docmill"
+    for exe in (old, new):
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+    assert run(b, ["--docmill", str(old), "--service", "system", str(dm)], path_env).returncode == 0
+    old.unlink()  # docmill moved
+    r = run(b, [str(dm)], path_env)
+    assert r.returncode == 1 and "Pass the path to your docmill program" in r.stderr
+    r = run(b, ["--docmill", str(new), str(dm)], path_env)
+    assert r.returncode == 0 and f'docmill_binary = "{new}"' in r.stdout
+    assert f"docmill={new}" in (dm / ".docrag-install").read_text()
+
+
+def test_an_unknown_service_state_blocks_upgrades(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    tools = tmp_path / "nobus-systemd-bin"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\necho "Failed to connect to bus" >&2\nexit 1\n')
+    (tools / "loginctl").write_text("#!/bin/sh\necho yes\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    reader = (folder / "bin" / "docrag").read_bytes()
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode == 1 and "Couldn't ask systemd whether the docrag service is running" in r.stderr
+    assert (folder / "bin" / "docrag").read_bytes() == reader
+
+
+def test_a_second_install_that_raced_the_first_is_refused(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    # The record changes between this run's first look and its lock: simulate by a stand-in flock that rewrites it.
+    real = shutil.which("flock")
+    tools = tmp_path / "racing-flock"
+    tools.mkdir()
+    (tools / "flock").write_text(f'#!/bin/sh\nsed -i s/upload=false/upload=true/ "{folder}/.docrag-install"\nexec {real} "$@"\n')
+    (tools / "flock").chmod(0o755)
+    r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
+    assert r.returncode == 1 and "Another install.sh changed" in r.stderr

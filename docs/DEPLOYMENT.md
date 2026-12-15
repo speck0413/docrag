@@ -123,7 +123,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
 - **docmill instead of Docling (experimental):** `--docmill /path/to/docmill` installs the writer without Docling or torch
   (about 400 MB instead of 3 GB, and no Docling model downloads; building a search index still fetches
   the small embedding model from huggingface.co once) and sets `converter = "docmill"` in `docrag.toml`.
-  docrag does not ship docmill; supply the executable yourself. Use it for evaluation only: it is not yet
+  docrag does not ship docmill; supply the executable yourself. If docmill moves, run install.sh again with
+  `--docmill` and the new path, and set `docmill_binary` in `docrag.toml` to match. Use it for evaluation only: it is not yet
   supported for production, which waits for whole-corpus benchmark scores within 1% of Docling, and
   re-converting a docmill store with Docling later can move citations.
 - **Options:** `--reader-only` installs only the reader (no Python, no uploads) for a store a writer keeps
@@ -224,7 +225,7 @@ archive_dir = "/srv/docrag/archive"
 docrag serve --host 0.0.0.0 --port 8321
 ```
 - **Python:** `docrag-ingest` must be on the server's `PATH`, or set `ingest_command = ["/opt/venv/bin/docrag-ingest"]`.
-  If it is missing, `/v1/health` reports `"ingest": false` and uploads get 503.
+  If it is missing, uploads get 503.
 
 ### Hardening
 
@@ -391,7 +392,9 @@ Check legacy histories before the first sync because old manifests lack Graph ID
 request logs from the proxy in front of it. `docrag-ingest` reports each upload's outcome in its JSON result.
 
 ## Health check
-`GET /v1/health` returns `{"ok": true, "ingest": <bool>, "search": <bool>}`.
+`GET /v1/health` returns `{"ok": true, "ingest": <bool>, "search": <bool>}`. `ingest` is true when the server
+accepts uploads: `allow_upload = true` and a writer it can run. It is false on a new server, where uploads are off
+by default; local `docrag-ingest add` works either way.
 
 The `search` field reports index readiness. It can be false even with `search = true`
 if the index is missing, stale or incompatible with the server build.
