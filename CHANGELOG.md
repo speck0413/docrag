@@ -21,6 +21,11 @@ default writer and the store format is unchanged; everything below is opt-in.
   asks `docrag index-build` for a version folder's chunks and vectors, then checks, signs and publishes the
   index as before. Chunks and metadata are identical; with the test `hash` model the vectors are too.
   `scripts/index_parity.py` compares the two builders on copies of a store.
+- **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
+  `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
+  byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
+  docmill conversions only; Docling, archives, GitHub imports, captions, Markdown with image links and PDFs with
+  figure text are refused with a plain message.
 
 ## 0.4.2
 

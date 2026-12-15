@@ -515,7 +515,7 @@ fn main() {
     let config = engine::load_config(config_arg(&args).as_deref());
     let pre_cfg = config.clone().unwrap_or_default();
     let destination = engine::destination(&pre_cfg, None, None, None);
-    let pre_ingester = Ingester::new(&pre_cfg.ingest_command);
+    let pre_ingester = Ingester::for_config(&pre_cfg);
     let mut cmd = Cli::command();
     let can_ingest = pre_cfg.allow_upload
         && match destination {
@@ -612,7 +612,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut ingester = Ingester::new(&cfg.ingest_command);
+    let mut ingester = Ingester::for_config(&cfg);
     // The writer gets the configuration this run loaded, also one found in the working folder, so its limits
     // hold even when the writer's own environment names another (an installed writer's env.sh, for example).
     ingester.config = cli.config.clone().or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));

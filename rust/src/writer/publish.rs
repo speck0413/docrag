@@ -171,7 +171,8 @@ fn checksum_matches(path: &Path, row: &Row, digest: &str, retry: bool) -> bool {
         return false;
     }
     if path.extension().is_none_or(|e| e != "zst") {
-        match fs::read(recover::plain_checksum(path, &row.md_path)) {
+        let Ok(sum) = recover::plain_checksum(path, &row.md_path) else { return false };
+        match fs::read(sum) {
             Ok(saved) => return saved == digest.as_bytes(),
             Err(_) if retry && row.md_sha256.is_empty() => return row.docling_version.is_empty() && digest == row.raw_sha256,
             Err(_) => {}
@@ -220,7 +221,7 @@ fn readable_markdown(path: &Path, row: &Row) -> bool {
     let zst = path.extension().is_some_and(|e| e == "zst");
     if !row.docling_version.is_empty() {
         let Some(text) = read_text_maybe_zst(path, row) else { return false };
-        if row.md_sha256.is_empty() && !zst && !recover::plain_checksum(path, &row.md_path).is_file() {
+        if row.md_sha256.is_empty() && !zst && !recover::plain_checksum(path, &row.md_path).is_ok_and(|p| p.is_file()) {
             return false;
         }
         let name = path.file_name().unwrap().to_string_lossy();
@@ -316,7 +317,7 @@ impl Doc<'_> {
             let assets = wfs::parent(&dest).join(format!("{}_assets", plan::assets_stem(&md_name)));
             let assets_name = assets.file_name().unwrap().to_string_lossy().into_owned();
             if !o.compress {
-                wfs::check_write(&recover::plain_checksum(&dest, &md_rel))?;
+                wfs::check_write(&recover::plain_checksum(&dest, &md_rel)?)?;
             }
             if convert_body {
                 wfs::check_names(&wfs::parent(&dest), &assets_name)?;

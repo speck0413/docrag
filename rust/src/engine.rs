@@ -56,6 +56,9 @@ pub struct Config {
     pub exporter: Option<String>,
     /// Which program chunks and embeds the search index: "python" (default) or "rust" (`docrag index-build`).
     pub indexer: Option<String>,
+    /// Which program publishes documents for `docrag ingest` and uploads: "python" (default, `docrag-ingest add`) or
+    /// "rust" (`docrag writer-add`, docmill conversions only).
+    pub writer: Option<String>,
     #[serde(default)]
     pub paths: PathsConfig,
     #[serde(default)]
@@ -305,6 +308,9 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
             }
             if !matches!(cfg.exporter.as_deref(), None | Some("python" | "rust")) {
                 return Err("Set exporter to python or rust.".into());
+            }
+            if !matches!(cfg.writer.as_deref(), None | Some("python" | "rust")) {
+                return Err("Set writer to python or rust.".into());
             }
             if !matches!(cfg.indexer.as_deref(), None | Some("python" | "rust")) {
                 return Err("Set indexer to python or rust.".into());

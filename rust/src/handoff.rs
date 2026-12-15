@@ -19,6 +19,8 @@ pub struct Ingester {
     pub github_args: Vec<String>,
     pub timeout_secs: u64,
     pub expected_store_id: Option<String>,
+    /// The writer subcommand: `add` (docrag-ingest) or `writer-add` (this program).
+    pub verb: &'static str,
 }
 
 pub struct AddOpts<'a> {
@@ -267,12 +269,24 @@ impl Ingester {
             github_args: Vec::new(),
             timeout_secs: 3600,
             expected_store_id: None,
+            verb: "add",
             cmd: if cmd.is_empty() {
                 vec!["docrag-ingest".to_string()]
             } else {
                 cmd.to_vec()
             },
         }
+    }
+
+    /// The writer docrag.toml selects: `docrag-ingest add` (or `ingest_command`), or with `writer = "rust"` this
+    /// program's own `writer-add`, which takes the same arguments and answers the same way.
+    pub fn for_config(cfg: &crate::engine::Config) -> Self {
+        if cfg.writer.as_deref() == Some("rust") {
+            if let Ok(exe) = std::env::current_exe() {
+                return Ingester { verb: "writer-add", ..Ingester::new(&[exe.to_string_lossy().into_owned()]) };
+            }
+        }
+        Ingester::new(&cfg.ingest_command)
     }
 
     pub fn available(&self) -> bool {
@@ -304,7 +318,7 @@ impl Ingester {
         if let Some(id) = &self.expected_store_id {
             c.env("DOCRAG_EXPECTED_STORE_ID", id);
         }
-        c.arg("add").args(files).args(&self.github_args);
+        c.arg(self.verb).args(files).args(&self.github_args);
         if let Some(converter) = &self.converter {
             c.arg("--converter").arg(converter);
         }

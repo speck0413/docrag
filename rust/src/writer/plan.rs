@@ -269,12 +269,17 @@ fn heading(line: &str) -> Option<String> {
 pub fn stage_markdown(dest: &Path, data: &[u8], rel_name: &str, compress: bool) -> Result<Staged, String> {
     let fail = |e: io::Error| format!("Cannot write {}: {e}", dest.display());
     let file = fs::File::create(dest).map_err(fail)?;
-    let mut out: Box<dyn Write> = if compress {
+    // Never flushed before the end: a flush would close a zstd block early, and Python's frame has none.
+    enum Out {
+        Zstd(zstd::stream::Encoder<'static, fs::File>),
+        Plain(io::BufWriter<fs::File>),
+    }
+    let mut out = if compress {
         let mut enc = zstd::stream::Encoder::new(file, 3).map_err(fail)?;
         enc.include_checksum(true).map_err(fail)?;
-        Box::new(enc.auto_finish())
+        Out::Zstd(enc)
     } else {
-        Box::new(io::BufWriter::new(file))
+        Out::Plain(io::BufWriter::new(file))
     };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut heads: Vec<String> = Vec::new();
@@ -288,7 +293,11 @@ pub fn stage_markdown(dest: &Path, data: &[u8], rel_name: &str, compress: bool) 
             }
         };
         digest.update(line.as_bytes());
-        out.write_all(line.as_bytes()).map_err(fail)?;
+        match &mut out {
+            Out::Zstd(w) => w.write_all(line.as_bytes()),
+            Out::Plain(w) => w.write_all(line.as_bytes()),
+        }
+        .map_err(fail)?;
         // Python reads at most 65536 characters at a time and looks for a heading only in a line's first piece.
         if heads.len() < 10 {
             let first: String = line.chars().take(65536).collect();
@@ -299,8 +308,11 @@ pub fn stage_markdown(dest: &Path, data: &[u8], rel_name: &str, compress: bool) 
             }
         }
     }
-    out.flush().map_err(fail)?;
-    drop(out);
+    match out {
+        Out::Zstd(w) => w.finish().map(drop),
+        Out::Plain(mut w) => w.flush(),
+    }
+    .map_err(fail)?;
     let title = heads.first().map(String::as_str).unwrap_or_else(|| stem(rel_name)).chars().take(120).collect();
     Ok(Staged { title, headings: heads.join(" | "), replaced, md_sha256: store::hex_digest(digest.finish()) })
 }
