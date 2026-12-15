@@ -23,6 +23,11 @@ default writer and the store format is unchanged; everything below is opt-in.
   other builder is rebuilt, so switching `indexer` rebuilds the store's indexes once and the two builders'
   vectors never mix. Chunks are identical; with the test `hash` model the vectors are too.
   `scripts/index_parity.py` compares the two builders on copies of a store.
+- **Archive unpacking in Rust, not yet wired in.** The hidden `docrag writer-unpack` unpacks `.zip`, `.tar.gz`
+  and `.tar.zst` with the writer's limits and checks and lists the same members, warnings and errors as
+  docrag-ingest (`tests/test_unpack_rust.py` compares them on hostile archives). Fixed in docrag-ingest: with
+  current Python 3.13 the strict TAR header check never ran, so a damaged later header followed by zero blocks
+  ended the archive early instead of failing.
 
 ## 0.4.2
 

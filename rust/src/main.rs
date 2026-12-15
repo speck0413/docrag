@@ -268,6 +268,29 @@ enum Cmd {
         #[arg(long)]
         plans: Option<PathBuf>,
     },
+    /// Unpack one .zip, .tar.gz or .tar.zst with the writer's limits and print its members as JSON
+    #[command(hide = true, name = "writer-unpack")]
+    WriterUnpack {
+        archive: PathBuf,
+        /// Staging folder that receives the members
+        dest: PathBuf,
+        /// Store folder of the archive ("" or ending in "/")
+        #[arg(long, default_value = "")]
+        prefix: String,
+        #[arg(long, default_value_t = writer::unpack::MAX_MEMBERS)]
+        max_archive_files: u64,
+        #[arg(long, default_value_t = writer::unpack::MAX_GB)]
+        max_unpacked_gb: u64,
+        /// Store folders (md/, raw/) whose free inodes must also cover the members
+        #[arg(long)]
+        root: Vec<PathBuf>,
+        /// Tests: free bytes to assume instead of asking the file system
+        #[arg(long, hide = true)]
+        test_free_bytes: Option<u64>,
+        /// Tests: free inodes to assume instead of asking the file system
+        #[arg(long, hide = true)]
+        test_free_inodes: Option<i64>,
+    },
 }
 
 struct McpClient {
@@ -570,6 +593,16 @@ fn main() {
         if let Err(e) = indexer::run(md, folders) {
             eprintln!("docrag error: {e}");
             std::process::exit(1);
+        }
+        return;
+    }
+    if let Cmd::WriterUnpack { archive, dest, prefix, max_archive_files, max_unpacked_gb, root, test_free_bytes, test_free_inodes } = &cli.cmd {
+        match writer::unpack::run_cli(archive, dest, prefix, *max_archive_files, *max_unpacked_gb, root, *test_free_bytes, *test_free_inodes) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("docrag error: {e}");
+                std::process::exit(1);
+            }
         }
         return;
     }
@@ -894,7 +927,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } => unreachable!("handled before configuration"),
             Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());

@@ -12,6 +12,7 @@ pub mod lock;
 pub mod ownership;
 pub mod recover;
 pub mod rows;
+pub mod unpack;
 
 use std::fmt;
 use std::io;

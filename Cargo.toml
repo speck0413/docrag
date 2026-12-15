@@ -11,9 +11,13 @@ path = "rust/src/main.rs"
 
 [dependencies]
 base64 = "0.22"
+bzip2 = "0.6"
 hayro = "0.10"
 clap = { version = "4.5", features = ["derive"] }
+crc32fast = "1"
 fastembed = { version = "7.8", optional = true }
+flate2 = "1"
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "optimization"] }
 memmap2 = "0.9"
 memchr = "2"
 png = "0.18"
