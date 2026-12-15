@@ -332,12 +332,15 @@ pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64
                 continue;
             }
         };
-        if paths.contains_key(&rel) {
-            push(&mut out, "errors", json!(format!("Several files map to {rel}. Rename one and retry.")));
-            paths.insert(rel, None);
-        } else {
-            order.push(rel.clone());
-            paths.insert(rel, Some(path));
+        match paths.entry(rel) {
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                push(&mut out, "errors", json!(format!("Several files map to {}. Rename one and retry.", slot.key())));
+                slot.insert(None);
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                order.push(slot.key().clone());
+                slot.insert(Some(path));
+            }
         }
     }
     let rows = locked(o, || super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool))?;
@@ -422,6 +425,9 @@ pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64
     finish(&mut out, o, &touched)?;
     Ok(out)
 }
+
+/// Versions of one document and the original hash of each one's latest row (None: superseded).
+type History = Vec<(String, Option<String>)>;
 
 /// Graph drive item with the fields the sync adds: its path below the selection and its source address.
 struct Item {
@@ -586,7 +592,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
     }
     let originals: HashMap<(String, String), String> =
         rows.iter().map(|m| ((store::doc_key(m), m.version.to_lowercase()), super::source_name(m))).collect();
-    let mut histories: Option<HashMap<String, Vec<(String, Option<String>)>>> = None;
+    let mut histories: Option<HashMap<String, History>> = None;
     let mut staged: HashMap<(String, String), Value> = HashMap::new();
     let mut touched = Vec::new();
     let td = tempfile::Builder::new()
@@ -638,7 +644,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                     // label for retries, even for versions created by older writers.
                     digest = file_hash(&src).map_err(failed)?;
                     let all = histories.get_or_insert_with(|| {
-                        let mut h: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+                        let mut h: HashMap<String, History> = HashMap::new();
                         for m in &rows {
                             let entry = h.entry(store::doc_key(m)).or_default();
                             let sha = m.is_latest.then(|| m.raw_sha256.clone());
@@ -727,7 +733,10 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
 
 /// Reserve each document key for its Graph item before downloading (a failed sync may already have published
 /// versions). Returns the accepted items, their Markdown names and the tool's rows.
-fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<String>) -> Result<(Vec<Item>, HashMap<String, String>, Vec<Meta>), String> {
+/// Accepted items, their Markdown names and the tool's rows.
+type Reserved = (Vec<Item>, HashMap<String, String>, Vec<Meta>);
+
+fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<String>) -> Result<Reserved, String> {
     let prefix = format!("{}\t{}\t{}\t", o.category, o.vendor, o.tool);
     let mut items = Some(items);
     locked(o, || {

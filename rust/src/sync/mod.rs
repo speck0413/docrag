@@ -545,7 +545,10 @@ pub fn tool_rows(md: &Path, category: &str, vendor: &str, tool: &str) -> Result<
 }
 
 /// Reserved SharePoint keys, read under the publication lock.
-pub fn graph_owners(md: &Path) -> Result<Vec<(String, (String, String))>, String> {
+/// SharePoint drive and item.
+pub type Identity = (String, String);
+
+pub fn graph_owners(md: &Path) -> Result<Vec<(String, Identity)>, String> {
     let invalid = || "Invalid SharePoint identities. Restore .sharepoint_items.json from backup and retry.".to_string();
     let data = match fs::read(md.join(".sharepoint_items.json")) {
         Ok(data) => data,
@@ -806,7 +809,7 @@ mod tests {
     #[test]
     fn python_json_and_quote() {
         let v = serde_json::json!(["https://sp/Specs", "/m\u{e9}d", "docs", true]);
-        assert_eq!(py_dumps(&v, None, false), r#"["https://sp/Specs", "/méd", "docs", true]"#);
+        assert_eq!(py_dumps(&v, None, false), "[\"https://sp/Specs\", \"/m\\u00e9d\", \"docs\", true]");
         let v = serde_json::json!({"b": [], "a": {"x": "\u{1F600}"}});
         assert_eq!(py_dumps(&v, Some(2), true), "{\n  \"a\": {\n    \"x\": \"\\ud83d\\ude00\"\n  },\n  \"b\": []\n}");
         assert_eq!(quote("a b/é~", "/"), "a%20b/%C3%A9~");
