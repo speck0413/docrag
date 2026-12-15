@@ -17,6 +17,8 @@
 //! - Fix: blocks inside a list item (code, a table, a paragraph, a sub-list next to them) are written after the
 //!   item's text, indented to its content column with blank lines around them, as docling-core's
 //!   `_serialize_list_continuations` does, instead of flush left.
+//! - Fix: a table inside a table cell is flattened to its cells' text, joined with spaces and without its
+//!   caption, as docling-core does for a table nested in a rich cell (`_collect_subtree_text`).
 use serde_json::Value as V;
 use std::collections::{BTreeMap, HashSet};
 
@@ -218,8 +220,70 @@ struct Writer<'a> {
     attached: HashSet<&'a str>,
     /// The last list item written had blocks after its text: docling-core leaves a blank line before the next item.
     gap: bool,
+    /// Rendering a rich table cell: a table met inside is flattened (docling-core `_nested_in_table`).
+    in_cell: usize,
 }
 impl<'a> Writer<'a> {
+    /// docling-core `_collect_subtree_text`: every text in the subtree joined with spaces (an inline group's runs
+    /// as they are); a table gives its grid cells' text, a cell repeated in each slot it spans, rich cells once.
+    fn flat(&self, n: &'a V, depth: usize) -> String {
+        if depth > 256 || n["content_layer"] == "furniture" {
+            return String::new();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if n["label"] == "table" {
+            let data = &n["data"];
+            let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
+            if h.saturating_mul(w) > 5_000_000 {
+                return String::new();
+            }
+            let mut grid: Vec<Option<&V>> = vec![None; h * w];
+            for c in array(&data["table_cells"]) {
+                for i in index(&c["start_row_offset_idx"])..index(&c["end_row_offset_idx"]).min(h) {
+                    for j in index(&c["start_col_offset_idx"])..index(&c["end_col_offset_idx"]).min(w) {
+                        grid[i * w + j] = Some(c)
+                    }
+                }
+            }
+            let mut rich = HashSet::new();
+            for c in grid.into_iter().flatten() {
+                let text = match self.resolve(&c["ref"]) {
+                    Some(group) => {
+                        if !rich.insert((index(&c["start_row_offset_idx"]), index(&c["start_col_offset_idx"]))) {
+                            continue;
+                        }
+                        self.flat(group, depth + 1)
+                    }
+                    None => string(&c["text"]).to_owned(),
+                };
+                if !text.is_empty() {
+                    parts.push(text)
+                }
+            }
+            return parts.join(" ");
+        }
+        let text = string(&n["text"]);
+        if string(&n["self_ref"]).starts_with("#/texts/") && !text.is_empty() {
+            parts.push(text.to_owned())
+        }
+        for r in array(&n["children"]) {
+            if let Some(child) = self.resolve(r) {
+                let t = self.flat(child, depth + 1);
+                if !t.is_empty() {
+                    parts.push(t)
+                }
+            }
+        }
+        parts.join(if n["label"] == "inline" { "" } else { " " })
+    }
+    fn mark_seen(&mut self, n: &'a V, depth: usize) {
+        self.seen.insert(string(&n["self_ref"]));
+        for r in array(&n["children"]) {
+            if let Some(child) = self.resolve(r).filter(|_| depth < 256) {
+                self.mark_seen(child, depth + 1)
+            }
+        }
+    }
     fn resolve(&self, r: &V) -> Option<&'a V> {
         self.doc.pointer(string(&r["$ref"]).strip_prefix('#')?)
     }
@@ -235,7 +299,10 @@ impl<'a> Writer<'a> {
         let first = array(&data["table_cells"]).iter().map(|c| index(&c["start_col_offset_idx"])).min().unwrap_or(0);
         for c in array(&data["table_cells"]) {
             let text = if let Some(group) = self.resolve(&c["ref"]) {
-                self.detached(group, depth + 1, false, 0)
+                self.in_cell += 1;
+                let text = self.detached(group, depth + 1, false, 0);
+                self.in_cell -= 1;
+                text
             } else {
                 string(&c["text"]).into()
             };
@@ -332,6 +399,14 @@ impl<'a> Writer<'a> {
                 }
             }
         };
+        if self.in_cell > 0 && label == "table" {
+            let text = self.flat(n, depth);
+            self.mark_seen(n, depth);
+            if !text.is_empty() {
+                out.emit(before, &text, page);
+            }
+            return;
+        }
         let inner = Scope { depth: depth + 1, level, inline: true, page };
         if label != "code" {
             for cap in array(&n["captions"]) {
@@ -487,6 +562,7 @@ fn render(doc: &V, placeholder: &str, by_page: bool) -> Render {
         seen: HashSet::new(),
         attached,
         gap: false,
+        in_cell: 0,
         office: mime.contains("presentationml") || mime.contains("spreadsheetml"),
         part_number: 0,
     }

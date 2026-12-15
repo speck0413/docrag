@@ -3,7 +3,7 @@
 Each graph exercises parts of `ingest.py` `_export`: pages (one empty), picture placement in and out of the body
 tree, skipped small pictures, captions and footnotes with formatting, a hyperlink and line breaks, a list that mixes
 enumerated and plain items, OCR text children, a table, a code block holding a literal page marker, text that needs
-escaping, and list items holding blocks.
+escaping, list items holding blocks, and a table inside a table cell.
 `stations.json` is Docling's own graph of tests/fixtures/stations.pdf (needs Docling and its cached models).
 
     uv run python scripts/make_export_fixtures.py [--stations]
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from docling_core.types.doc import (BoundingBox, ContentLayer, DocItemLabel, DoclingDocument, Formatting, GroupLabel,
-                                    ImageRef, ProvenanceItem, Size, TableCell, TableData)
+                                    ImageRef, ProvenanceItem, RichTableCell, Size, TableCell, TableData)
 from PIL import Image
 
 OUT = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "export"
@@ -104,6 +104,22 @@ def lists() -> DoclingDocument:
     empty = doc.add_list_item("", enumerated=True, marker="", parent=numbered)
     doc.add_code("only a block", parent=empty)
     doc.add_text(DocItemLabel.TEXT, "After the lists.")
+    # A table in a table cell: docling-core flattens it to its cells' text, without its caption.
+    outer_cells = [TableCell(text=t, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                             end_col_offset_idx=c + 1, column_header=r == 0)
+                   for r, row in enumerate([["Option", "Description"], ["range", ""]]) for c, t in enumerate(row)
+                   if (r, c) != (1, 1)]
+    table = doc.add_table(data=TableData(num_rows=2, num_cols=2, table_cells=outer_cells))
+    cell = doc.add_group(label=GroupLabel.UNSPECIFIED, parent=table)
+    doc.add_text(DocItemLabel.TEXT, "Index options:", parent=cell)
+    inner_cells = [TableCell(text=t, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                             end_col_offset_idx=c + (2 if (r, c) == (1, 0) else 1), column_header=r == 0)
+                   for r, row in enumerate([["min", "max"], ["both_required", ""]]) for c, t in enumerate(row)
+                   if (r, c) != (1, 1)]
+    inner_cap = doc.add_text(DocItemLabel.CAPTION, "Range options", parent=cell)
+    doc.add_table(data=TableData(num_rows=2, num_cols=2, table_cells=inner_cells), caption=inner_cap, parent=cell)
+    table.data.table_cells.append(RichTableCell(text="", ref=cell.get_ref(), start_row_offset_idx=1,
+                                                end_row_offset_idx=2, start_col_offset_idx=1, end_col_offset_idx=2))
     return doc
 
 

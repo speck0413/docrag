@@ -73,6 +73,8 @@ def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     assert "- Start the pool:\n\n  ```\n  SQL> execute start_pool;\n    indented\n  ```\n\n- A plain item\n" in lists
     assert "\n  - sub one\n  - sub two\n\n    ```\n    deep code\n    ```\n\n  A closing paragraph  \n" in lists
     assert "10. Tenth\n\n    ```\n    ten\n    ```\n\n- b) Lettered\n\n  Lettered body.\n\n3. \n   ```\n" in lists
+    # A table in a table cell is flattened to its cells' text, unescaped and without its caption.
+    assert "| range    | Index options:  min max both_required both_required |" in lists and "Range options" not in lists
 
 
 def test_rust_zst_matches_the_store(tmp_path):
