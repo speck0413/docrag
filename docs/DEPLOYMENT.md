@@ -88,9 +88,10 @@ At most, IT runs these, all in one request:
 | or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
 | other machines reaching it directly (`--host 0.0.0.0`) | `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload` |
 
-After IT has run them, run the same `./install.sh` command again, with the same options. Then add a first document with
-`/data/docrag/bin/docrag-ingest add handbook.pdf --vendor acme --tool widget --version 4`, which marks the store as
-yours, and start the service with `systemctl --user start docrag` (or `sudo systemctl start docrag`).
+After IT has run them, run the same `./install.sh` command again, with the same options. It creates the empty store
+in `/data/docrag/store`, so you can start the service straight away with `systemctl --user start docrag` (or
+`sudo systemctl start docrag`), then add documents with
+`/data/docrag/bin/docrag-ingest add handbook.pdf --vendor acme --tool widget --version 4`.
 
 - **What you can edit.** `start.sh` (address, port, flags), `env.sh` (environment, such as a proxy) and
   `docrag.toml`. The service only runs `/usr/bin/bash /data/docrag/start.sh`, so edit freely and restart it;
@@ -207,8 +208,7 @@ The writer checks the manifested originals and marks all three roots. Restart th
 It refuses an empty mountpoint even with uploads enabled. If the store disappears
 while serving, requests return HTTP 503 until the mount is restored. For a new
 store, mount the intended volume, save the configuration below and run
-`docrag-ingest add manual.pdf --vendor acme --tool widget --version 1` as the writer
-from the configuration directory. For an existing store, restore the mount or fix the path.
+`docrag-ingest init` as the writer from the configuration directory; the server then starts on the empty store. For an existing store, restore the mount or fix the path.
 
 ```toml
 # docrag.toml on the server

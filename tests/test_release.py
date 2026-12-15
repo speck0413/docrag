@@ -50,7 +50,7 @@ def test_lockfiles_constraints_and_release_workflow():
 
     from packaging.requirements import Requirement
 
-    assert __version__ == "0.4.1"
+    assert __version__ == "0.4.2"
     for file, name in (("Cargo.lock", "docrag"), ("uv.lock", "docrag-ingest")):
         packages = tomllib.loads((REPO / file).read_text(encoding="utf-8"))["package"]
         assert [p["version"] for p in packages if p["name"] == name] == [__version__]

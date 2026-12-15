@@ -1,6 +1,6 @@
 {
   "name": "docrag",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "docrag skill and read-only `docrag mcp` server: grep, read, figures and citations over a documentation store.",
   "author": {
     "name": "speck0413"

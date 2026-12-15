@@ -364,7 +364,7 @@ case "$1" in
         venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0 ;;
         pip) [ -z "${FAKE_PIP_FAIL:-}" ] || { echo "pip: no network" >&2; exit 1; }
              [ -z "${FAKE_PIP_SLOW:-}" ] || { touch "$FAKE_PIP_SLOW"; sleep 60; }
-             printf '#!/bin/sh\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
+             printf '#!/bin/sh\necho "$*" >> "${FAKE_WRITER_LOG:-/dev/null}"\n[ -z "${FAKE_INIT_FAIL:-}" ] || [ "$1" != init ] || { echo "the share is read-only" >&2; exit 1; }\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR args=$*"\n' > "$(dirname "$0")/docrag-ingest"
              chmod +x "$(dirname "$0")/docrag-ingest"; exit 0 ;;
       esac ;;
 esac
@@ -385,6 +385,17 @@ def writer_install(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path, dic
     r = run(b, ["--service", "system", str(folder)], path_env)
     assert r.returncode == 0, r.stdout + r.stderr
     return b, folder, path_env
+
+
+def test_a_writer_install_creates_its_own_store_so_the_service_starts_empty(tmp_path: Path, env: dict[str, str]):
+    log = tmp_path / "writer.log"
+    b, folder, path_env = writer_install(tmp_path, {**env, "FAKE_WRITER_LOG": str(log)})
+    store = folder / "store"
+    assert log.read_text() == f"init --md {store}/md --raw {store}/raw --archive {store}/archive\n"
+    r = run(b, [str(folder)], {**path_env, "FAKE_INIT_FAIL": "1"})
+    assert r.returncode == 1
+    assert f"creating the store in {store} failed: the share is read-only" in r.stdout + r.stderr
+    assert "Add documents (the service also starts on the empty store)" in run(b, [str(folder)], path_env).stdout
 
 
 def test_the_writer_keeps_a_given_config_and_refuses_to_run_from_a_copy(tmp_path: Path, env: dict[str, str]):

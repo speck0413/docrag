@@ -1,8 +1,18 @@
 # Changelog
 
-## 0.4.1
+## 0.4.2
 
 Unreleased
+
+- **A new server starts on an empty store.** `docrag-ingest init` creates an empty store (or confirms an
+  existing one), with the same format and ownership markers the first `add` writes. `install.sh` runs it for
+  the folder's own store, so the service starts before the first document. The server still refuses a
+  folder with no store, such as an unmounted share, and now says to run `docrag-ingest init` on the machine
+  that writes the store.
+
+## 0.4.1
+
+2026-12-15
 
 Markdown output, the store format and search are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
 

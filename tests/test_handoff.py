@@ -100,6 +100,35 @@ def test_server_ingest_from_client(tmp_path: Path, env: dict, serve) -> None:
     assert "changed" in docrag(["read", "docs/acme/widget/v1.0/a.md.zst"], client, env).stdout
 
 
+def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serve) -> None:
+    from conftest import RUST, ingest
+    import subprocess
+
+    cfg = write_cfg(tmp_path / "server", md=tmp_path / "server/store/md", allow_upload=True)
+    refused = subprocess.run([str(RUST), "serve", "--port", "0"], cwd=cfg, env=env, capture_output=True, text=True,
+                             timeout=60, stdin=subprocess.DEVNULL)
+    assert refused.returncode and "run docrag-ingest init on the machine that writes it" in refused.stderr
+    first = ingest(["init"], cfg, env)
+    assert first.returncode == 0, first.stderr
+    assert json.loads(first.stdout) == {"store": str((tmp_path / "server/store/md").resolve())}
+    owner = (tmp_path / "server/store/md/.docrag-owner").read_bytes()
+    for role in ("raw", "archive"):
+        assert (tmp_path / f"server/store/{role}/.docrag-owner").read_bytes() == role.encode() + owner[2:]
+    assert (tmp_path / "server/store/md/.docrag-format").read_bytes() == b"0.4.0\n"
+    assert ingest(["init"], cfg, env).returncode == 0  # again: the same store, the same ID
+    assert (tmp_path / "server/store/md/.docrag-owner").read_bytes() == owner
+    srv = serve(cfg)
+    assert srv.get("/v1/health") == (200, {"ok": True, "ingest": True, "search": False})
+    client = write_cfg(tmp_path / "client", url=srv.url, allow_upload=True, ingest_command=None)
+    listed = docrag(["ls"], client, env)
+    assert listed.returncode == 0, listed.stderr
+    r = docrag(args(make_files(tmp_path) / "a.md"), client, env)
+    assert r.returncode == 0, r.stderr
+    assert "Vcc 3.3 V" in docrag(["grep", "Vcc"], client, env).stdout
+    assert ingest(["init"], cfg, env).returncode == 0  # a store with documents is confirmed, not changed
+    assert (tmp_path / "server/store/md/.docrag-owner").read_bytes() == owner
+
+
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:
     ro = serve(server_store(tmp_path / "ro"))
     assert ro.post("/v1/ingest", upload("a.md", b"# A\n"))[0] == 403

@@ -664,7 +664,7 @@ def test_server_requires_existing_store(tmp_path, env, uploads):
     cfg = write_cfg(tmp_path, md=md, allow_upload=uploads)
     result = docrag(["serve", "--port", "0"], cfg, env)
     assert result.returncode == 1 and "md_dir" in result.stderr and "mount" in result.stderr
-    assert "docrag-ingest add" in result.stderr and not md.parent.exists()
+    assert "docrag-ingest init" in result.stderr and not md.parent.exists()
 
 
 def test_first_run_sources_and_missing_path_exit(tmp_path, env):
@@ -725,7 +725,7 @@ def test_server_rejects_unmarked_directory(tmp_path, env, uploads, contents):
         (md / "manual.md").write_text("ordinary folder")
     cfg = write_cfg(tmp_path, md=md, allow_upload=uploads)
     result = docrag(["serve", "--port", "0"], cfg, env)
-    assert result.returncode == 1 and "docrag-ingest add" in result.stderr and "mount" in result.stderr
+    assert result.returncode == 1 and "docrag-ingest init" in result.stderr and "mount" in result.stderr
     assert not (md / ".docrag-owner").exists()
 
 

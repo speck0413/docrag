@@ -2128,6 +2128,18 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
     return removed
 
 
+def init_store(md_root: Path, raw_root: Path) -> None:
+    """Create an empty store, or confirm an existing one, so a server can start before the first document."""
+    for root in (md_root, raw_root, archive_root(raw_root)):
+        root.mkdir(parents=True, exist_ok=True)
+    md, raw = md_root.resolve(strict=True), raw_root.resolve()
+    validate_roots(md, raw)
+    with Lock(md / ".ingest.lock"):
+        check_format(md)
+        recover(md, raw)
+        ownership(md, raw, claim=True)
+
+
 def recover_add(md: Path, raw: Path) -> None:
     md, raw = md.resolve(), raw.resolve()
     with Lock(md / ".ingest.lock"):

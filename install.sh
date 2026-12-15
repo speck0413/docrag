@@ -551,6 +551,12 @@ trap - ERR INT TERM HUP
 # One rename takes the whole transaction out of reach of recovery before anything in it is deleted.
 mv "$up" "$folder/.upgrade.done"
 rm -rf "$folder/.upgrade.done" "$folder/tmp/requirements.txt"
+# The writer creates the folder's own store now, so the service starts before the first document.
+# Always the folder's store, never a docrag.toml path that may be an unmounted share.
+if [ "$reader_only" = 0 ] && ! out=$("$folder/bin/docrag-ingest" init --md "$folder/store/md" --raw "$folder/store/raw" \
+    --archive "$folder/store/archive" 2>&1 >/dev/null); then
+  missing+=("docrag $version is installed, but creating the store in $folder/store failed: ${out##*$'\n'} Fix that, then run install.sh again.")
+fi
 unit_text > "$unit"
 if [ "$service" = user ] && [ "$user_bus" = 1 ]; then
   if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
@@ -574,8 +580,8 @@ report
 echo
 echo "Next:"
 [ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT."
-if [ "$reader_only" = 0 ] && [ -z "$(ls -A "$folder/store/md" 2>/dev/null)" ]; then
-  echo "  - Add a first document; this marks the store as yours:"
+if [ "$reader_only" = 0 ] && [ -z "$(ls "$folder/store/md" 2>/dev/null)" ]; then
+  echo "  - Add documents (the service also starts on the empty store):"
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
 elif [ "$reader_only" = 1 ]; then
   echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
