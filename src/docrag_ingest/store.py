@@ -2138,7 +2138,7 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
 _LOCK_TEXT = re.compile(rb"( host=\S* pid=\d+ time=[0-9.e+-]+)?")
 
 
-def _only_leftovers(role: str, root: Path) -> bool:
+def _only_leftovers(role: str, root: Path, held: bool = False) -> bool:
     """An unmarked root may hold only what an interrupted init or first add leaves behind, each checked by type and
     contents, never opened for writing: anything else may be someone's files."""
     for entry in root.iterdir():
@@ -2146,7 +2146,8 @@ def _only_leftovers(role: str, root: Path) -> bool:
         if re.fullmatch(r"\.stage-[0-9a-f]{32}", name):
             ok = plain
         elif name == (".ingest.lock" if role == "md" else ".owner.lock"):
-            ok = plain and _LOCK_TEXT.fullmatch(entry.read_bytes()) is not None
+            # The md lock this init holds is its own (and Windows refuses to read a locked file).
+            ok = plain and ((held and role == "md") or _LOCK_TEXT.fullmatch(entry.read_bytes()) is not None)
         elif role == "md" and name == ".docrag-format":
             ok = plain and entry.read_bytes() == FORMAT
         elif role == "md" and name == ".claim.json":
@@ -2158,9 +2159,9 @@ def _only_leftovers(role: str, root: Path) -> bool:
     return True
 
 
-def _refuse_foreign(roots: dict[str, Path]) -> None:
+def _refuse_foreign(roots: dict[str, Path], held: bool = False) -> None:
     for role, root in roots.items():
-        if root.is_dir() and not (root / ".docrag-owner").exists() and not _only_leftovers(role, root):
+        if root.is_dir() and not (root / ".docrag-owner").exists() and not _only_leftovers(role, root, held):
             raise ValueError(f"{root} already holds files but no docrag store. Choose an empty folder for a new store; "
                              "on a new disk, use a folder inside it, not its top level (which holds lost+found).")
 
@@ -2187,7 +2188,7 @@ def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
         with Lock(md / ".ingest.lock"):
             # Again under the lock, just before the claim: a check that misread a share earlier cannot let a folder
             # with someone's files through.
-            _refuse_foreign(roots)
+            _refuse_foreign(roots, held=True)
             check_format(md)
             recover(md, raw)
             ownership(md, raw, claim=True)
