@@ -183,7 +183,8 @@ def test_search_on_a_new_store_asks_for_the_first_index(tmp_path: Path, env: dic
     (tmp_path / "fresh/store").mkdir()
     assert ingest(["init"], fresh, env).returncode == 0
     r = docrag(["search", "Vcc"], fresh, env)  # loud until a document is indexed, never a silent empty answer
-    assert r.returncode == 1 and "0 results" not in r.stdout and "docrag-ingest index" in r.stderr
+    assert r.returncode == 1 and "0 results" not in r.stdout and "has no documents yet" in r.stderr
+    assert "has no documents yet" not in docrag(["search", "Vcc"], blank, env).stderr  # unmarked: not a new store
 
 
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:

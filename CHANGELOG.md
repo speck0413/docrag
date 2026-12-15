@@ -7,22 +7,19 @@ Unreleased
 Markdown output and the store format are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
 
 - **A new server starts on an empty store.** `docrag-ingest init` creates an empty store (or confirms an
-  existing one), with the same format and ownership markers the first `add` writes. `install.sh` runs it for
-  the folder's own store, so the service starts before the first document. The server still refuses a
+  existing one), with the same format and ownership markers the first `add` writes. The server still refuses a
   folder with no store, such as an unmounted share, and now says to run `docrag-ingest init` on the machine
   that writes the store.
-- **`install.sh` creates a store only on a first install.** A later run never creates one, because a missing
-  store then is more likely an unmounted disk. It exits 1 and says to mount the disk, or to run
-  `docrag-ingest init` for a genuinely new store, such as a 0.4.1 install with no documents yet.
-- **`init` only makes new stores.** It refuses a folder that already holds other files (hidden ones included),
-  a link to a missing folder, and a missing parent folder, which may be an unmounted share.
-- **An interrupted first install finishes on a retry:** re-running `install.sh` creates the store it could not.
-- **Search on a new store** still says to run `docrag-ingest index` until the first document is indexed; it never
+- **`init` only makes new stores.** It refuses a folder that already holds other files (hidden ones included;
+  on a new disk use a folder inside it, not its top level), a link to a missing folder, and a missing parent
+  folder, which may be an unmounted share.
+- **`install.sh` creates the store on its first run only,** so the service starts before the first document. A
+  later run never creates store folders or a store, because only the person at the machine can tell a store
+  that was never made from one whose disk is not mounted. It exits 1 and prints the exact command to create
+  it, for a first install that stopped early or a 0.4.1 install with no documents yet.
+- **Search on a new store** says it has no documents yet, until the first one is added and indexed. It never
   answers with a silent empty result.
-- **`install.sh` creates store folders only during a first install,** never over a store that has gone missing.
-- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases. If a first
-  install is killed in the instant after its store is made, and the store's disk is then unmounted before the
-  retry, the retry can make a second, empty store in its place: mount the disk and rerun.
+- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases.
 
 ## 0.4.1
 

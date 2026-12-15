@@ -2156,8 +2156,8 @@ def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
         names = {entry.name for entry in root.iterdir() if not re.fullmatch(r"\.stage-[0-9a-f]{32}", entry.name)}
         fmt = root / ".docrag-format"
         if names - _FRESH[role] or (fmt.exists() and fmt.read_bytes() != b"0.4.0\n"):
-            raise ValueError(f"{root} already holds files but no docrag store. Choose an empty folder for a new store "
-                             "(to adopt a store from docrag 0.3, add one of its documents with docrag-ingest add).")
+            raise ValueError(f"{root} already holds files but no docrag store. Choose an empty folder for a new store; "
+                             "on a new disk, use a folder inside it, not its top level (which holds lost+found).")
     for root in roots.values():
         root.mkdir(exist_ok=True)
     md, raw = md_root.resolve(strict=True), raw_root.resolve()
