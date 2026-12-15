@@ -1,18 +1,16 @@
-//! Where a document goes and what its manifest row says: the naming, manifest and staging rules of `store.py`
-//! (`clean_rel_name`, `md_name_for`, `markdown_names`, `doc_key`, manifests, `stage_markdown`), ported to Rust
-//! for the Rust writer. The rules are the contract in docs/STORE_FORMAT.md; Python and Rust must agree byte for
-//! byte, which `tests/test_writer_publish_rust.py` checks.
+//! Where a document goes and what its manifest row says: the naming and staging rules of `store.py`
+//! (`md_name_for`, `markdown_names`, `source_name`, `version_folder`, `stage_markdown`), ported to Rust for the
+//! Rust writer. Manifest rows themselves are `rows.rs` (core). The rules are the contract in
+//! docs/STORE_FORMAT.md; Python and Rust must agree byte for byte, which `tests/test_writer_publish_rust.py`
+//! checks.
 
-use crate::store::{self, Meta};
+use super::rows::{self, Row as Meta};
+use super::{fs as wfs, Result as WResult};
+use crate::store;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-
-pub const MANIFEST_COLS: [&str; 15] = [
-    "md_path", "raw_path", "raw_sha256", "category", "vendor", "tool", "version", "is_latest", "priority",
-    "docling_version", "source_url", "source_version", "title", "headings", "md_sha256",
-];
 
 /// Python's `str.isspace`, which `strip`, `split` and the regex `\s` use (Rust's `char::is_whitespace` leaves
 /// out U+001C to U+001F).
@@ -81,14 +79,6 @@ pub fn source_name(m: &Meta) -> String {
 /// The path below the version folder (`md_path.split("/", 4)[-1]`).
 pub fn below_version(md_path: &str) -> &str {
     md_path.splitn(5, '/').last().unwrap_or_default()
-}
-
-/// Identity of a document across versions: category, vendor, tool and the case-folded path below the version.
-pub fn doc_key(m: &Meta) -> String {
-    let parts: Vec<&str> = m.md_path.split('/').collect();
-    let rest = if parts.len() > 4 { parts[4..].join("/") } else { parts.join("/") };
-    let rest = rest.strip_suffix(".zst").unwrap_or(&rest);
-    format!("{}\t{}\t{}\t{}", m.category, m.vendor, m.tool, fold(rest))
 }
 
 /// A dict in insertion order, as the Python naming code iterates its dicts.
@@ -229,164 +219,19 @@ pub fn markdown_names(names: &[String], rows: &[Meta], version: &str, replace_si
     Ok(result)
 }
 
-// ---------- manifests ----------
-
-fn clean(s: &str) -> String {
-    s.replace(['\t', '\n', '\r'], " ")
-}
-
-/// `store.manifest_text`: header, then one row per document sorted by `md_path`.
-pub fn manifest_text(rows: &BTreeMap<String, Meta>, legacy: bool) -> String {
-    let cols = if legacy { &MANIFEST_COLS[..14] } else { &MANIFEST_COLS[..] };
-    let mut out = cols.join("\t") + "\n";
-    for m in rows.values() {
-        let mut fields = vec![
-            m.md_path.clone(), m.raw_path.clone(), m.raw_sha256.clone(), m.category.clone(), m.vendor.clone(),
-            m.tool.clone(), m.version.clone(), if m.is_latest { "true" } else { "false" }.into(),
-            format!("{:.1}", m.priority), clean(&m.docling_version), clean(&m.source_url), clean(&m.source_version),
-            clean(&m.title), clean(&m.headings),
-        ];
-        if !legacy {
-            fields.push(m.md_sha256.clone());
-        }
-        out += &fields.join("\t");
-        out.push('\n');
-    }
-    out
-}
-
-/// A "not found" counts only when a listing of the parent agrees (a share can misreport one lookup); a missing
-/// parent counts once its own absence is confirmed the same way (`store._confirmed_missing`).
-pub fn confirmed_missing(path: &Path) -> io::Result<()> {
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Ok(()) };
-    match fs::read_dir(parent) {
-        Ok(entries) => {
-            for e in entries {
-                if e?.file_name() == name {
-                    return Err(io::Error::other(format!(
-                        "{} was reported missing but is listed. Check the storage and retry", path.display())));
-                }
-            }
-            Ok(())
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if parent.parent().is_some() && confirmed_missing(parent).is_err() {
-                // Listed above: misreported, or just created by another writer. Decide on what it holds now.
-                if fs::read_dir(parent)?.any(|e| e.is_ok_and(|e| e.file_name() == name)) {
-                    return Err(io::Error::other(format!(
-                        "{} was reported missing but is listed. Check the storage and retry", path.display())));
-                }
-            }
-            Ok(())
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// `store.read_manifest(confirm=True)` for the version folder `folder` (category/vendor/tool/version below md).
-pub fn read_manifest(path: &Path, folder: &str) -> Result<BTreeMap<String, Meta>, String> {
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            confirmed_missing(path).map_err(|e| e.to_string())?;
-            return Ok(BTreeMap::new());
-        }
-        Err(e) => return Err(format!("Cannot read {}. Check the storage and retry. {e}", path.display())),
-    };
-    let invalid = || format!("Invalid manifest {}. Restore it from backup before writing.", path.display());
-    let text = String::from_utf8(bytes).map_err(|_| invalid())?;
-    let parsed = store::parse_manifest(&text, folder).map_err(|_| invalid())?;
-    let rows: BTreeMap<String, Meta> = parsed.into_iter().map(|m| (m.md_path.clone(), m)).collect();
-    let legacy = !text.starts_with(&(MANIFEST_COLS.join("\t") + "\n"));
-    if manifest_text(&rows, legacy) != text {
-        return Err(invalid());
-    }
-    Ok(rows)
-}
-
-/// `store.version_folders`: the visible version folders of a tool, every answer confirmed.
-pub fn version_folders(tool: &Path) -> Result<Vec<PathBuf>, String> {
-    let entries = match fs::read_dir(tool) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            confirmed_missing(tool).map_err(|e| e.to_string())?;
-            return Ok(vec![]);
-        }
-        Err(e) if e.raw_os_error() == Some(20) => return Ok(vec![]), // ENOTDIR
-        Err(e) => return Err(format!("Cannot list {}. Check the storage and retry. {e}", tool.display())),
-    };
-    let mut out = Vec::new();
-    for e in entries {
-        let e = e.map_err(|e| format!("Cannot list {}. Check the storage and retry. {e}", tool.display()))?;
-        let name = e.file_name();
-        if name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let path = tool.join(&name);
-        match fs::metadata(&path) {
-            Ok(m) if m.is_dir() => out.push(path),
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                    continue; // a dangling symlink is no version folder
-                }
-                return Err(format!("{} was listed but then reported missing. Check that the store's storage is \
-                                    reachable, then retry the command", path.display()));
-            }
-            Err(err) => return Err(format!("Cannot read {}. Check the storage and retry. {err}", path.display())),
-        }
-    }
-    out.sort();
-    Ok(out)
-}
-
-/// `store.contained`: `root/rel`, refusing a path that a link would redirect.
-pub fn contained(root: &Path, rel: &str) -> Result<PathBuf, String> {
-    let path = root.join(rel);
-    let bad = || format!("Invalid destination {}. Remove links and retry.", path.display());
-    let base = root.canonicalize().map_err(|_| bad())?;
-    let mut cur = base.clone();
-    for part in rel.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
-            return Err(bad());
-        }
-        cur.push(part);
-        if fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(bad());
-        }
-    }
-    Ok(path)
-}
-
-/// `store.tool_manifests`: every version's manifest of one tool, by version folder.
-pub fn tool_manifests(md: &Path, tool_rel: &str) -> Result<BTreeMap<PathBuf, BTreeMap<String, Meta>>, String> {
-    let tool = md.join(tool_rel);
-    let mut out = BTreeMap::new();
-    for folder in version_folders(&tool)? {
-        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
-        let path = contained(&tool, &format!("{name}/manifest.tsv"))?;
-        out.insert(folder, read_manifest(&path, &format!("{tool_rel}/{name}"))?);
-    }
-    Ok(out)
-}
-
-pub fn tool_rows(md: &Path, tool_rel: &str) -> Result<Vec<Meta>, String> {
-    Ok(tool_manifests(md, tool_rel)?.into_values().flat_map(|rows| rows.into_values()).collect())
-}
-
-/// `store.version_folder`: the existing spelling of the version, or the normalised new one.
-pub fn version_folder(md: &Path, tool_rel: &str, version: &str) -> Result<PathBuf, String> {
+/// `store.version_folder`: the existing spelling of the version under `tool`, or the normalised new one. Call
+/// under the writer lock.
+pub fn version_folder(tool: &Path, version: &str) -> WResult<PathBuf> {
     let ver = store::norm_ver(version);
-    let tool = md.join(tool_rel);
-    let aliases: Vec<String> = version_folders(&tool)?
+    let aliases: Vec<String> = rows::version_folders(tool)?
         .iter()
         .filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
         .filter(|n| n.to_lowercase() == ver.to_lowercase())
         .collect();
     if aliases.len() > 1 {
-        return Err("Duplicate version folders differ only by case. Reconcile them before writing.".into());
+        return super::invalid("Duplicate version folders differ only by case. Reconcile them before writing.");
     }
-    contained(&tool, aliases.first().unwrap_or(&ver))
+    wfs::contained(tool, aliases.first().unwrap_or(&ver))
 }
 
 // ---------- staged Markdown ----------
@@ -477,7 +322,12 @@ mod tests {
             version: parts[3].into(),
             is_latest: latest,
             priority: 1.0,
-            ..Default::default()
+            docling_version: String::new(),
+            source_url: String::new(),
+            source_version: String::new(),
+            title: String::new(),
+            headings: String::new(),
+            md_sha256: String::new(),
         }
     }
 

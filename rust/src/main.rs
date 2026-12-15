@@ -10,6 +10,7 @@ mod search;
 mod server;
 mod store;
 mod original;
+#[allow(dead_code)] // the Rust writer is reached only through hidden commands until the switch
 mod writer;
 
 use base64::Engine as _;
@@ -253,6 +254,9 @@ enum Cmd {
         #[arg(long)]
         ocr_words: bool,
     },
+    /// `docrag-ingest add` done by the Rust writer (`writer = "rust"`): same arguments, output and exit codes
+    #[command(hide = true, name = "writer-add")]
+    WriterAdd(writer::publish::AddArgs),
 }
 
 struct McpClient {
@@ -540,6 +544,9 @@ fn main() {
         Ok(c) => c,
         Err(e) => e.exit(),
     };
+    if let Cmd::WriterAdd(add) = &cli.cmd {
+        std::process::exit(writer::publish::main(add, cli.config.as_deref()));
+    }
     // Pure functions of their files for the writer: no configuration or network.
     if let Cmd::ExportMd { graph, stage, name, out, figure_text, ocr_words } = &cli.cmd {
         if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), *ocr_words) {
@@ -876,7 +883,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterAdd(_) => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 
