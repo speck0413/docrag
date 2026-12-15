@@ -1,0 +1,466 @@
+//! DoclingDocument JSON to Markdown, matching docling-core 2.110's `export_to_markdown` byte for byte.
+//!
+//! Copied from docmill 0.3.2 (`docmill/src/serialize.rs` and the `escape`/`fence`/`table` helpers in
+//! `docmill/src/lib.rs`), MIT License, Copyright (c) 2026 speck0413. docmill ports Docling's serializer
+//! (docling-core, MIT, Copyright (c) 2024 International Business Machines).
+//!
+//! Changes from docmill, kept small so they can go back upstream:
+//! - Only what docrag stores: placeholder pictures (with a caller-chosen placeholder), no plain text, no agent
+//!   index, no compact tables, no docmill figure labels (docrag drops `docmill__` metadata before export).
+//! - Page segments instead of page markers: the text is cut at page changes by offset, so a code block that
+//!   contains `<!-- page: N -->` cannot move a cut.
+//! - Fix: an item with no marker in a list whose first item is enumerated is numbered by its position
+//!   (docling-core `first_item_is_enumerated`), not written as `-`.
+//! - Fix: captions and footnotes of a table, picture or code item are written only with that item and without
+//!   their own formatting or hyperlink, as docling-core's `serialize_captions` and `serialize_footnotes` do
+//!   (docling-core skips them where they sit in the body tree).
+use serde_json::Value as V;
+use std::collections::{BTreeMap, HashSet};
+
+fn array(v: &V) -> &[V] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn string(v: &V) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn index(v: &V) -> usize {
+    v.as_u64().unwrap_or_default() as usize
+}
+fn destination(url: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in url.char_indices() {
+        if c.is_ascii_control() || " ()<>\"\\".contains(c) {
+            out += &format!("%{:02X}", c as u32)
+        } else if c == '&'
+            && url[i + 1..].split_once(';').is_some_and(|(entity, _)| {
+                !entity.is_empty() && entity.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
+            })
+        {
+            out += "&amp;"
+        } else {
+            out.push(c)
+        }
+    }
+    out
+}
+fn safe(url: &str) -> bool {
+    let s = url.trim().replace(['\n', '\r', '\t'], "").to_ascii_lowercase();
+    s.split_once(':').is_none_or(|(scheme, _)| {
+        scheme.len() == 1
+            || scheme.contains(['/', '?', '#'])
+            || matches!(scheme, "https" | "http" | "mailto" | "ftp" | "tel" | "ftps" | "file" | "sftp")
+    })
+}
+fn decorate(t: String, node: &V) -> String {
+    let core = t.trim();
+    if core.is_empty() {
+        return t;
+    }
+    let mut s = core.to_owned();
+    for (k, marker) in [("bold", "**"), ("italic", "*"), ("strikethrough", "~~")] {
+        if node["formatting"][k] == true {
+            s = format!("{marker}{s}{marker}")
+        }
+    }
+    if let Some(href) = node["hyperlink"].as_str().filter(|v| !v.is_empty() && safe(v)) {
+        s = format!("[{s}]({})", destination(href))
+    }
+    format!("{}{s}{}", &t[..t.len() - t.trim_start().len()], &t[t.trim_end().len()..])
+}
+fn code(t: &str, lang: &str, inline: bool) -> String {
+    if inline {
+        let f = fence(t, 1);
+        let pad = if t.starts_with('`') || t.ends_with('`') || t.starts_with(' ') && t.ends_with(' ') && !t.trim().is_empty() {
+            " "
+        } else {
+            ""
+        };
+        format!("{f}{pad}{t}{pad}{f}")
+    } else {
+        let f = fence(t, 3);
+        let lang = if lang == "unknown" { String::new() } else { lang.to_lowercase() };
+        format!("{f}{lang}\n{t}\n{f}")
+    }
+}
+fn escape(s: &str) -> String {
+    let mut out = String::new();
+    let mut image_end = 0;
+    for (i, c) in s.char_indices() {
+        if c == '!' && s[i..].starts_with("![") {
+            let line = s[i..].lines().next().unwrap_or_default();
+            if let Some((_, url)) = line.split_once("](") {
+                if let Some((_, suffix)) = url.split_once(')') {
+                    image_end = i + line.len() - suffix.len();
+                }
+            }
+        }
+        match c {
+            '_' if i >= image_end && !s[..i].ends_with('\\') => out += "\\_",
+            '&' => out += "&amp;",
+            '<' => out += "&lt;",
+            '>' => out += "&gt;",
+            _ => out.push(c),
+        }
+    }
+    out
+}
+fn fence(s: &str, min: usize) -> String {
+    let longest = s.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(min.max(longest + 1))
+}
+// The pinned tabulate counts Unicode scalars (including format controls).
+// Use Python-style digit separators for alignment only. Never reformat a value.
+fn numeric(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'_' && (i == 0 || !bytes[i - 1].is_ascii_digit() || !bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            return false;
+        }
+    }
+    s.replace('_', "").parse::<f64>().is_ok()
+}
+fn table(rows: &[Vec<String>]) -> String {
+    let n = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if n == 0 {
+        return String::new();
+    }
+    let mut widths = vec![0; n];
+    let mut right = vec![true; n];
+    let mut present = vec![false; n];
+    let mut grid = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let mut r = vec![String::new(); n];
+        for (j, v) in row.iter().enumerate() {
+            r[j] = v.trim().replace(['\r', '\n'], " ").replace('|', "&#124;");
+            widths[j] = widths[j].max(r[j].chars().count() + if i == 0 { 2 } else { 0 });
+            present[j] |= i > 0 && !r[j].is_empty();
+            if i > 0 && !r[j].is_empty() && !numeric(&r[j]) {
+                right[j] = false
+            }
+        }
+        grid.push(r)
+    }
+    let mut lines = vec![];
+    for (i, r) in grid.iter().enumerate() {
+        let mut line = String::from("|");
+        for (j, v) in r.iter().enumerate() {
+            let w = widths[j];
+            line += &if right[j] && present[j] { format!(" {v:>w$} |") } else { format!(" {v:<w$} |") }
+        }
+        lines.push(line);
+        if i == 0 {
+            lines.push(format!("|{}|", widths.iter().map(|w| "-".repeat(*w + 2)).collect::<Vec<_>>().join("|")))
+        }
+    }
+    lines.join("\n")
+}
+
+// A nonempty fragment owns its leading separator. Emit it only when a
+// descendant actually writes text. Inline groups and table cells are
+// rendered off to the side, then recorded once at their final position.
+#[derive(Default)]
+struct Render {
+    text: String,
+    /// Record a cut (page, offset) wherever the page changes. Only the top-level render does.
+    pages: bool,
+    cuts: Vec<(usize, usize)>,
+    last_page: usize,
+}
+
+impl Render {
+    fn emit(&mut self, sep: &str, value: &str, page: usize) {
+        if self.pages && page > 0 && self.last_page != page {
+            self.cuts.push((page, self.text.len()));
+        }
+        if page > 0 {
+            self.last_page = page;
+        }
+        self.text.push_str(sep);
+        self.text.push_str(value);
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Scope {
+    depth: usize,
+    level: usize,
+    inline: bool,
+    page: usize,
+}
+/// How an item is reached: through the tree, or as one of a floating item's captions or footnotes.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Tree,
+    Attached,
+}
+struct Writer<'a> {
+    doc: &'a V,
+    placeholder: &'a str,
+    office: bool,
+    part_number: usize,
+    seen: HashSet<&'a str>,
+    /// Captions and footnotes of any item reachable from the body (docling-core `_captions_of_some_item`).
+    attached: HashSet<&'a str>,
+}
+impl<'a> Writer<'a> {
+    fn resolve(&self, r: &V) -> Option<&'a V> {
+        self.doc.pointer(string(&r["$ref"]).strip_prefix('#')?)
+    }
+    fn grid(&mut self, data: &'a V, depth: usize) -> String {
+        let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
+        if w == 0 || h == 0 || h.saturating_mul(w) > 5_000_000 {
+            return String::new();
+        }
+        let mut rows = vec![vec![String::new(); w]; h];
+        let mut headers = vec![false; h];
+        let mut body = vec![false; h];
+        let mut flagged_below = false;
+        let first = array(&data["table_cells"]).iter().map(|c| index(&c["start_col_offset_idx"])).min().unwrap_or(0);
+        for c in array(&data["table_cells"]) {
+            let text = if let Some(group) = self.resolve(&c["ref"]) {
+                self.detached(group, depth + 1, false, 0)
+            } else {
+                string(&c["text"]).into()
+            };
+            let i = index(&c["start_row_offset_idx"]);
+            let j = index(&c["start_col_offset_idx"]);
+            let end = index(&c["end_col_offset_idx"]).min(w);
+            if j >= end || i >= h {
+                continue;
+            }
+            if c["column_header"] == true {
+                headers[i] = true;
+                flagged_below |= i > 0 && j == first
+            } else if j != first && !string(&c["text"]).trim().is_empty() {
+                body[i] = true
+            }
+            for row in rows.iter_mut().take(index(&c["end_row_offset_idx"])).skip(i) {
+                row[j..end].fill(text.clone());
+            }
+        }
+        let mut count = (0..h).take_while(|&i| headers[i] && (!(flagged_below || i > 0) || !body[i])).count();
+        if count == 0 && !headers[1..].contains(&true) {
+            count = 1
+        }
+        if count != 1 {
+            let head = (0..w)
+                .map(|j| {
+                    let mut parts = rows[..count].iter().map(|r| r[j].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+                    parts.dedup();
+                    parts.join(" - ")
+                })
+                .collect();
+            rows.splice(..count, [head]);
+        }
+        table(&rows)
+    }
+    fn detached(&mut self, n: &'a V, depth: usize, inline: bool, level: usize) -> String {
+        let mut render = Render::default();
+        self.node(n, Scope { depth, level, inline, page: 0 }, "", Role::Tree, &mut render);
+        render.text
+    }
+    /// docling-core numbers an item without a marker by its position when the list's first item is enumerated.
+    fn numbered(&self, n: &V, list: Option<&V>) -> Option<String> {
+        let list = list.filter(|p| matches!(string(&p["label"]), "list" | "ordered_list"))?;
+        let children = array(&list["children"]);
+        let first = children.first().and_then(|r| self.resolve(r))?;
+        if first["label"] != "list_item" || first["enumerated"] != true {
+            return None;
+        }
+        let pos = children.iter().position(|r| r["$ref"] == n["self_ref"]).map_or(0, |i| i + 1);
+        Some(format!("{pos}."))
+    }
+    /// An attached caption or footnote is written only with its item, and without its own formatting or hyperlink.
+    fn node(&mut self, n: &'a V, scope: Scope, before: &str, role: Role, out: &mut Render) {
+        let Scope { depth, level, inline, .. } = scope;
+        let me = string(&n["self_ref"]);
+        if depth > 256
+            || n["content_layer"] == "furniture"
+            || role == Role::Tree && me.starts_with("#/texts/") && self.attached.contains(me)
+            || !self.seen.insert(me)
+        {
+            return;
+        }
+        let caption = role == Role::Attached;
+        let label = string(&n["label"]);
+        let mut page = index(&n["prov"][0]["page_no"]);
+        if page == 0 {
+            page = scope.page;
+            // Office rich text can be in groups with no provenance at all.
+            // Each top-level slide or sheet still owns a logical page.
+            if depth == 1 && matches!(label, "chapter" | "sheet") && self.office {
+                self.part_number += 1;
+                page = self.part_number;
+            }
+        }
+        let owner = if matches!(label, "table" | "picture" | "caption" | "list_item") {
+            let parent = self.resolve(&n["parent"]);
+            if label == "caption" && parent.is_some_and(|p| matches!(string(&p["label"]), "table" | "picture")) {
+                parent.and_then(|p| self.resolve(&p["parent"]))
+            } else {
+                parent
+            }
+        } else {
+            None
+        };
+        let in_item = owner.is_some_and(|p| p["label"] == "list_item");
+        let before = if in_item && before == "\n" { "\n\n" } else { before };
+        let start = out.text.len();
+        let sep = |out: &Render| {
+            if out.text.len() == start {
+                before
+            } else {
+                match label {
+                    "inline" => "",
+                    "list" | "list_item" => "\n",
+                    _ => "\n\n",
+                }
+            }
+        };
+        let inner = Scope { depth: depth + 1, level, inline: true, page };
+        if label != "code" {
+            for cap in array(&n["captions"]) {
+                if let Some(v) = self.resolve(cap) {
+                    self.node(v, inner, sep(out), Role::Attached, out)
+                }
+            }
+        }
+        let mut children = array(&n["children"]);
+        let mut text = string(&n["text"]);
+        let heading = matches!(label, "section_header" | "title");
+        let mut value = match label {
+            "table" | "document_index" => {
+                children = &[];
+                self.grid(&n["data"], depth)
+            }
+            "picture" => {
+                children = &[];
+                self.placeholder.to_owned()
+            }
+            "code" => {
+                let block = code(text, string(&n["code_language"]), inline || n["hyperlink"].is_string());
+                if caption { block } else { decorate(block, n) }
+            }
+            "formula" if text.is_empty() && !string(&n["orig"]).is_empty() => "<!-- formula-not-decoded -->".to_owned(),
+            "formula" if !text.is_empty() => {
+                if inline {
+                    format!("${text}$")
+                } else {
+                    format!("$${text}$$")
+                }
+            }
+            _ if text.is_empty()
+                && (heading || label == "list_item")
+                && children.first().and_then(|r| self.resolve(r)).is_some_and(|v| v["label"] == "inline") =>
+            {
+                let group = self.resolve(&children[0]).unwrap();
+                children = &children[1..];
+                self.detached(group, depth + 1, true, level)
+            }
+            _ => {
+                let collapsed;
+                if heading {
+                    collapsed = text.replace('\n', " ");
+                    text = &collapsed
+                }
+                if caption {
+                    escape(text) // docling-core's `post_process` alone: no hard line breaks, no decoration
+                } else {
+                    let s = escape(text).split("\n\n").map(|s| s.replace('\n', "  \n")).collect::<Vec<_>>().join("\n\n");
+                    decorate(s, n)
+                }
+            }
+        };
+        if heading {
+            let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
+            value = format!("{} {}", "#".repeat(k), value.replace("  \n", " "))
+        }
+        if label == "list_item" {
+            let marker = string(&n["marker"]);
+            let m = if matches!(marker, "-" | "+" | "*")
+                || marker.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                marker.to_owned()
+            } else if marker.chars().any(char::is_alphanumeric) {
+                format!("- {marker}")
+            } else if let Some(number) = marker.is_empty().then(|| self.numbered(n, owner)).flatten() {
+                number
+            } else {
+                "-".into()
+            };
+            let pad = "    ".repeat(level);
+            let empty_parent = owner.is_some_and(|p| {
+                p["children"][0]["$ref"] == n["self_ref"] && self.resolve(&p["parent"]).is_some_and(|g| g["label"] == "list")
+            });
+            let first = if empty_parent && level > 0 { format!("{}-   ", "    ".repeat(level - 1)) } else { pad.clone() };
+            value = format!("{first}{m} {}", value.replace('\n', &format!("\n{pad}")))
+        } else if !value.is_empty() && owner.is_some_and(|p| p["label"] == "list" || in_item) {
+            let pad = " ".repeat(level * 4 + usize::from(in_item) * 2);
+            value = format!("{pad}{}", value.replace('\n', &format!("\n{pad}")))
+        }
+        if !value.is_empty() {
+            out.emit(sep(out), &value, page);
+        }
+        let trailing = if label == "code" { array(&n["captions"]) } else { &[] };
+        for (r, role) in array(&n["footnotes"])
+            .iter()
+            .chain(trailing)
+            .map(|r| (r, Role::Attached))
+            .chain(children.iter().map(|r| (r, Role::Tree)))
+        {
+            if let Some(child) = self.resolve(r) {
+                let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
+                self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, sep(out), role, out)
+            }
+        }
+    }
+}
+
+/// The document as docling-core's whole-document export writes it, with `placeholder` for each picture.
+pub fn markdown(doc: &V, placeholder: &str) -> String {
+    render(doc, placeholder, false).text
+}
+
+/// Each page's Markdown as docling-core's `export_to_markdown(page_no=p)` writes it, keyed by page number.
+/// Text before the first located item belongs to no page and is left out, as docling-core leaves it out.
+pub fn pages(doc: &V, placeholder: &str) -> BTreeMap<usize, String> {
+    let out = render(doc, placeholder, true);
+    let mut pages: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    for (i, &(page, start)) in out.cuts.iter().enumerate() {
+        let end = out.cuts.get(i + 1).map_or(out.text.len(), |c| c.1);
+        pages.entry(page).or_default().push(out.text[start..end].trim_matches('\n'));
+    }
+    pages.into_iter().map(|(p, parts)| (p, parts.join("\n\n"))).collect()
+}
+
+fn render(doc: &V, placeholder: &str, by_page: bool) -> Render {
+    let mut out = Render { pages: by_page, ..Default::default() };
+    let mime = string(&doc["origin"]["mimetype"]);
+    let mut attached = HashSet::new();
+    collect_attached(doc, &doc["body"], 0, &mut attached);
+    Writer {
+        doc,
+        placeholder,
+        seen: HashSet::new(),
+        attached,
+        office: mime.contains("presentationml") || mime.contains("spreadsheetml"),
+        part_number: 0,
+    }
+    .node(&doc["body"], Scope::default(), "", Role::Tree, &mut out);
+    out
+}
+
+/// The captions and footnotes of every item reachable from the body, pictures' children included, all layers.
+fn collect_attached<'a>(doc: &'a V, n: &'a V, depth: usize, out: &mut HashSet<&'a str>) {
+    if depth > 256 {
+        return;
+    }
+    for key in ["captions", "footnotes"] {
+        out.extend(array(&n[key]).iter().filter_map(|r| r["$ref"].as_str()));
+    }
+    for r in array(&n["children"]) {
+        if let Some(child) = string(&r["$ref"]).strip_prefix('#').and_then(|p| doc.pointer(p)) {
+            collect_attached(doc, child, depth + 1, out)
+        }
+    }
+}

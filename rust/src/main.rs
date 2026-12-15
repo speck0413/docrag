@@ -2,6 +2,7 @@ mod filters;
 mod manifest;
 use filters::Filters;
 mod engine;
+mod export;
 mod handoff;
 mod mcp;
 mod search;
@@ -216,6 +217,27 @@ enum Cmd {
     Mcp {
         #[arg(long, help = "Use this local Markdown store directory instead of configured sources")]
         md: Option<PathBuf>,
+    },
+    /// Write docrag's Markdown and figures for one DoclingDocument JSON (the writer calls this with exporter = "rust")
+    #[command(hide = true, name = "export-md")]
+    ExportMd {
+        /// DoclingDocument JSON with embedded pictures
+        graph: PathBuf,
+        /// Folder that receives <stem>_assets/ with the figures
+        #[arg(long)]
+        stage: PathBuf,
+        /// Store name of the Markdown (for example sub/x.md.zst); figure links use its stem
+        #[arg(long)]
+        name: String,
+        /// Markdown file to write; a .zst name is compressed as the store compresses it
+        #[arg(long)]
+        out: PathBuf,
+        /// JSON object of picture references to the words the PDF prints inside them
+        #[arg(long)]
+        figure_text: Option<PathBuf>,
+        /// List the words of each picture's text children (docmill's OCR) when the PDF gave none
+        #[arg(long)]
+        ocr_words: bool,
     },
 }
 
@@ -504,6 +526,14 @@ fn main() {
         Ok(c) => c,
         Err(e) => e.exit(),
     };
+    // A pure function of its files: no configuration, store or network.
+    if let Cmd::ExportMd { graph, stage, name, out, figure_text, ocr_words } = &cli.cmd {
+        if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), *ocr_words) {
+            eprintln!("docrag error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     match &mut cli.cmd {
         Cmd::Grep { filters, .. } | Cmd::Find { filters, .. } | Cmd::Ls { filters, .. }
         | Cmd::Sources { filters, .. } | Cmd::Search { filters, .. } => filters.paths.retain(|p| !p.is_empty()),
@@ -823,6 +853,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
+            Cmd::ExportMd { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 
