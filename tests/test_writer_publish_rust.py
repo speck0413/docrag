@@ -1,7 +1,7 @@
 """The Rust writer's add (`docrag writer-add`, writer = "rust") writes the store `docrag-ingest add` writes.
 
 Each test runs the same commands against two stores, one per writer, with the same converter (a fake docmill that
-builds a DoclingDocument from the input, or the real one when DOCRAG_DOCMILL names it), and compares the stores
+builds a DoclingDocument from the input; the real one too when DOCRAG_DOCMILL names it), and compares the stores
 byte for byte: Markdown, manifests, originals and their permissions, the archive. Only what the format says varies
 is masked: the store ID in `.docrag-owner`, the `.publication` token and lock-file owners. Figures are compared by
 pixels (the Python exporter re-saves them through Pillow; the Rust one keeps docmill's PNG)."""
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import RUST, docrag, ingest, write_cfg
+from conftest import docrag, ingest, write_cfg
 
 FAKE = r'''
 import json
@@ -54,12 +54,23 @@ def setup(tmp_path, env):
     program = tmp_path / "fake-docmill.py"
     program.write_text(f"#!{sys.executable}\n" + FAKE)
     program.chmod(0o700)
-    if not os.environ.get("DOCRAG_DOCMILL"):
-        env["DOCRAG_DOCMILL"] = str(program)
-    else:
-        env["DOCRAG_DOCMILL"] = os.environ["DOCRAG_DOCMILL"]
+    env["DOCRAG_DOCMILL"] = str(program)
     write_cfg(tmp_path, extra='converter = "docmill"', ingest_command=None)
     return tmp_path, env
+
+
+@pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")
+def test_real_docmill_conversions_match(setup):
+    tmp_path, env = setup
+    env["DOCRAG_DOCMILL"] = os.environ["DOCRAG_DOCMILL"]
+    docs = write(tmp_path / "docs", {
+        "page.html": "<html><body><h1>Pump</h1><p>Flow <b>12</b> m3/h</p><ul><li>one</li><li>two</li></ul>"
+                     "<table><tr><th>pin</th><th>V</th></tr><tr><td>GND</td><td>0</td></tr></table></body></html>",
+        "notes.md": "# Notes\n\ntext\n",
+    })
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    assert r.returncode == 0, r.stderr
+    same_stores(tmp_path)
 
 
 def stores(tmp_path):

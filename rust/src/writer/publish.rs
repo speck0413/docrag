@@ -822,7 +822,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         return Err(fail("Set md_dir, raw_dir and archive_dir in [paths] of docrag.toml (--config or DOCRAG_CONFIG) \
                          or pass --md, --raw and --archive.".into()));
     };
-    if !cfg.categories.iter().any(|c| *c == a.category) {
+    if !cfg.categories.contains(&a.category) {
         let list = if cfg.categories.is_empty() { "none".into() } else { cfg.categories.join(", ") };
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
