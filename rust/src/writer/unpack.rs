@@ -224,7 +224,7 @@ fn commas(n: i128) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -267,7 +267,7 @@ fn py_ascii(bytes: &[u8]) -> String {
                 out.push(quote);
             }
             c if !(0x20..0x7f).contains(&c) && c < 0x100 => out.push_str(&format!("\\x{c:02x}")),
-            c if c >= 0x100 && c < 0x10000 => out.push_str(&format!("\\u{c:04x}")),
+            c if (0x100..0x10000).contains(&c) => out.push_str(&format!("\\u{c:04x}")),
             c if c >= 0x10000 => out.push_str(&format!("\\U{c:08x}")),
             c => out.push(char::from_u32(c).unwrap_or('?')),
         }
@@ -552,7 +552,7 @@ fn check_inodes(space: &dyn Space, staging: &Path, roots: &[PathBuf], entries: u
         let charge = if i == 0 { entries } else { 2 * entries };
         let n = needed.entry(device(&parent)?).or_insert(0);
         *n += charge;
-        let required = *n + 64.max((*n + 9) / 10);
+        let required = *n + 64.max((*n).div_ceil(10));
         if let Some((files, available)) = space.inodes(&parent)? {
             if files != 0 && 0 <= available && (available as u64) < required {
                 return Err(Fail::Value(format!(
@@ -717,11 +717,8 @@ impl<R: BufRead> Gzip<R> {
     fn header(&mut self) -> io::Result<bool> {
         if !self.first {
             // Members may be padded with zeros.
-            loop {
-                match self.inner.fill_buf()?.first() {
-                    Some(0) => self.inner.consume(1),
-                    _ => break,
-                }
+            while let Some(0) = self.inner.fill_buf()?.first() {
+                self.inner.consume(1);
             }
         }
         self.first = false;
@@ -988,7 +985,10 @@ fn apply_pax(m: &mut Member, records: &[(Vec<u8>, Vec<u8>)]) -> Res<()> {
     Ok(())
 }
 
-fn merge(into: &mut Vec<(Vec<u8>, Vec<u8>)>, records: Vec<(Vec<u8>, Vec<u8>)>) {
+/// PAX records in order: (keyword, value).
+type Records = Vec<(Vec<u8>, Vec<u8>)>;
+
+fn merge(into: &mut Records, records: Records) {
     for (k, v) in records {
         match into.iter_mut().find(|(key, _)| *key == k) {
             Some(slot) => slot.1 = v,
@@ -998,7 +998,7 @@ fn merge(into: &mut Vec<(Vec<u8>, Vec<u8>)>, records: Vec<(Vec<u8>, Vec<u8>)>) {
 }
 
 /// Parses PAX extended header records ("<length> <keyword>=<value>\n").
-fn pax_records(buf: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, HeaderErr> {
+fn pax_records(buf: &[u8]) -> Result<Records, HeaderErr> {
     let invalid = || HeaderErr::Invalid("invalid header");
     let mut records = Vec::new();
     let mut pos = 0;
@@ -1058,7 +1058,7 @@ impl Tar {
                 return Err(read_error("unexpected end of data"));
             }
         }
-        match self.from_stream(true) {
+        match self.read_header(true) {
             Ok(m) => Ok(Some(m)),
             Err(HeaderErr::Eof) => Ok(None),
             Err(HeaderErr::Invalid(msg)) if self.offset == 0 => Err(read_error(msg)),
@@ -1068,16 +1068,16 @@ impl Tar {
     }
 
     /// `TarInfo._fromtarfile`.
-    fn from_stream(&mut self, dircheck: bool) -> Result<Member, HeaderErr> {
+    fn read_header(&mut self, dircheck: bool) -> Result<Member, HeaderErr> {
         let buf = self.read_up_to(BLOCK)?;
         let header_at = self.pos - buf.len() as u64;
-        let mut m = self.from_block(&buf, dircheck)?;
+        let mut m = self.parse_block(&buf, dircheck)?;
         m.offset = header_at;
         self.process(m)
     }
 
     /// `TarInfo._frombuf`, strict: a damaged or missing header is an error, never an early end.
-    fn from_block(&self, buf: &[u8], dircheck: bool) -> Result<Member, HeaderErr> {
+    fn parse_block(&self, buf: &[u8], dircheck: bool) -> Result<Member, HeaderErr> {
         let bad = || HeaderErr::Fail(read_error("Invalid or missing TAR header."));
         if buf.len() as u64 != BLOCK {
             return Err(bad());
@@ -1177,7 +1177,7 @@ impl Tar {
 
     /// A header that must follow a GNU long name or PAX header (SubsequentHeaderError becomes a ReadError).
     fn subsequent(&mut self) -> Result<Member, HeaderErr> {
-        match self.from_stream(false) {
+        match self.read_header(false) {
             Err(HeaderErr::Eof) => Err(read_error("end of file header").into()),
             Err(HeaderErr::Invalid(msg)) => Err(read_error(msg).into()),
             other => other,
@@ -1198,7 +1198,7 @@ impl Tar {
             if chunk.is_empty() {
                 break;
             }
-            if (chunk.len() as u64 % BLOCK != 0 || chunk.iter().any(|b| *b != 0)) && error.is_empty() {
+            if (!(chunk.len() as u64).is_multiple_of(BLOCK) || chunk.iter().any(|b| *b != 0)) && error.is_empty() {
                 error = "Invalid trailing TAR data.";
             }
         }
