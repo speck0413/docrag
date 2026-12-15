@@ -497,7 +497,7 @@ def test_upgrades_wait_until_docrag_is_stopped(tmp_path: Path, env: dict[str, st
     for tool in tools.iterdir():
         tool.chmod(0o755)
     r = run(b, [str(folder)], {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"})
-    assert r.returncode == 1 and "service is running. Stop it first (sudo systemctl stop docrag.service)" in r.stderr
+    assert r.returncode == 1 and "service is active. Stop it first (sudo systemctl stop docrag.service)" in r.stderr
 
     writer = folder / "venv" / "bin" / "busy"
     writer.write_text("#!/bin/sh\nsleep 30\n")
@@ -546,3 +546,62 @@ def test_docrag_hands_the_writer_the_configuration_it_found(tmp_path: Path, env:
                        env=clean, capture_output=True, text=True, timeout=60)
     assert seen.exists(), r.stderr
     assert seen.read_text() == str(work / "docrag.toml")  # found in the working folder, and still passed on
+
+
+def test_one_install_at_a_time_and_any_hangup_rolls_back(tmp_path: Path, env: dict[str, str]):
+    import fcntl
+    import signal
+    import time
+
+    b, folder, path_env = writer_install(tmp_path, env)
+    marker = folder / "venv" / "working"
+    marker.write_text("the installed writer")
+    with open(folder / ".install.lock", "a") as held:  # another install.sh is working on this folder
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = run(b, [str(folder)], path_env)
+    assert r.returncode == 1 and "Another install.sh is working on" in r.stderr and marker.exists()
+
+    started = tmp_path / "pip-started"
+    home = b.parent / "home"
+    proc = subprocess.Popen([BASH, str(b / "install.sh"), str(folder)], start_new_session=True,
+                            env={**path_env, "FAKE_PIP_SLOW": str(started), "HOME": str(home),
+                                 "XDG_CONFIG_HOME": str(home / ".config"),
+                                 "PATH": f"{b.parent / 'default-systemd-bin'}{os.pathsep}{path_env['PATH']}"},
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(400):
+        if started.exists():
+            break
+        time.sleep(0.05)
+    os.killpg(proc.pid, signal.SIGHUP)  # the SSH session drops during the download
+    _, err = proc.communicate(timeout=30)
+    assert proc.returncode != 0 and "previous version is still in place" in err
+    assert marker.read_text() == "the installed writer" and not (folder / ".upgrade").exists()
+
+
+def test_start_sh_serves_its_own_store_whatever_the_shell_has(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    reader = folder / "bin" / "docrag"
+    reader.write_text('#!/bin/sh\necho "config=$DOCRAG_CONFIG tmp=$TMPDIR"\n')
+    out = subprocess.run([BASH, str(folder / "start.sh")], capture_output=True, text=True,
+                         env={**path_env, "DOCRAG_CONFIG": str(tmp_path / "other.toml"), "TMPDIR": "/tmp"}).stdout
+    assert out.strip() == f"config={folder}/docrag.toml tmp={folder}/tmp"
+
+
+def test_a_stopping_service_blocks_upgrades_and_an_open_port_needs_no_firewall_step(tmp_path: Path, env: dict[str, str]):
+    b, folder, path_env = writer_install(tmp_path, env)
+    tools = tmp_path / "stopping-systemd-bin"
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *is-active*) echo deactivating; exit 3 ;; *" cat "*) exit 1 ;; esac\nexit 0\n')
+    (tools / "loginctl").write_text("#!/bin/sh\necho yes\n")
+    (tools / "firewall-cmd").write_text('#!/bin/sh\ncase "$*" in *--query-port=8400/tcp*) echo yes ;; *) echo no ;; esac\n')
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    tool_env = {**path_env, "PATH": f"{tools}{os.pathsep}{path_env['PATH']}"}
+    r = run(b, [str(folder)], tool_env)
+    assert r.returncode == 1 and "service is deactivating" in r.stderr
+
+    fresh = tmp_path / "fresh"
+    r = run(b, ["--check", "--reader-only", "--host", "0.0.0.0", "--port", "8400", str(fresh)], tool_env)
+    assert r.returncode == 0 and "firewall-cmd" not in r.stdout, r.stdout  # IT already opened it
+    r = run(b, ["--check", "--reader-only", "--host", "0.0.0.0", "--port", "8401", str(fresh)], tool_env)
+    assert r.returncode == 0 and "sudo firewall-cmd --permanent --add-port=8401/tcp" in r.stdout

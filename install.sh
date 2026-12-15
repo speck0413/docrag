@@ -234,13 +234,17 @@ if [ -f "$folder/start.sh" ]; then  # a re-run keeps start.sh, so report what it
   port=$(grep -o -- '--port [0-9]*' "$folder/start.sh" | tail -1 | cut -d' ' -f2) || true
   host=${host:-127.0.0.1} port=${port:-8321}
 fi
+firewall=()  # firewall steps for IT; they don't fail --check, because the port may be open some other way
 case "$host" in 127.0.0.1|localhost|::1) ;; *)
   if command -v firewall-cmd >/dev/null 2>&1; then
-    it+=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
+    [ "$(firewall-cmd --query-port="$port/tcp" 2>/dev/null)" = yes ] \
+      || firewall=("sudo firewall-cmd --permanent --add-port=$port/tcp" "sudo firewall-cmd --reload")
   elif command -v ufw >/dev/null 2>&1; then
-    it+=("sudo ufw allow $port/tcp")
+    firewall=("sudo ufw allow $port/tcp")
   fi ;;
 esac
+required_it=${#it[@]}
+it+=(${firewall[@]+"${firewall[@]}"})
 if [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 400 MB from pypi.org and files.pythonhosted.org. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
 elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
@@ -274,7 +278,7 @@ if [ "$check" = 1 ]; then
   rest=(); for a in "${args[@]}"; do [ "$a" = --check ] || rest+=("$a"); done
   printf '\nNothing was changed (--check). To install, run: %s %s\n' "$0" "${rest[*]}"
   # Exit 0 only when nothing is missing and IT has nothing left to do; --check never goes on to install.
-  [ ${#missing[@]} -eq 0 ] && [ ${#it[@]} -eq 0 ] && exit 0 || exit 1
+  [ ${#missing[@]} -eq 0 ] && [ "$required_it" -eq 0 ] && exit 0 || exit 1
 fi
 if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ -z "$python" ]; }; then
   report
@@ -283,16 +287,27 @@ if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ -z "$python" ]; }; then
 fi
 
 # --- Install into the folder ------------------------------------------------------------------
+mkdir -p "$folder"
+# One install.sh at a time per folder; the lock file stays, the OS releases the lock when this run ends.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>> "$folder/.install.lock"
+  flock -n 9 || fail "Another install.sh is working on $folder. Wait for it to finish, then run this again."
+else
+  mkdir "$folder/.install.running" 2>/dev/null \
+    || fail "Another install.sh is working on $folder (or one was killed: then remove $folder/.install.running)."
+  trap 'rmdir "$folder/.install.running"' EXIT
+fi
 if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may be running
-  [ "$service" = user ] && active=$(systemctl --user is-active docrag.service 2>/dev/null) || active=$(systemctl is-active docrag.service 2>/dev/null) || true
-  if [ "$active" = active ] || [ "$active" = activating ] || [ "$active" = reloading ]; then
-    fail "The docrag service is running. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again."
-  fi
-  if grep -alsF -- "$folder/venv/" /proc/[0-9]*/cmdline >/dev/null 2>&1; then  # -a: NUL-separated
+  if [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
+  else active=$(systemctl is-active docrag.service 2>/dev/null) || true; fi
+  case "$active" in active|activating|reloading|deactivating|refreshing)
+    fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
+  esac
+  # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
+  if [ -n "$(grep -alsF -- "$folder/venv/" /proc/[0-9]*/cmdline 2>/dev/null || true)" ]; then  # -a: NUL-separated
     fail "A docrag-ingest from $folder is still running. Wait for it to finish (or stop it), then run install.sh again."
   fi
 fi
-mkdir -p "$folder"
 printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
   "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state"
 mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
@@ -328,6 +343,7 @@ if [ "\$here" != "$folder" ]; then
   echo "start.sh: this belongs to the install in $folder, not \$here (a copy?). Run install.sh for \$here instead." >&2
   exit 1
 fi
+unset DOCRAG_CONFIG TMPDIR  # the server always uses this install's settings from env.sh, never the caller's
 . "$folder/env.sh"
 cd "$folder"
 exec "$folder/bin/docrag" serve --host $host --port $port
@@ -371,12 +387,12 @@ if [ -d "$up" ]; then  # an earlier run stopped part-way
   if [ -e "$up/committed" ]; then rm -rf "$up"; else restore; echo "An earlier install stopped part-way; put the previous version back."; fi
 fi
 rollback() {
-  trap - ERR INT TERM
+  trap - ERR INT TERM HUP
   restore
   echo "install.sh: the install did not finish; the previous version is still in place." >&2
   exit 1
 }
-trap rollback ERR INT TERM
+trap rollback ERR INT TERM HUP
 mkdir -p "$up/new" "$up/prev" "$up/absent"
 # The checks below stay at top level: a failure inside a function would exit without the rollback.
 cp "$bundle/docrag" "$up/new/docrag"
@@ -451,12 +467,12 @@ for name in $programs; do
   [ ! -e "$up/new/$name" ] || mv -f "$up/new/$name" "$folder/bin/$name"
 done
 touch "$up/committed"
-trap - ERR INT TERM
+trap - ERR INT TERM HUP
 rm -rf "$up"
 unit_text > "$unit"
 if [ "$service" = user ] && [ "$user_bus" = 1 ]; then
   if ! out=$( { systemctl --user link "$unit" && systemctl --user daemon-reload && systemctl --user enable docrag.service; } 2>&1 ); then
-    missing+=("Couldn't register the user service: ${out##*$'\n'} Log in as $me over SSH (not su) and run install.sh again.")
+    missing+=("docrag $version is installed, but registering the user service failed: ${out##*$'\n'} Log in as $me over SSH (not su) and run install.sh again.")
   fi
 fi
 

@@ -71,6 +71,7 @@ Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
 ./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing,
                                      # and exits 1 while anything is missing or left for IT
+                                     # (a firewall step alone doesn't count: the port may be open already)
 ./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
 # run it as the account that will run docrag, never with sudo
 ```
@@ -109,8 +110,11 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   `DOCRAG_CONFIG` already set in your shell takes precedence over the one in `env.sh` (docrag passes each
   job's configuration that way), so unset it, or point it at `/data/docrag/docrag.toml`, before running
   `bin/docrag-ingest` by hand. An upgrade is all or nothing: the new reader, library and writer are staged
-  beside the old ones and switched over together, and a failure, Ctrl-C or kill at any point leaves (or, on
-  the next run, puts back) the whole previous version. It installs only into a new or empty
+  beside the old ones and switched over together, and a failure, Ctrl-C, hang-up or kill at any point leaves
+  (or, on the next run, puts back) the whole previous version. Registering the user service comes after that
+  switch-over; if it fails, the new version stays installed and install.sh says so. Only one install.sh runs
+  on a folder at a time. `start.sh` always uses the folder's own `env.sh`, never a `DOCRAG_CONFIG` or `TMPDIR`
+  from the shell that starts it. It installs only into a new or empty
   folder, or one it made before (not a copy of one), and replaces only what it
   owns (`bin/`, `venv/`, `share/` with the bundled docs and templates). Paths may not contain spaces or quotes.
 - **Uploads are off.** The server accepts uploads only with `--allow-upload` (or `allow_upload = true`), and

@@ -29,7 +29,9 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   folder docrag gives it (timeout cleanup works). IT gets the system unit's text in its first request, and
   `--check` exits 1 while anything is missing or left for IT, including a user service manager (`su` and
   `sudo -iu` don't start one). Upgrades refuse to run while the service or a writer from that folder runs, and
-  a stopped first run prints the exact command to repeat. Mounts go in a systemd drop-in, which upgrades keep.
+  a stopped first run prints the exact command to repeat. Only one install.sh runs per folder (a lock), a
+  hang-up rolls back like Ctrl-C, `start.sh` ignores a `DOCRAG_CONFIG` or `TMPDIR` from the calling shell, and
+  firewall steps are skipped once the port is open and never fail `--check`. Mounts go in a systemd drop-in, which upgrades keep.
   `--docmill` installs note that docmill is for evaluation.
 - `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
   writer's limits always match the reader's.
