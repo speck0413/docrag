@@ -551,11 +551,19 @@ trap - ERR INT TERM HUP
 # One rename takes the whole transaction out of reach of recovery before anything in it is deleted.
 mv "$up" "$folder/.upgrade.done"
 rm -rf "$folder/.upgrade.done" "$folder/tmp/requirements.txt"
-# The writer creates the folder's own store now, so the service starts before the first document.
-# Always the folder's store, never a docrag.toml path that may be an unmounted share.
-if [ "$reader_only" = 0 ] && ! out=$("$folder/bin/docrag-ingest" init --md "$folder/store/md" --raw "$folder/store/raw" \
-    --archive "$folder/store/archive" 2>&1 >/dev/null); then
-  missing+=("docrag $version is installed, but creating the store in $folder/store failed: ${out##*$'\n'} Fix that, then run install.sh again.")
+# A first install has the writer create the folder's own store, so the service starts before the first document.
+# A later run never creates one: a store missing then is more likely an unmounted disk than a new store.
+store_problem=''
+if [ "$reader_only" = 0 ] && [ ! -e "$folder/store/md/.docrag-owner" ]; then
+  init_cmd="$folder/bin/docrag-ingest init"
+  if [ -z "$state_seen" ]; then
+    if ! out=$(env -u DOCRAG_CONFIG "$folder/bin/docrag-ingest" init --md "$folder/store/md" --raw "$folder/store/raw" \
+        --archive "$folder/store/archive" 2>&1 >/dev/null); then
+      store_problem="Creating the store in $folder/store failed: ${out##*$'\n'} Fix that, then run $init_cmd before starting the service."
+    fi
+  elif grep -q '^md_dir = "store/md"' "$folder/docrag.toml"; then
+    store_problem="$folder/store/md holds no docrag store. If the store's disk isn't mounted, mount it. Only for a new store (an interrupted first install, or a 0.4.1 install with no documents yet), run $init_cmd. Then start the service."
+  fi
 fi
 unit_text > "$unit"
 if [ "$service" = user ] && [ "$user_bus" = 1 ]; then
@@ -580,7 +588,8 @@ report
 echo
 echo "Next:"
 [ ${#it[@]} -eq 0 ] || echo "  - Send $folder/IT-REQUEST.txt to IT."
-if [ "$reader_only" = 0 ] && [ -z "$(ls "$folder/store/md" 2>/dev/null)" ]; then
+[ -z "$store_problem" ] || echo "  - $store_problem"
+if [ "$reader_only" = 0 ] && [ -e "$folder/store/md/.docrag-owner" ] && [ -z "$(ls "$folder/store/md" 2>/dev/null)" ]; then
   echo "  - Add documents (the service also starts on the empty store):"
   echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
 elif [ "$reader_only" = 1 ]; then
@@ -590,8 +599,8 @@ elif [ "$reader_only" = 1 ]; then
 fi
 if [ ${#missing[@]} -gt 0 ]; then
   echo "  - Fix what is listed under Missing, then run install.sh again before starting the service."
-  exit 1
 fi
+[ ${#missing[@]} -eq 0 ] && [ -z "$store_problem" ] || exit 1
 echo "  - Start it:  $ctl start docrag.service   (logs: journalctl $([ "$service" = user ] && echo '--user ')-u docrag)"
 case "$host" in 0.0.0.0) local_host=127.0.0.1 ;; ::) local_host='[::1]' ;; *:*) local_host="[$host]" ;; *) local_host=$host ;; esac
 echo "    Check it:  curl http://$local_host:$port/v1/health"

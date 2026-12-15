@@ -29,7 +29,7 @@ toolchain, build the reader with the default features and the writer with the se
 libssl-dev`), and the server needs OpenSSL 3 at runtime (`libssl3`):
 
 ```bash
-git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.1
+git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.2
 cargo build --release --locked        # target/release/docrag, search included; downloads ONNX Runtime once
 uv sync --locked --extra search       # docrag-ingest with the embedding model, for docrag-ingest index
 sudo install -m 0755 target/release/docrag /usr/local/bin/docrag
@@ -150,7 +150,7 @@ Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 
 
 ```bash
 sudo dnf install -y python3.12
-tar -xzf docrag-0.4.1-linux-x86_64-glibc.tar.gz && cd docrag-0.4.1-linux-x86_64-glibc
+tar -xzf docrag-0.4.2-linux-x86_64-glibc.tar.gz && cd docrag-0.4.2-linux-x86_64-glibc
 sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
 sudo python3.12 -m venv /opt/venv
@@ -160,8 +160,8 @@ sudo /opt/venv/bin/python -m pip install -c constraints.txt "$(ls python/*.whl)[
 
 The venv and the wheel are now installed. Follow the service setup in [Server](#server) with `python3.12`,
 skipping its `sudo install -m 0755 docrag` line, its `venv` line and its two `pip install` lines. Do run the
-`useradd` and both `install -d` commands from its "Run it as a service" item, and its first `docrag-ingest add`,
-which marks the store as the service account's. The unit there binds `127.0.0.1`, so put a
+`useradd` and both `install -d` commands from its "Run it as a service" item, and its `docrag-ingest init`,
+which creates the store as the service account's. The unit there binds `127.0.0.1`, so put a
 proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 `sudo setsebool -P httpd_can_network_connect 1`. To reach `docrag serve` from other machines directly instead, bind
 `--host 0.0.0.0` and open the port with `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload`.
@@ -169,7 +169,7 @@ proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 ### Linux GPU installation
 
 Linux installs from the wheel or source require CPU builds of torch and torchvision, including on aarch64 where matching wheels may be unavailable. To use a GPU,
-start from the 0.4.1 source in a separate virtual environment. In a local copy of
+start from the 0.4.2 source in a separate virtual environment. In a local copy of
 `pyproject.toml`, remove the two Linux `+cpu` dependency lines and the PyTorch
 `[tool.uv.sources]` and `[[tool.uv.index]]` sections. Set `TORCH_INDEX` to the
 PyTorch wheel index for your GPU and driver, then install a matching pair.
@@ -302,16 +302,18 @@ docrag serve --host 0.0.0.0 --port 8321
   From the extracted Linux bundle, install the service binaries at the paths used below. From the glibc bundle,
   install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
   and skip the first command below: copying `docrag` alone over the link leaves it without ONNX Runtime.
-  Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount and choose a first
-  document readable by the service account. The final command works with a nologin shell. It runs as the
-  service account, so Docling's and the search model's files download once into its home (`/srv/docrag`,
-  under `.cache`). Give that disk room for them and check `du -sh /srv/docrag/.cache` after the first add.
+  Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount first. The final
+  command creates the empty store as the service account and works with a nologin shell. Docling's and the search
+  model's files download once into the account's home (`/srv/docrag`, under `.cache`) at the first add, so give
+  that disk room for them and check `du -sh /srv/docrag/.cache` afterwards.
 
   ```bash
   sudo install -m 0755 docrag /usr/local/bin/docrag   # static bundle; for the glibc bundle see Rocky Linux 9
   sudo python3.13 -m venv /opt/venv
   sudo /opt/venv/bin/python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
   sudo /opt/venv/bin/python -m pip install -c constraints.txt python/*.whl   # append [search] to serve search
+  sudo -u docrag env TMPDIR=/srv/docrag/tmp /opt/venv/bin/docrag-ingest --config /srv/docrag/docrag.toml init
+  # Later, add documents the same way, from a file the service account can read:
   sudo -u docrag env TMPDIR=/srv/docrag/tmp /opt/venv/bin/docrag-ingest --config /srv/docrag/docrag.toml add /srv/docrag/reference.pdf --vendor acme --tool widget --version 2
   ```
 
@@ -562,7 +564,7 @@ On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` 
 On Windows run the following in PowerShell with the downloaded filename.
 
 ```powershell
-$file = 'docrag-0.4.1-windows-x86_64.zip'
+$file = 'docrag-0.4.2-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
@@ -656,7 +658,7 @@ docmill_binary = "/opt/docmill/bin/docmill"
 
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
-DoclingDocument JSON. docrag 0.4.0 and 0.4.1 were tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
+DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`

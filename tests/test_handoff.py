@@ -80,7 +80,8 @@ def upload(name: str, data: bytes, **kw) -> dict:
 
 def test_server_ingest_from_client(tmp_path: Path, env: dict, serve) -> None:
     srv = serve(server_store(tmp_path, allow_upload=True, search=True))
-    assert srv.get("/v1/health") == (200, {"ok": True, "ingest": True, "search": False})
+    # Search works on the new, empty store (no hits), so health says so before any upload.
+    assert srv.get("/v1/health") == (200, {"ok": True, "ingest": True, "search": True})
     client = write_cfg(tmp_path / "client", url=srv.url, allow_upload=True, ingest_command=None)
     src = make_files(tmp_path)
     r = docrag(args(src), client, env)
@@ -127,6 +128,14 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     assert "Vcc 3.3 V" in docrag(["grep", "Vcc"], client, env).stdout
     assert ingest(["init"], cfg, env).returncode == 0  # a store with documents is confirmed, not changed
     assert (tmp_path / "server/store/md/.docrag-owner").read_bytes() == owner
+    nested = ingest(["init", "--md", str(tmp_path / "n/md"), "--raw", str(tmp_path / "n/md/raw"),
+                     "--archive", str(tmp_path / "n/archive")], cfg, env)
+    assert nested.returncode == 1 and "Store roots overlap" in nested.stderr and not (tmp_path / "n").exists()
+    srv.stop()
+    empty = write_cfg(tmp_path / "empty", md=tmp_path / "empty/store/md", search=True)
+    assert ingest(["init"], empty, env).returncode == 0
+    found = docrag(["search", "Vcc"], empty, env)  # nothing to index yet: no hits, not an index error
+    assert found.returncode == 0 and "0 results" in found.stdout, found.stderr
 
 
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:

@@ -845,14 +845,18 @@ def check_input_folder(folder: Path, md: Path, raw: Path) -> None:
             raise ValueError(f"Store folder {root} is inside the input tree. Move the store outside the input folder and retry.")
 
 
-def validate_roots(md_root: Path, raw_root: Path) -> None:
+def separate_roots(md_root: Path, raw_root: Path) -> None:
     raw = raw_root.resolve()
     roots = (md_root.resolve(), raw, archive_root(raw).resolve())
     for i, root in enumerate(roots):
         for other in roots[:i]:
             if root.is_relative_to(other) or other.is_relative_to(root):
                 raise ValueError(f"Store roots overlap at {root} and {other}. Choose separate Markdown, raw and archive folders.")
-    ownership(roots[0], raw)
+
+
+def validate_roots(md_root: Path, raw_root: Path) -> None:
+    separate_roots(md_root, raw_root)
+    ownership(md_root.resolve(), raw_root.resolve())
 
 
 def ownership(md: Path, raw: Path, *, claim: bool = False) -> None:
@@ -2130,6 +2134,7 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
 
 def init_store(md_root: Path, raw_root: Path) -> None:
     """Create an empty store, or confirm an existing one, so a server can start before the first document."""
+    separate_roots(md_root, raw_root)  # before creating anything
     for root in (md_root, raw_root, archive_root(raw_root)):
         root.mkdir(parents=True, exist_ok=True)
     md, raw = md_root.resolve(strict=True), raw_root.resolve()
