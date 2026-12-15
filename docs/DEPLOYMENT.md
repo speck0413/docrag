@@ -88,8 +88,8 @@ At most, IT runs these, all in one request:
 | or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
 | other machines reaching it directly (`--host 0.0.0.0`) | `sudo firewall-cmd --permanent --add-port=8321/tcp && sudo firewall-cmd --reload` |
 
-After IT has run them, run the same `./install.sh` command again, with the same options. It creates the empty store
-in `/data/docrag/store`, so you can start the service straight away with `systemctl --user start docrag` (or
+After IT has run them, run the same `./install.sh` command again, with the same options. The first run that gets
+as far as installing the programs also creates the empty store in `/data/docrag/store`, so you can start the service straight away with `systemctl --user start docrag` (or
 `sudo systemctl start docrag`), then add documents with
 `/data/docrag/bin/docrag-ingest add handbook.pdf --vendor acme --tool widget --version 4`.
 

@@ -4,7 +4,8 @@
 
 Unreleased
 
-Markdown output and the store format are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
+Markdown output is unchanged from 0.4.0, so the 0.4.0 benchmark stands. The store format is unchanged too: `init`
+writes the same markers as a first `add`.
 
 - **A new server starts on an empty store.** `docrag-ingest init` creates an empty store (or confirms an
   existing one), with the same format and ownership markers the first `add` writes. The server still refuses a

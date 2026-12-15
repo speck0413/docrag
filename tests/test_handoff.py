@@ -172,6 +172,46 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     assert bad.returncode == 1 and "already holds files but no docrag store" in bad.stderr
 
 
+def test_init_never_writes_over_files_it_did_not_make(tmp_path: Path, monkeypatch) -> None:
+    from docrag_ingest import store
+
+    roots = tmp_path / "md", tmp_path / "raw", tmp_path / "archive"
+    roots[0].mkdir()
+    (roots[0] / "notes.md").write_text("someone's notes\n")
+    real = Path.is_dir
+    misread = []
+
+    calls = []
+
+    def flaky(path):  # a share misreports the folder once, in the first emptiness check: the one under the lock
+        if path == roots[0]:  # must still refuse
+            calls.append(path)
+            if len(calls) == 2:
+                misread.append(path)
+                return False
+        return real(path)
+
+    monkeypatch.setattr(Path, "is_dir", flaky)
+    with pytest.raises(ValueError, match="already holds files but no docrag store"):
+        store.init_store(*roots)
+    assert misread and not (roots[0] / ".docrag-owner").exists() and not (roots[0] / ".docrag-format").exists()
+    monkeypatch.undo()
+    for planted in ({".ingest.lock": b"my build lock\n"}, {".stage-" + "0" * 32: None}):
+        md = tmp_path / f"p{len(planted[next(iter(planted))] or b'')}" / "md"
+        md.mkdir(parents=True)
+        for name, data in planted.items():
+            (md / name).write_bytes(data) if data is not None else (md / name).mkdir()
+        with pytest.raises(ValueError, match="already holds files but no docrag store"):
+            store.init_store(md, md.parent / "raw", md.parent / "archive")
+        if ".ingest.lock" in planted:
+            assert (md / ".ingest.lock").read_bytes() == b"my build lock\n"  # never opened for writing
+    custom = tmp_path / "custom"  # a direct caller's own archive gets the archive marker
+    (custom / "store").mkdir(parents=True)
+    store.init_store(custom / "store/md", custom / "store/raw", custom / "elsewhere")
+    assert (custom / "elsewhere/.docrag-owner").read_bytes().startswith(b"archive ")
+    assert not (custom / "store/archive").exists()
+
+
 def test_search_on_a_new_store_asks_for_the_first_index(tmp_path: Path, env: dict) -> None:
     from conftest import ingest
 
