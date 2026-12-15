@@ -10,6 +10,7 @@ mod search;
 mod server;
 mod store;
 mod original;
+mod sync;
 
 use base64::Engine as _;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -252,6 +253,9 @@ enum Cmd {
         #[arg(long)]
         ocr_words: bool,
     },
+    /// Writer syncs: writer-sync-onedrive, writer-sync-sharepoint, writer-import-github (hidden)
+    #[command(flatten)]
+    Sync(sync::SyncCmd),
 }
 
 struct McpClient {
@@ -546,6 +550,9 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if let Cmd::Sync(cmd) = cli.cmd {
+        std::process::exit(sync::run(cmd, cli.config.as_deref()));
     }
     if let Cmd::IndexBuild { md, folder, out } = &cli.cmd {
         if let Err(e) = indexer::run(md, folder, out) {
@@ -875,7 +882,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::Sync(_) => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 
