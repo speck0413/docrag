@@ -7,7 +7,7 @@
 //! Documents publish one at a time (Python's fallback when a batch snapshot goes stale): the store comes out the
 //! same as from Python's batches, with one journal per document.
 //!
-//! Not yet here (each refused with a plain sentence): Docling conversion (docmill only), figure captions, archives,
+//! Not yet here (each refused with a plain sentence): Docling conversion (docmill only), figure captions,
 //! GitHub imports, Markdown with image links, PDFs whose figures carry text, and the search index refresh.
 
 use super::journal::{self, Plan, StageRegistration};
@@ -675,13 +675,38 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts) -> Result<Value> 
 
 // ---------- the command (cli.py) ----------
 
+/// Where `collect` unpacks archives, and the limits it applies (cli.py `_collect`'s `unzip_dir` and `limits`).
+struct Unzip<'a> {
+    dir: &'a Path,
+    limits: super::unpack::Limits,
+    /// Inode charges shared by the archives of one batch.
+    reserved: std::collections::HashMap<u64, u64>,
+    next: usize,
+}
+
+impl Unzip<'_> {
+    /// Unpack one archive stored as `rel` into its own numbered folder; members keep `rel`'s folder as prefix.
+    fn unpack(&mut self, archive: &Path, rel: &str, roots: &Roots, warnings: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>> {
+        let prefix = rel.rsplit_once('/').map(|(dir, _)| format!("{dir}/")).unwrap_or_default();
+        let into = self.dir.join(self.next.to_string());
+        self.next += 1;
+        let store_roots = [roots.md.clone(), roots.raw.clone()];
+        let done = super::unpack::unpack(archive, &prefix, &into, self.limits, &store_roots, &mut self.reserved,
+                                         &super::unpack::SystemSpace)
+            .map_err(Error::Invalid)?;
+        warnings.extend(done.warnings);
+        Ok(done.members)
+    }
+}
+
 /// The files to add, as (name to store it under, file): a file keeps its name (or `--name`), a folder is walked in
-/// name order and keeps its subfolders (cli.py `_collect`).
-fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, errors: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>> {
+/// name order and keeps its subfolders, and an archive is unpacked with its members under its own folder (cli.py
+/// `_collect`).
+fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unzip, errors: &mut Vec<String>,
+           warnings: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>> {
     if name.is_some() && (paths.len() != 1 || !paths[0].is_file()) {
         return invalid("--name needs exactly one file. Check the file path or omit --name for folders and batches.");
     }
-    let archives = "The Rust writer cannot unpack archives yet. Add archives with writer = \"python\" in docrag.toml.";
     let utf8 = |p: &Path| -> Result<String> {
         p.to_str().map(str::to_owned).ok_or_else(|| {
             Error::Invalid(format!("The name {} is not valid UTF-8. Rename it and retry.", p.display()))
@@ -691,7 +716,8 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, errors: &mut Ve
     for p in paths {
         let file_name = utf8(Path::new(p.file_name().unwrap_or_default()))?;
         if p.is_file() && store::is_archive(&file_name) {
-            return invalid(archives);
+            let rel = name.map(str::to_owned).unwrap_or(file_name);
+            out.extend(unzip.unpack(p, &rel, roots, warnings)?);
         } else if p.is_file() {
             out.push((name.map(str::to_owned).unwrap_or(file_name), p.clone()));
         } else if p.is_dir() {
@@ -727,9 +753,10 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, errors: &mut Ve
             found.sort();
             for (rel, f) in found {
                 if store::is_archive(&rel) {
-                    return invalid(archives);
+                    out.extend(unzip.unpack(&f, &rel, roots, warnings)?);
+                } else {
+                    out.push((rel, f));
                 }
-                out.push((rel, f));
             }
         } else {
             return invalid(format!("File or folder not found: {}. Check the path and retry.", p.display()));
@@ -875,7 +902,11 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     let outcome = (|| -> Result<()> {
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
         let mut errors = Vec::new();
-        files = collect(&a.paths, a.name.as_deref(), &roots, &mut errors)?;
+        // Unpacked members live until the last of them is published.
+        let unzip_dir = crate::handoff::private_dir("docrag-unzip-")?;
+        let limits = super::unpack::Limits { files: cfg.max_archive_files, gb: cfg.max_unpacked_gb };
+        let mut unzip = Unzip { dir: unzip_dir.path(), limits, reserved: Default::default(), next: 0 };
+        files = collect(&a.paths, a.name.as_deref(), &roots, &mut unzip, &mut errors, warnings)?;
         let mut seen = std::collections::HashSet::new();
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");

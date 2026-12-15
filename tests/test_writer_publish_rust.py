@@ -248,10 +248,9 @@ def test_docrag_ingest_hands_over_to_the_rust_writer(tmp_path, env):
 
 def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
     tmp_path, env = setup
-    files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "a.zip": "PK", "f.pdf": "PDF with a figure\n"})
+    files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "f.pdf": "PDF with a figure\n"})
     for args, message in [
         ([str(files / "pics.md")], "links images"),
-        ([str(files / "a.zip")], "cannot unpack archives yet"),
         ([str(files / "f.pdf")], "text a PDF prints inside its figures"),
         ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
         ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
@@ -259,3 +258,79 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
         r = add(tmp_path, env, "rs", [*args, *ARGS, "--version", "1"])
         assert r.returncode == 1 and message in r.stderr, r.stderr
     assert not list((tmp_path / "rs").rglob("manifest.tsv"))
+
+
+def zip_bytes(members: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buffer.getvalue()
+
+
+def tar_bytes(members: dict[str, bytes], kind: str) -> bytes:
+    import io
+    import tarfile
+
+    import zstandard
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as t:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mtime = 0
+            t.addfile(info, io.BytesIO(data))
+    raw = buffer.getvalue()
+    if kind == "gz":
+        import gzip
+
+        return gzip.compress(raw, mtime=0)
+    return zstandard.ZstdCompressor(write_checksum=True).compress(raw)
+
+
+def test_archives_match(setup):
+    """Archives unpack into the batch as cli.py `_collect` does: members under the archive's folder, figures and
+    unsupported files skipped, `--name` placing a single archive, and both writers refusing the same broken ones."""
+    tmp_path, env = setup
+    from conftest import png_bytes
+
+    docs = write(tmp_path / "docs", {
+        "manual.zip": zip_bytes({"intro.html": b"Intro\nwith a figure\n", "ref/api.txt": b"api\n",
+                                 "ref/logo.png": png_bytes(), "skip.exe": b"MZ", ".DS_Store": b"x"}),
+        "sub/notes.tar.gz": tar_bytes({"a.md": b"# A\n", "b/c.csv": b"x,y\n1,2\n"}, "gz"),
+        "sub/more.tar.zst": tar_bytes({"z.txt": b"zst member\n"}, "zst"),
+        "plain.txt": b"beside the archives\n",
+    })
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    assert r.returncode == 0, r.stderr
+    paths = {x["path"] for x in json.loads(r.stdout)["results"]}
+    assert {"docs/acme/widget/v1/intro.md.zst", "docs/acme/widget/v1/ref/api.txt.zst",
+            "docs/acme/widget/v1/sub/a.md.zst", "docs/acme/widget/v1/sub/b/c.csv.zst",
+            "docs/acme/widget/v1/sub/z.txt.zst", "docs/acme/widget/v1/plain.txt.zst"} == paths
+    same_stores(tmp_path)
+    # Rerun: already in the store. A single archive placed with --name, and two archives in one batch.
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    assert {x["status"] for x in json.loads(r.stdout)["results"]} == {"already_ingested"}
+    both(tmp_path, env, str(docs / "manual.zip"), *ARGS, "--version", "2", "--name", "deep/m.zip")
+    both(tmp_path, env, str(docs / "manual.zip"), str(docs / "sub/notes.tar.gz"), *ARGS, "--version", "3")
+    store = same_stores(tmp_path)
+    assert "md/docs/acme/widget/v2/deep/intro.md.zst" in store
+    # Broken, clashing and oversized archives fail the same way, before anything is published.
+    bad = write(tmp_path / "bad", {
+        "broken.zip": b"PK not a zip",
+        "clash/x.zip": zip_bytes({"a.txt": b"1\n"}),
+        "clash/a.txt": b"2\n",
+        "slip.zip": zip_bytes({"../escape.txt": b"x\n"}),
+    })
+    for args in ([str(bad / "broken.zip")], [str(bad / "clash")], [str(bad / "slip.zip")]):
+        r = both(tmp_path, env, *args, *ARGS, "--version", "4")
+        assert r.returncode == 1 and "error:" in r.stderr, r.stderr
+    write_cfg(tmp_path, extra='converter = "docmill"\nmax_archive_files = 2', ingest_command=None)
+    r = both(tmp_path, env, str(docs / "manual.zip"), *ARGS, "--version", "5")
+    assert r.returncode == 1 and "(limits: 2 entries, 64 GB)" in r.stderr, r.stderr
+    store = same_stores(tmp_path)
+    assert not any("/v4/" in k or "/v5/" in k for k in store)
