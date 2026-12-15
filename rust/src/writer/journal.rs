@@ -108,7 +108,7 @@ fn mark_lone_surrogates(text: &str, marker: &str) -> Option<String> {
             i += 2; // any other escape, including an escaped backslash
             continue;
         }
-        let Some(code) = hex_at(i + 2) else { return None };
+        let code = hex_at(i + 2)?;
         let paired = (0xD800..0xDC00).contains(&code)
             && text.get(i + 6..i + 8) == Some("\\u")
             && hex_at(i + 8).is_some_and(|low| (0xDC00..0xE000).contains(&low));
