@@ -43,8 +43,10 @@ pub enum Outcome {
 fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+        use std::os::unix::ffi::OsStrExt;
+        // Ask the OS whether this account may execute it: an execute bit for others only doesn't count.
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+        path.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
     }
     #[cfg(not(unix))]
     {

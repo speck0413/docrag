@@ -66,6 +66,7 @@ Put the binary on `PATH` so the Claude Code
 plugin can launch `docrag`. On machines that add documents, follow these steps.
 
 From the extracted bundle, run `python3 -m venv .venv` with Python 3.11 through 3.13 (for example `python3.13`, `python3.12` or `python3.11`).
+Where the system Python is 3.14 or later, install 3.13 with `uv python install 3.13` and use that.
 Activate it with `source .venv/bin/activate` on Linux or `.\.venv\Scripts\Activate.ps1` in PowerShell.
 
 On Linux x86-64, install the pinned CPU packages first. Both steps use the bundled

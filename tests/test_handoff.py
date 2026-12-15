@@ -115,6 +115,9 @@ def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:
         plain.chmod(0o644)
         stuck = serve(server_store(tmp_path / "nx", allow_upload=True, ingest_command=[str(plain)]))
         assert stuck.get("/v1/health")[1]["ingest"] is False
+        plain.chmod(0o601)  # executable by others only, not by this account
+        others = serve(server_store(tmp_path / "ox", allow_upload=True, ingest_command=[str(plain)]))
+        assert others.get("/v1/health")[1]["ingest"] is False
     srv = serve(server_store(tmp_path / "ok", allow_upload=True))
     code, body = srv.post("/v1/ingest", upload("a.md", b"A", version="Q4,2026"))
     assert code == 400 and "without commas" in body["error"]

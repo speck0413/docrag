@@ -138,7 +138,7 @@ if [ "$reader_only" = 0 ]; then
     fi
   done
   case "$python" in "$HOME"/*)
-    notes+=("The writer will use $python, which is under your home folder. If that Python is upgraded or removed, the writer stops working; the system Python (for example /usr/bin/python3.12) is safer.") ;;
+    notes+=("The writer will use $python, which is under your home folder. Keep it: if that Python is upgraded or removed, the writer stops working until install.sh runs again. Where the system offers Python 3.11 to 3.13 (for example /usr/bin/python3.12), that is safer.") ;;
   esac
   if [ -z "$python" ]; then
     if command -v dnf >/dev/null 2>&1; then
@@ -147,8 +147,12 @@ if [ "$reader_only" = 0 ]; then
       if python3 -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
         need "Python's venv module for the writer (docrag-ingest)." "sudo apt-get install -y python3-venv"
       else
-        need "Python 3.11 to 3.13 with venv for the writer (docrag-ingest). This system's python3 is too old (Ubuntu 22.04 has 3.10)." \
-          "sudo add-apt-repository -y ppa:deadsnakes/ppa && sudo apt-get install -y python3.11 python3.11-venv"
+        if python3 -c 'import sys; sys.exit(sys.version_info[:2] < (3, 14))' 2>/dev/null; then
+          need "Python 3.11 to 3.13 with venv for the writer (docrag-ingest). This system's python3 is $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])'), which is too new. IT can install python3.13 and python3.13-venv if the distribution has them; otherwise install Python 3.13 for $me with uv (uv python install 3.13) and put it first on PATH."
+        else
+          need "Python 3.11 to 3.13 with venv for the writer (docrag-ingest). This system's python3 is too old (Ubuntu 22.04 has 3.10)." \
+            "sudo add-apt-repository -y ppa:deadsnakes/ppa && sudo apt-get install -y python3.11 python3.11-venv"
+        fi
       fi
     else
       need "Python 3.11 to 3.13 with venv (the writer, docrag-ingest). Install it with your package manager."
@@ -304,6 +308,7 @@ else
     || fail "Another install.sh is working on $folder (or one was killed: then remove $folder/.install.running)."
   trap 'rmdir "$folder/.install.running"' EXIT
 fi
+rm -f "$state.tmp"  # a record write that an earlier run didn't finish
 if [ "$(cat "$state" 2>/dev/null || true)" != "$state_seen" ]; then
   fail "Another install.sh changed $folder while this one was checking it. Run this again to use what it installed."
 fi
@@ -319,14 +324,27 @@ if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may 
     '') fail "Couldn't ask systemd whether the docrag service is running. Log in as $me over SSH (su and sudo -iu don't start a user service manager), then run install.sh again." ;;
     *) fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
   esac
+  # A program from the folder shows up by its command line, by the files it has mapped (the reader, libraries in
+  # the venv), or, when started with a relative path, by its command line and working folder together.
   # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
-  if [ -n "$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" /proc/[0-9]*/cmdline 2>/dev/null || true)" ]; then  # -a: NUL-separated
+  busy=$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" /proc/[0-9]*/cmdline 2>/dev/null || true)  # -a: NUL-separated
+  [ -n "$busy" ] || busy=$(grep -lsF -e "$folder/venv/" -e "$folder/bin/" /proc/[0-9]*/maps 2>/dev/null || true)
+  if [ -z "$busy" ]; then
+    for proc in /proc/[0-9]*; do
+      mapfile -d '' words < "$proc/cmdline" 2>/dev/null || continue
+      case "${words[*]:-}" in *bin/docrag*|*venv/bin/*) ;; *) continue ;; esac
+      case "$(readlink "$proc/cwd" 2>/dev/null)" in "$folder"|"$folder"/*) busy=$proc; break ;; esac
+    done
+  fi
+  if [ -n "$busy" ]; then
     fail "docrag from $folder is still running (a server started with start.sh, docrag ingest or docrag-ingest). Stop it or let it finish, then run install.sh again."
   fi
 fi
-printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
-  "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state.tmp"
-mv -f "$state.tmp" "$state"  # whole or not at all
+record=$(printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s' \
+  "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload")
+write_record() { printf '%s\n' "$record" > "$state.tmp"; mv -f "$state.tmp" "$state"; }  # whole or not at all
+# A first install writes its record now, so a retry knows the folder; an upgrade changes it with the programs.
+[ -n "$state_seen" ] || write_record
 mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
 mkdir -p -m 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
@@ -396,6 +414,7 @@ restore() {  # put back the previous programs exactly as they were; safe to repe
     elif [ -e "$up/prev/$name" ]; then mv -f "$up/prev/$name" "$folder/bin/$name"
     elif [ -e "$up/absent/$name" ]; then rm -f "$folder/bin/$name"; fi
   done
+  [ ! -e "$up/prev/record" ] || mv -f "$up/prev/record" "$state"
   if [ -e "$up/prev/venv" ]; then rm -rf "$venv"; mv "$up/prev/venv" "$venv"
   elif [ -e "$up/absent/venv" ]; then rm -rf "$venv"; fi
   rm -rf "$up"
@@ -423,6 +442,7 @@ if [ "$glibc_bundle" = 1 ]; then
   [ "$(sha256sum < "$bundle/libonnxruntime.so.1")" = "$(sha256sum < "$up/new/libonnxruntime.so.1")" ]
 fi
 [ "$("$up/new/docrag" --version 2>&1)" = "docrag $version" ]  # the staged reader runs
+if [ "$(cat "$state")" != "$record" ]; then cp -p "$state" "$up/prev/record"; write_record; fi
 # Keep the current programs: hard links leave them working where they are until the switch-over.
 for name in $programs; do
   if [ -e "$folder/bin/$name" ]; then ln -f "$folder/bin/$name" "$up/prev/$name"; else touch "$up/absent/$name"; fi

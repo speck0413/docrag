@@ -701,3 +701,47 @@ def test_cleanup_after_commit_never_restores_and_retries_and_activated_venvs_are
     (fresh / ".install.lock").touch()
     r = run(b, ["--reader-only", "--service", "system", str(fresh)], env)
     assert r.returncode == 0, r.stderr
+
+
+def test_relative_programs_count_as_running_and_a_rolled_back_upgrade_keeps_its_record(tmp_path: Path, env: dict[str, str]):
+    import time
+
+    b, folder, path_env = writer_install(tmp_path, env)
+    busy = folder / "venv" / "bin" / "busy"
+    busy.write_text("#!/bin/sh\nsleep 30\n")
+    busy.chmod(0o755)
+    proc = subprocess.Popen(["venv/bin/busy"], cwd=folder)  # started with a relative path
+    try:
+        time.sleep(0.2)
+        r = run(b, [str(folder)], path_env)
+        assert r.returncode == 1 and "is still running" in r.stderr
+    finally:
+        proc.kill()
+        proc.wait()
+
+    dm = tmp_path / "dm"
+    old, new = tmp_path / "old-docmill", tmp_path / "new-docmill"
+    for exe in (old, new):
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+    assert run(b, ["--docmill", str(old), "--service", "system", str(dm)], path_env).returncode == 0
+    record = (dm / ".docrag-install").read_text()
+    r = run(b, ["--docmill", str(new), str(dm)], {**path_env, "FAKE_PIP_FAIL": "1"})
+    assert r.returncode != 0 and "previous version is still in place" in r.stderr
+    assert (dm / ".docrag-install").read_text() == record  # the new path wasn't recorded
+
+
+def test_a_too_new_python_is_called_too_new(tmp_path: Path, env: dict[str, str]):
+    b = bundle(tmp_path)
+    tools = tmp_path / "py314-bin"
+    tools.mkdir()
+    # Only a python3 3.14 and apt-get: no supported Python on PATH.
+    (tools / "python3").write_text('#!/bin/sh\ncase "$2" in *"< (3, 14)"*) exit 0 ;; *print*) echo 3.14 ;; esac\nexit 1\n')
+    (tools / "apt-get").write_text("#!/bin/sh\nexit 0\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    for tool in ("realpath", "readlink", "grep", "cut", "tail", "ls", "dirname", "id", "uname", "df", "awk", "sort", "head", "sed", "cat"):
+        if found := shutil.which(tool):
+            (tools / tool).symlink_to(found)
+    r = run(b, ["--check", "--service", "system", str(tmp_path / "docrag")], {**env, "PATH": str(tools)})
+    assert r.returncode == 1 and "is 3.14, which is too new" in r.stdout and "deadsnakes" not in r.stdout, r.stdout

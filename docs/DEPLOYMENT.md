@@ -136,7 +136,8 @@ yours, and start the service with `systemctl --user start docrag` (or `sudo syst
   `HTTPS_PROXY` first and in `env.sh`. The writer uses the first of `python3.12`, `python3.13`, `python3.11` and `python3` on your `PATH` that is
   3.11 to 3.13; if that
   is one under your home folder (uv or pyenv), install.sh warns, because upgrading or removing it breaks the
-  writer.
+  writer. Where the system Python is 3.14 or later and no 3.11 to 3.13 package exists, that is the way:
+  `uv python install 3.13`, put it first on `PATH`, run install.sh, and keep that Python installed.
 
 The manual steps below do the same with root throughout.
 
