@@ -214,6 +214,14 @@ class _StrictTarInfo(tarfile.TarInfo):
         except (tarfile.InvalidHeaderError, tarfile.TruncatedHeaderError, tarfile.EmptyHeaderError) as exc:
             raise tarfile.ReadError("Invalid or missing TAR header.") from exc
 
+    @classmethod
+    def _frombuf(cls, buf, *args, **kwargs):
+        # Newer tarfile versions read headers through _frombuf, bypassing frombuf.
+        try:
+            return super()._frombuf(buf, *args, **kwargs)
+        except (tarfile.InvalidHeaderError, tarfile.TruncatedHeaderError, tarfile.EmptyHeaderError) as exc:
+            raise tarfile.ReadError("Invalid or missing TAR header.") from exc
+
 
 class _ZstdReader:
     """stream_reader accepts truncated frames. Check each frame's EOF explicitly."""
