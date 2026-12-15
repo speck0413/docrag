@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import docrag, ingest, write_cfg
+from conftest import REPO, docrag, ingest, write_cfg
 
 FAKE = r'''
 import json
@@ -67,6 +67,7 @@ def test_real_docmill_conversions_match(setup):
         "page.html": "<html><body><h1>Pump</h1><p>Flow <b>12</b> m3/h</p><ul><li>one</li><li>two</li></ul>"
                      "<table><tr><th>pin</th><th>V</th></tr><tr><td>GND</td><td>0</td></tr></table></body></html>",
         "notes.md": "# Notes\n\ntext\n",
+        "stations.pdf": (REPO / "tests/fixtures/stations.pdf").read_bytes(),
     })
     r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
