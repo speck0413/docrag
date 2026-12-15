@@ -688,6 +688,14 @@ within rounding, so each index records its builder and switching `indexer` rebui
 the time on a large store). Use a build with the ONNX model (not the static `linux-x86_64` bundle) for that
 model.
 
+`writer = "rust"` (default `"python"`) makes `docrag ingest` and server uploads publish with `docrag writer-add`,
+the Rust port of `docrag-ingest add`: the same arguments, results and exit codes, the same locks and journal, and
+the same store byte for byte (`tests/test_writer_publish_rust.py`). Both writers can take turns on one store. It
+converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
+yet: Docling, archives, GitHub imports, figure captions, Markdown that links images, and PDFs whose figures
+carry text (pdfium's text layer is Python-only). It does not refresh the search index; run
+`docrag-ingest index` afterwards when `search = true`.
+
 Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
 turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages
 without a text layer: the full build embeds the models, and the default build reads them

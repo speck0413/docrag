@@ -28,6 +28,11 @@ default writer and the store format is unchanged; everything below is opt-in.
   docrag-ingest (`tests/test_unpack_rust.py` compares them on hostile archives). Fixed in docrag-ingest: with
   current Python 3.13 the strict TAR header check never ran, so a damaged later header followed by zero blocks
   ended the archive early instead of failing.
+- **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
+  `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
+  byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
+  docmill conversions only; Docling, archives, GitHub imports, captions, Markdown with image links and PDFs with
+  figure text are refused with a plain message.
 
 ## 0.4.2
 

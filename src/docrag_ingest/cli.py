@@ -68,11 +68,13 @@ def validate_config(cfg: dict) -> None:
             raise ValueError(f"Unknown or misplaced configuration key '{unknown[0]}'. Use one of {allowed}.")
 
     globals_ = "mode server_url allow_upload search max_upload_mb max_archive_files max_unpacked_gb max_conversions conversion_timeout_secs ingest_command"
-    check(cfg, f"paths {globals_} sources categories warn_unscoped_docs allow_originals github_token_env github_base_url converter docmill_binary exporter indexer")
+    check(cfg, f"paths {globals_} sources categories warn_unscoped_docs allow_originals github_token_env github_base_url converter docmill_binary exporter indexer writer")
     if cfg.get("converter", "docling") not in ("docling", "docmill"):
         raise ValueError("Set converter to docling or docmill.")
     if cfg.get("exporter", "python") not in ("python", "rust"):
         raise ValueError("Set exporter to python or rust.")
+    if cfg.get("writer", "python") not in ("python", "rust"):
+        raise ValueError("Set writer to python or rust.")
     if cfg.get("indexer", "python") not in ("python", "rust"):
         raise ValueError("Set indexer to python or rust.")
     for key in ("github_token_env", "github_base_url", "docmill_binary"):

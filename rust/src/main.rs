@@ -295,6 +295,9 @@ enum Cmd {
     /// Writer syncs: writer-sync-onedrive, writer-sync-sharepoint, writer-import-github (hidden)
     #[command(flatten)]
     Sync(sync::SyncCmd),
+    /// `docrag-ingest add` done by the Rust writer (`writer = "rust"`): same arguments, output and exit codes
+    #[command(hide = true, name = "writer-add")]
+    WriterAdd(writer::publish::AddArgs),
 }
 
 struct McpClient {
@@ -553,7 +556,7 @@ fn main() {
     let config = engine::load_config(config_arg(&args).as_deref());
     let pre_cfg = config.clone().unwrap_or_default();
     let destination = engine::destination(&pre_cfg, None, None, None);
-    let pre_ingester = Ingester::new(&pre_cfg.ingest_command);
+    let pre_ingester = Ingester::for_config(&pre_cfg);
     let mut cmd = Cli::command();
     let can_ingest = pre_cfg.allow_upload
         && match destination {
@@ -582,6 +585,9 @@ fn main() {
         Ok(c) => c,
         Err(e) => e.exit(),
     };
+    if let Cmd::WriterAdd(add) = &cli.cmd {
+        std::process::exit(writer::publish::main(add, cli.config.as_deref()));
+    }
     // Pure functions of their files for the writer: no configuration or network.
     if let Cmd::ExportMd { graph, stage, name, out, figure_text, ocr_words } = &cli.cmd {
         if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), *ocr_words) {
@@ -663,7 +669,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut ingester = Ingester::new(&cfg.ingest_command);
+    let mut ingester = Ingester::for_config(&cfg);
     // The writer gets the configuration this run loaded, also one found in the working folder, so its limits
     // hold even when the writer's own environment names another (an installed writer's env.sh, for example).
     ingester.config = cli.config.clone().or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));
@@ -934,7 +940,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) | Cmd::WriterAdd(_) => unreachable!("handled before configuration"),
             Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());

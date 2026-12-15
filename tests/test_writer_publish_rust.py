@@ -1,0 +1,261 @@
+"""The Rust writer's add (`docrag writer-add`, writer = "rust") writes the store `docrag-ingest add` writes.
+
+Each test runs the same commands against two stores, one per writer, with the same converter (a fake docmill that
+builds a DoclingDocument from the input; the real one too when DOCRAG_DOCMILL names it), and compares the stores
+byte for byte: Markdown, manifests, originals and their permissions, the archive. Only what the format says varies
+is masked: the store ID in `.docrag-owner`, the `.publication` token and lock-file owners. Figures are compared by
+pixels (the Python exporter re-saves them through Pillow; the Rust one keeps docmill's PNG)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import REPO, docrag, ingest, write_cfg
+
+FAKE = r'''
+import json
+import sys
+from pathlib import Path
+from docling_core.types.doc import BoundingBox, DocItemLabel, DoclingDocument, ImageRef, ProvenanceItem, Size
+
+_, command, src, *args = sys.argv
+assert command == "convert" and args[:-1] == ["--to", "json", "--image-export-mode", "embedded", "-o"], sys.argv
+data = Path(src).read_bytes()
+if data.startswith(b"bad"):
+    sys.exit("broken document")
+text = data.decode("utf-8", "replace")
+lines = [line.strip() for line in text.splitlines() if line.strip()]
+doc = DoclingDocument(name=Path(src).stem)
+paged = Path(src).suffix.lower() == ".pdf"
+if paged:
+    doc.add_page(page_no=1, size=Size(width=100, height=100))
+prov = lambda: ProvenanceItem(page_no=1, charspan=(0, 1), bbox=BoundingBox(l=0, t=10, r=50, b=0)) if paged else None
+doc.add_heading(text=lines[0] if lines else "Untitled", prov=prov())
+for line in lines[1:]:
+    doc.add_text(label=DocItemLabel.PARAGRAPH, text=line, prov=prov())
+if "figure" in text:
+    from PIL import Image
+    image = Image.new("RGB", (120, 100), (len(data) % 256, 80, 160))
+    doc.add_picture(image=ImageRef.from_pil(image, dpi=72))
+# As docmill writes it: field aliases (`$ref`), not Python field names.
+(Path(args[-1]) / (Path(src).stem + ".json")).write_text(json.dumps(doc.export_to_dict()))
+'''
+
+
+@pytest.fixture
+def setup(tmp_path, env):
+    program = tmp_path / "fake-docmill.py"
+    program.write_text(f"#!{sys.executable}\n" + FAKE)
+    program.chmod(0o700)
+    env["DOCRAG_DOCMILL"] = str(program)
+    write_cfg(tmp_path, extra='converter = "docmill"', ingest_command=None)
+    return tmp_path, env
+
+
+@pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")
+def test_real_docmill_conversions_match(setup):
+    tmp_path, env = setup
+    env["DOCRAG_DOCMILL"] = os.environ["DOCRAG_DOCMILL"]
+    docs = write(tmp_path / "docs", {
+        "page.html": "<html><body><h1>Pump</h1><p>Flow <b>12</b> m3/h</p><ul><li>one</li><li>two</li></ul>"
+                     "<table><tr><th>pin</th><th>V</th></tr><tr><td>GND</td><td>0</td></tr></table></body></html>",
+        "notes.md": "# Notes\n\ntext\n",
+        "stations.pdf": (REPO / "tests/fixtures/stations.pdf").read_bytes(),
+    })
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    assert r.returncode == 0, r.stderr
+    same_stores(tmp_path)
+
+
+def stores(tmp_path):
+    return {"py": tmp_path / "py", "rs": tmp_path / "rs"}
+
+
+def add(tmp_path, env, writer, args):
+    store = tmp_path / writer
+    roots = ["--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive"), "--no-index"]
+    if writer == "py":
+        return ingest(["add", *args, *roots], tmp_path, env)
+    return docrag(["writer-add", *args, *roots], tmp_path, env)
+
+
+def both(tmp_path, env, *args, writers=("py", "rs")):
+    """Run one add with each writer; both must answer the same way."""
+    runs = {w: add(tmp_path, env, w, list(args)) for w in writers}
+    py, rs = runs[writers[0]], runs[writers[1]]
+    assert (py.returncode, py.stdout) == (rs.returncode, rs.stdout), (py.stderr, rs.stderr)
+    errors = [[line.replace(str(tmp_path / w), "STORE") for line in r.stderr.splitlines() if "error:" in line]
+              for w, r in runs.items()]
+    assert errors[0] == errors[1], (py.stderr, rs.stderr)
+    return py
+
+
+def pixels(path: Path):
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return image.size, image.convert("RGBA").tobytes()
+
+
+def tree(root: Path) -> dict:
+    """Every entry of a store with its contents, masking only what the format says varies."""
+    out = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        if path.is_dir():
+            out[rel] = ("dir", mode)
+        elif path.name in (".publication", ".ingest.lock", ".owner.lock"):
+            out[rel] = ("varies", mode)
+        elif path.name == ".docrag-owner":
+            out[rel] = (re.sub(rb"[0-9a-f]{32}", b"ID", path.read_bytes()), mode)
+        elif path.suffix == ".png":
+            out[rel] = (pixels(path), mode)
+        else:
+            out[rel] = (path.read_bytes(), mode)
+    return out
+
+
+def same_stores(tmp_path):
+    py, rs = (tree(p) for p in stores(tmp_path).values())
+    assert py.keys() == rs.keys()
+    for key in py:
+        assert py[key] == rs[key], key
+    return py
+
+
+def write(folder: Path, files: dict[str, str | bytes]) -> Path:
+    for name, data in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+    return folder
+
+
+ARGS = ["--vendor", "acme", "--tool", "widget"]
+
+
+def test_a_folder_and_its_reruns_match(setup):
+    tmp_path, env = setup
+    docs = write(tmp_path / "docs", {
+        "guide.html": "Install guide\nStep one\nStep two with a figure\n",
+        "sub/api.html": "API reference\nGET /items\n",
+        "r.html": "Report as HTML\n",
+        "r.docx": "Report as Word\n",
+        "scan.pdf": "Scanned PDF\nPage text\n",
+        "notes.txt": "# Notes\nplain text\n",
+        "table.csv": "a,b\n1,2\n",
+        "readme.md": "# Read me\n\n## Section\ntext\n",
+        "badé.txt": b"caf\xe9 latin-1\n# heading\n",
+        ".hidden.txt": "skipped",
+        "image.png": b"\x89PNG not added",
+    })
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1.0")
+    assert r.returncode == 0, r.stderr
+    results = json.loads(r.stdout)["results"]
+    assert {x["path"] for x in results} >= {"docs/acme/widget/v1.0/r.html.md.zst", "docs/acme/widget/v1.0/r.docx.md.zst"}
+    assert any("Invalid UTF-8" in x.get("warning", "") for x in results)
+    store = same_stores(tmp_path)
+    assert any(k.endswith("guide_assets/fig_001.png") for k in store)
+    # Unchanged: already ingested. Then --reconvert converts again.
+    assert all(x["status"] == "already_ingested" for x in json.loads(both(tmp_path, env, str(docs), *ARGS, "--version", "1.0").stdout)["results"])
+    both(tmp_path, env, str(docs / "guide.html"), *ARGS, "--version", "1.0", "--reconvert")
+    same_stores(tmp_path)
+
+
+def test_versions_latest_replace_and_archive_match(setup):
+    tmp_path, env = setup
+    one = write(tmp_path / "one", {"guide.html": "Guide v1\nfirst figure\n", "keep.txt": "kept\n"})
+    two = write(tmp_path / "two", {"guide.html": "Guide v2\nsecond\n"})
+    old = write(tmp_path / "old", {"guide.html": "Guide v0\n"})
+    changed = write(tmp_path / "changed", {"guide.html": "Guide v1, corrected\n"})
+    both(tmp_path, env, str(one), *ARGS, "--version", "1")
+    both(tmp_path, env, str(two / "guide.html"), *ARGS, "--version", "2")
+    both(tmp_path, env, str(old / "guide.html"), *ARGS, "--version", "0", "--not-latest")
+    store = same_stores(tmp_path)
+    manifest = store["md/docs/acme/widget/v1/manifest.tsv"][0].decode()
+    assert "\tfalse\t" in manifest  # version 2 is the latest now
+    # Different content at an existing version: exit 3 with the same message, then --replace archives the old one.
+    r = both(tmp_path, env, str(changed / "guide.html"), *ARGS, "--version", "1")
+    assert r.returncode == 3 and "pass --replace" in r.stderr
+    both(tmp_path, env, str(changed / "guide.html"), *ARGS, "--version", "1", "--replace")
+    store = same_stores(tmp_path)
+    assert any(k.startswith("archive/docs/acme/widget/v1-") and k.endswith("/guide.html") for k in store)
+    # A text file replacing a converted one in its slot retires the old figures.
+    both(tmp_path, env, str(one / "keep.txt"), *ARGS, "--version", "1", "--name", "guide.txt")
+    same_stores(tmp_path)
+
+
+def test_names_compression_and_errors_match(setup):
+    tmp_path, env = setup
+    files = write(tmp_path / "in", {"a.html": "A\n", "b.md": "# B\n", "bad.html": "bad document\n", "x.zip": "PK",
+                                    "Dup.txt": "x\n"})
+    both(tmp_path, env, str(files / "a.html"), *ARGS, "--version", "1", "--name", "sub/renamed.html")
+    both(tmp_path, env, str(files / "b.md"), *ARGS, "--version", "1", "--no-compress")
+    r = both(tmp_path, env, str(files / "bad.html"), *ARGS, "--version", "1")
+    assert r.returncode == 1 and "broken document" in r.stderr
+    both(tmp_path, env, str(files / "a.html"), *ARGS, "--version", "1,2")
+    both(tmp_path, env, str(files / "a.html"), *ARGS, "--version", "1", "--category", "nope")
+    both(tmp_path, env, str(files / "missing.html"), *ARGS, "--version", "1")
+    both(tmp_path, env, str(files / "Dup.txt"), *ARGS, "--version", "1", "--name", "sub/renamed.HTML")
+    both(tmp_path, env, str(files / "a.html"), "--vendor", "bad/vendor", "--tool", "t", "--version", "1")
+    store = same_stores(tmp_path)
+    assert any(k.startswith("md/docs/acme/widget/v1/.plain-") for k in store)
+
+
+def test_writers_continue_each_others_store(setup):
+    """Python, then Rust, then Python on one store gives the store Python alone writes."""
+    tmp_path, env = setup
+    inputs = [write(tmp_path / f"in{i}", {"guide.html": f"Guide {i}\nwith a figure\n", "n.txt": f"{i}\n"}) for i in range(3)]
+    for i, folder in enumerate(inputs):
+        assert add(tmp_path, env, "py", [str(folder), *ARGS, "--version", str(i)]).returncode == 0
+        # The mixed store ("rs" here) has version 1 written by Rust, the others by Python.
+        writer = "rs" if i == 1 else "py"
+        roots = ["--md", str(tmp_path / "rs/md"), "--raw", str(tmp_path / "rs/raw"),
+                 "--archive", str(tmp_path / "rs/archive"), "--no-index"]
+        args = [str(folder), *ARGS, "--version", str(i), *roots]
+        r = docrag(["writer-add", *args], tmp_path, env) if writer == "rs" else ingest(["add", *args], tmp_path, env)
+        assert r.returncode == 0, r.stderr
+    same_stores(tmp_path)
+
+
+def test_docrag_ingest_hands_over_to_the_rust_writer(tmp_path, env):
+    """writer = "rust": `docrag ingest` runs `docrag writer-add`, never docrag-ingest."""
+    write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, ingest_command=["false"],
+              extra='writer = "rust"')
+    (tmp_path / "a.txt").write_text("# Hello\n")
+    r = docrag(["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "1"], tmp_path, env)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["results"][0]["status"] == "ingested"
+    assert "\tHello\t" in (tmp_path / "md/docs/v/t/v1/manifest.tsv").read_text()
+    # Both programs accept the key, and only its two values.
+    write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, extra='writer = "java"')
+    r = docrag(["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "1"], tmp_path, env)
+    assert r.returncode == 1 and "Set writer to python or rust." in r.stderr
+    from docrag_ingest import cli
+
+    cli.validate_config({"writer": "rust"})
+    with pytest.raises(ValueError, match="Set writer to python or rust"):
+        cli.validate_config({"writer": "java"})
+
+
+def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
+    tmp_path, env = setup
+    files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "a.zip": "PK", "f.pdf": "PDF with a figure\n"})
+    for args, message in [
+        ([str(files / "pics.md")], "links images"),
+        ([str(files / "a.zip")], "cannot unpack archives yet"),
+        ([str(files / "f.pdf")], "text a PDF prints inside its figures"),
+        ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
+        ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
+    ]:
+        r = add(tmp_path, env, "rs", [*args, *ARGS, "--version", "1"])
+        assert r.returncode == 1 and message in r.stderr, r.stderr
+    assert not list((tmp_path / "rs").rglob("manifest.tsv"))

@@ -6,10 +6,13 @@
 //! replay, stage cleanup and `init`. Every path given to these functions is already resolved (see `Roots`).
 
 pub mod fs;
+pub mod convert;
 pub mod init;
 pub mod journal;
 pub mod lock;
 pub mod ownership;
+pub mod plan;
+pub mod publish;
 pub mod recover;
 pub mod rows;
 pub mod unpack;
