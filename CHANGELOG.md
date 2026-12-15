@@ -10,10 +10,11 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Markdown export in Rust (phase 1), off by default.** With `exporter = "rust"` in `docrag.toml` the writer
   hands the converted document to `docrag export-md`, which writes the stored Markdown (page markers, figure
   links, captions, figure text), the figure PNGs and the `.md.zst`. The Markdown is byte-identical to the Python
-  exporter's, and figures have the same pixels; a 615-page datasheet exports in under a second instead of
-  minutes. Figure captions (`--caption-url`) still need the Python exporter. The serializer is a copy of
+  exporter's, and figures have the same pixels; the 615-page RP2040 datasheet takes 2.6 s instead of
+  6.7 minutes (measured, Docling JSON). Figure captions (`--caption-url`) still need the Python exporter. The serializer is a copy of
   docmill's, with two fixes: an unmarked item in a numbered list is numbered, and a caption is written without
-  its own formatting or link, as docling-core does.
+  its own formatting, link or line breaks, and captions and footnotes are written only with their table or
+  picture, as docling-core does.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
 - **Search index building in Rust (phase 2, started), off by default.** With `indexer = "rust"` the writer
   asks `docrag index-build` for a version folder's chunks and vectors, then checks, signs and publishes the

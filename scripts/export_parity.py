@@ -83,6 +83,21 @@ def compare(n: int, doc, label: str, pdf_path: Path | None, out: Path, *, docmil
         t = time.perf_counter()
         rs = ingest._export_rust(doc, rs_stage, name, pdf, stack, ocr_words=docmill)
         row["rs_secs"] = round(time.perf_counter() - t, 2)  # includes saving the JSON for the Rust process
+
+        # .md.zst: Python's store.stage_markdown against the Rust exporter writing it, from the same inputs.
+        store.stage_markdown(py_stage / name, py.encode(), name, True)
+        graph, words = out / str(n) / "graph.json", out / str(n) / "figure-text.json"
+        from docling_core.types.doc import ImageRefMode
+
+        doc.save_as_json(graph, image_mode=ImageRefMode.EMBEDDED, indent=None)
+        cache: dict = {}
+        words.write_text(json.dumps({p.self_ref: w for p in doc.pictures
+                                     if (w := ingest._figure_text(pdf, p, cache, stack))}), encoding="utf-8")
+        subprocess.run([os.environ["DOCRAG_BIN"], "export-md", str(graph), "--stage", str(out / str(n) / "zst"),
+                        "--name", name, "--out", str(rs_stage / name), "--figure-text", str(words)]
+                       + (["--ocr-words"] if docmill else []), check=True, stdout=subprocess.DEVNULL)
+        graph.unlink()
+        shutil.rmtree(out / str(n) / "zst", ignore_errors=True)
     (py_stage / "export.md").write_bytes(py.encode())
     (rs_stage / "export.md").write_bytes(rs.encode())
     a, b = segments(py), segments(rs)
@@ -90,17 +105,6 @@ def compare(n: int, doc, label: str, pdf_path: Path | None, out: Path, *, docmil
     differ = [p for p in pages if a.get(p) != b.get(p)]
     row.update(identical=py == rs, pages=len(pages), pages_identical=len(pages) - len(differ),
                differing_pages=differ[:20], head_identical=a.get(0) == b.get(0))
-
-    # .md.zst: the store's compressed form, from the same text.
-    store.stage_markdown(py_stage / name, py.encode(), name, True)
-    graph = out / str(n) / "graph.json"
-    from docling_core.types.doc import ImageRefMode
-
-    doc.save_as_json(graph, image_mode=ImageRefMode.EMBEDDED, indent=None)
-    subprocess.run([os.environ["DOCRAG_BIN"], "export-md", str(graph), "--stage", str(out / str(n) / "zst"),
-                    "--name", name, "--out", str(rs_stage / name)] + (["--ocr-words"] if docmill else []),
-                   check=True, stdout=subprocess.DEVNULL)
-    graph.unlink()
     row["zst_identical"] = py == rs and (py_stage / name).read_bytes() == (rs_stage / name).read_bytes()
 
     assets = f"{ingest.store.assets_stem(name)}_assets"
