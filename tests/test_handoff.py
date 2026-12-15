@@ -80,8 +80,7 @@ def upload(name: str, data: bytes, **kw) -> dict:
 
 def test_server_ingest_from_client(tmp_path: Path, env: dict, serve) -> None:
     srv = serve(server_store(tmp_path, allow_upload=True, search=True))
-    # Search works on the new, empty store (no hits), so health says so before any upload.
-    assert srv.get("/v1/health") == (200, {"ok": True, "ingest": True, "search": True})
+    assert srv.get("/v1/health") == (200, {"ok": True, "ingest": True, "search": False})
     client = write_cfg(tmp_path / "client", url=srv.url, allow_upload=True, ingest_command=None)
     src = make_files(tmp_path)
     r = docrag(args(src), client, env)
@@ -106,6 +105,7 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     import subprocess
 
     cfg = write_cfg(tmp_path / "server", md=tmp_path / "server/store/md", allow_upload=True)
+    (tmp_path / "server/store").mkdir()
     refused = subprocess.run([str(RUST), "serve", "--port", "0"], cwd=cfg, env=env, capture_output=True, text=True,
                              timeout=60, stdin=subprocess.DEVNULL)
     assert refused.returncode and "run docrag-ingest init on the machine that writes it" in refused.stderr
@@ -133,9 +133,45 @@ def test_init_lets_a_server_start_on_a_new_store(tmp_path: Path, env: dict, serv
     assert nested.returncode == 1 and "Store roots overlap" in nested.stderr and not (tmp_path / "n").exists()
     srv.stop()
     empty = write_cfg(tmp_path / "empty", md=tmp_path / "empty/store/md", search=True)
+    (tmp_path / "empty/store").mkdir()
     assert ingest(["init"], empty, env).returncode == 0
     found = docrag(["search", "Vcc"], empty, env)  # nothing to index yet: no hits, not an index error
     assert found.returncode == 0 and "0 results" in found.stdout, found.stderr
+
+    unrelated = tmp_path / "unrelated/md"  # a folder with other files is never adopted as a store
+    unrelated.mkdir(parents=True)
+    (unrelated / "random.txt").write_text("not a store\n")
+    other = write_cfg(tmp_path / "unrelated", md=unrelated)
+    adopted = ingest(["init"], other, env)
+    assert adopted.returncode == 1 and "already holds files but no docrag store" in adopted.stderr
+    assert sorted(p.name for p in unrelated.iterdir()) == ["random.txt"] and not (tmp_path / "unrelated/raw").exists()
+    gone = write_cfg(tmp_path / "gone", md=tmp_path / "gone/share/store/md")  # the share is not mounted
+    missing = ingest(["init"], gone, env)
+    assert missing.returncode == 1 and "does not exist. Mount or create it" in missing.stderr
+    assert not (tmp_path / "gone/share").exists()
+    (tmp_path / "dangling").mkdir()
+    (tmp_path / "dangling/md").symlink_to(tmp_path / "nowhere")
+    dangling = ingest(["init"], write_cfg(tmp_path / "dangling", md=tmp_path / "dangling/md"), env)
+    assert dangling.returncode == 1 and "links to a missing folder" in dangling.stderr
+
+
+def test_only_a_marked_store_searches_as_empty(tmp_path: Path, env: dict) -> None:
+    from conftest import ingest, toml_str
+
+    (tmp_path / "blank/md").mkdir(parents=True)  # an unmounted mount point: empty, unmarked
+    blank = write_cfg(tmp_path / "blank", md=tmp_path / "blank/md", search=True)
+    r = docrag(["search", "Vcc"], blank, env)
+    assert r.returncode == 1 and "0 results" not in r.stdout and "docrag-ingest index" in r.stderr
+    fresh = write_cfg(tmp_path / "fresh", md=tmp_path / "fresh/store/md", search=True)
+    (tmp_path / "fresh/store").mkdir()
+    assert ingest(["init"], fresh, env).returncode == 0
+    both = tmp_path / "both"
+    both.mkdir()
+    (both / "docrag.toml").write_text(
+        "search = true\n" + "".join(f'[[sources]]\nname = "{n}"\nmd_dir = {toml_str(md)}\n'
+                                    for n, md in (("fresh", tmp_path / "fresh/store/md"), ("blank", tmp_path / "blank/md"))))
+    r = docrag(["search", "Vcc"], both, env)
+    assert "blank" in r.stderr and "docrag-ingest index" in r.stderr, r.stdout + r.stderr
 
 
 def test_server_ingest_rejections(tmp_path: Path, env: dict, serve) -> None:

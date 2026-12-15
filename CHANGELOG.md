@@ -4,6 +4,8 @@
 
 Unreleased
 
+Markdown output and the store format are unchanged from 0.4.0, so the 0.4.0 benchmark stands.
+
 - **A new server starts on an empty store.** `docrag-ingest init` creates an empty store (or confirms an
   existing one), with the same format and ownership markers the first `add` writes. `install.sh` runs it for
   the folder's own store, so the service starts before the first document. The server still refuses a
@@ -12,7 +14,11 @@ Unreleased
 - **`install.sh` creates a store only on a first install.** A later run never creates one, because a missing
   store then is more likely an unmounted disk. It exits 1 and says to mount the disk, or to run
   `docrag-ingest init` for a genuinely new store, such as a 0.4.1 install with no documents yet.
-- **Searching an empty store** returns no results instead of asking for an index rebuild.
+- **`init` only makes new stores.** It refuses a folder that already holds other files, and never creates a
+  store's parent folders, which may be an unmounted share.
+- **Searching a new, empty store** returns no results instead of asking for an index rebuild. An empty folder
+  without store markers, such as an unmounted disk, still reports the error.
+- **Known limits:** the 0.4.1 limits still apply, including the open `install.sh` upgrade edge cases.
 
 ## 0.4.1
 
@@ -56,8 +62,8 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   `ingest_command` named with its extension (`docrag-ingest.exe`) is now found on `PATH`.
 - **Known limits in 0.4.1:**
   - `install.sh` is new: use it for fresh installs. Before upgrading a server with it, rehearse on a pilot host.
-    0.4.2 will fix the upgrade edge cases still open: a retry after an interrupted upgrade whose recorded
-    settings were edited by hand.
+    A later patch will fix the upgrade edge cases still open: a retry after an interrupted upgrade whose
+    recorded settings were edited by hand. (Still open in 0.4.2.)
   - An MCP `grep` over a very large number of matches builds every match before trimming the preview, so it can
     use a lot of memory (about 220 MiB for a million matches). Narrow the pattern or paths. (Since 0.4.0.)
   - `docrag ingest archive.zip --name notes.md` against a server stores the archive under that name instead of

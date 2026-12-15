@@ -672,7 +672,9 @@ fn search_snapshot(md_root: &Path, originals: &store::Originals, query_vec: &[f3
     }
     if folders.is_empty() && warnings.is_empty() {
         // A new store (docrag-ingest init) has nothing to index yet: no hits, not an index error.
-        let empty = fs::read_dir(&root_abs)
+        // Only a marked store: an unmounted or unrelated empty folder still gets the error.
+        let empty = root_abs.join(".docrag-format").is_file()
+            && fs::read_dir(&root_abs)
             .map_err(|e| e.to_string())?
             .flatten()
             .all(|e| store::is_hidden(&e.file_name().to_string_lossy()));

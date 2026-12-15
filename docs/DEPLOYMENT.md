@@ -208,7 +208,7 @@ The writer checks the manifested originals and marks all three roots. Restart th
 It refuses an empty mountpoint even with uploads enabled. If the store disappears
 while serving, requests return HTTP 503 until the mount is restored. For a new
 store, mount the intended volume, save the configuration below and run
-`docrag-ingest init` as the writer from the configuration directory; the server then starts on the empty store. For an existing store, restore the mount or fix the path.
+`docrag-ingest init` as the writer from the configuration directory; the server then starts on the empty store. `init` creates `md_dir`, `raw_dir` and `archive_dir` but never their parent folders, and refuses a folder that already holds other files. For an existing store, restore the mount or fix the path.
 
 ```toml
 # docrag.toml on the server
@@ -302,8 +302,9 @@ docrag serve --host 0.0.0.0 --port 8321
   From the extracted Linux bundle, install the service binaries at the paths used below. From the glibc bundle,
   install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
   and skip the first command below: copying `docrag` alone over the link leaves it without ONNX Runtime.
-  Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount first. The final
-  command creates the empty store as the service account and works with a nologin shell. Docling's and the search
+  Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount first. The
+  `init` command creates the empty store as the service account and works with a nologin shell; the service then
+  starts before the first document. Docling's and the search
   model's files download once into the account's home (`/srv/docrag`, under `.cache`) at the first add, so give
   that disk room for them and check `du -sh /srv/docrag/.cache` afterwards.
 
