@@ -1,6 +1,6 @@
 # docrag store format
 
-The Python `docrag-ingest` is the only writer. Rust reads the store and may remove only a timed-out job’s registered, unpublished stage. With `exporter = "rust"` the writer asks `docrag export-md` to fill its private stage with the Markdown and figures, and with `indexer = "rust"` it asks `docrag index-build` for a folder's `chunks.tsv` and `vectors.f32` in a private temporary folder; the writer still publishes both.
+The Python `docrag-ingest` is the only writer. Rust reads the store and may remove only a timed-out job’s registered, unpublished stage. With `exporter = "rust"` the writer asks `docrag export-md` to fill its private stage with the Markdown and figures, and with `indexer = "rust"` `docrag index-build` refreshes the search index itself: it decides freshness, builds, signs and publishes `.docrag-index/` under the same lock files as the Python writer.
 This file is the contract between them; `tests/test_contract.py` checks it.
 
 ## Before upgrading to 0.4.0
@@ -188,7 +188,10 @@ conversions on the next ingest to establish their checksums.
 
 Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
 
-- `meta.json`: `{"format": 2, "dim": N, "model": "<name>", "signature": "<sha256>"}`.
+- `meta.json`: `{"format": 2, "dim": N, "model": "<name>", "signature": "<sha256>", "indexer": "python"}`.
+  - `indexer` names the builder, `python` or `rust` (absent: `python`, written before 0.5.0). A writer treats an
+    index from the other builder as stale and rebuilds it, so one index never mixes the two builders' vectors.
+    Readers ignore it.
   - The signature is the SHA-256 of the manifest rows as `md_path\traw_sha256\ttitle\tmd_sha256\n`, sorted by `md_path`.
   - For legacy rows without `md_sha256`, `meta.json` includes `legacy_digests`, a map from
     `md_path` to decoded Markdown SHA-256. This lets readers verify the full signature

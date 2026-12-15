@@ -1,14 +1,18 @@
-"""The opt-in Rust index builder (`docrag index-build`, indexer = "rust") writes the same search index as Python.
+"""The Rust index writer (`docrag index-build`, indexer = "rust") decides freshness, builds, signs and publishes the
+same search index as Python, under the same locks.
 
-The hash embedder is integer arithmetic, so the index files must be identical byte for byte."""
+The hash embedder is integer arithmetic, so the index files must be identical byte for byte. meta.json records
+which builder made an index; the other builder rebuilds it, so Python and Rust vectors never mix."""
 
 import json
 import shutil
+import subprocess
+import time
 
 import pytest
 
 from conftest import RUST, add, docrag, ingest, write_cfg
-from docrag_ingest import cli, search
+from docrag_ingest import cli, search, store
 
 DOCS = {
     "pump.md": "# Pump station\n\nFlow is 3 m3/h.\n\n## Wiring\n\n" + "".join(f"Line {i} of wiring.\n" for i in range(60)),
@@ -16,6 +20,7 @@ DOCS = {
     "notes ü.txt": "plain text\n" * 5,
     "blank.md": "<!-- page: 1 -->\n\n   \n",
 }
+FOLDER = "docs/acme/widget/v1.0"
 
 
 def store_with_docs(tmp_path, env):
@@ -30,21 +35,94 @@ def store_with_docs(tmp_path, env):
 
 
 def index_files(md):
-    idx = next(md.rglob(search.INDEX_DIR))
+    idx = md / FOLDER / search.INDEX_DIR
     return {name: (idx / name).read_bytes() for name in ("chunks.tsv", "vectors.f32", "meta.json")}
+
+
+def meta(md):
+    return json.loads(index_files(md)["meta.json"])
+
+
+def build(md, env, *folders):
+    r = docrag(["index-build", "--md", str(md), *folders], md, env)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
 
 
 def test_rust_index_matches_python(tmp_path, env, monkeypatch):
     md = store_with_docs(tmp_path, env)
-    assert search.index_store(md) == (["docs/acme/widget/v1.0"], 0)
+    assert search.index_store(md) == ([FOLDER], 0)
     python = index_files(md)
-    shutil.rmtree(next(md.rglob(search.INDEX_DIR)))
+    assert meta(md)["indexer"] == "python"
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    assert search.index_store(md, "rust") == (["docs/acme/widget/v1.0"], 0)
-    assert index_files(md) == python
-    assert b"pages.md.zst\t3\t11\n" in python["chunks.tsv"]  # the leading page marker alone is no chunk
-    assert b"blank" not in python["chunks.tsv"]  # a document of only markers and space has no chunks
-    assert search.index_store(md) == ([], 1)  # Python sees the Rust index as fresh
+    assert search.index_store(md, "rust") == ([FOLDER], 0)  # built by Python: Rust rebuilds it
+    rust = index_files(md)
+    assert rust["chunks.tsv"] == python["chunks.tsv"] and rust["vectors.f32"] == python["vectors.f32"]
+    py_meta, rs_meta = json.loads(python["meta.json"]), json.loads(rust["meta.json"])
+    assert rs_meta.pop("indexer") == "rust" and py_meta.pop("indexer") == "python" and rs_meta == py_meta
+    assert b"pages.md.zst\t3\t11\n" in rust["chunks.tsv"]  # the leading page marker alone is no chunk
+    assert b"blank" not in rust["chunks.tsv"]  # a document of only markers and space has no chunks
+    assert search.index_store(md, "rust") == ([], 1)
+
+
+def test_switching_the_indexer_rebuilds(tmp_path, env, monkeypatch):
+    """Each builder treats the other's index as stale, and its own as fresh."""
+    md = store_with_docs(tmp_path, env)
+    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
+    assert search.index_store(md, "rust") == ([FOLDER], 0)
+    assert search.index_store(md, "rust") == ([], 1)
+    assert search.index_store(md) == ([FOLDER], 0) and meta(md)["indexer"] == "python"
+    assert search.index_store(md) == ([], 1)
+    assert search.index_store(md, "rust") == ([FOLDER], 0) and meta(md)["indexer"] == "rust"
+    # An index from before 0.5.0 has no indexer field: it was built by Python.
+    idx = md / FOLDER / search.INDEX_DIR
+    old = {k: v for k, v in meta(md).items() if k != "indexer"}
+    assert search.index_store(md) == ([FOLDER], 0)
+    (idx / "meta.json").write_text(json.dumps({k: v for k, v in meta(md).items() if k != "indexer"}))
+    assert search.index_store(md) == ([], 1)
+    assert build(md, env) == {"rebuilt": [FOLDER], "fresh": 0} and old["signature"] == meta(md)["signature"]
+
+
+def test_rust_rebuilds_a_stale_or_damaged_index(tmp_path, env):
+    md = store_with_docs(tmp_path, env)
+    idx = md / FOLDER / search.INDEX_DIR
+    assert build(md, env) == {"rebuilt": [FOLDER], "fresh": 0}
+    good = index_files(md)
+    assert build(md, env, FOLDER) == {"rebuilt": [], "fresh": 1}
+    (idx / "vectors.f32").write_bytes(b"\0" * 8)
+    assert build(md, env) == {"rebuilt": [FOLDER], "fresh": 0} and index_files(md) == good
+    (idx / ".publishing").write_bytes(b"")  # an interrupted publication
+    assert build(md, env) == {"rebuilt": [FOLDER], "fresh": 0} and not (idx / ".publishing").exists()
+    (tmp_path / "in" / "pump.md").write_text("# Pump station\n\nFlow is 4 m3/h.\n", encoding="utf-8")
+    r = add(tmp_path, [tmp_path / "in" / "pump.md"], tmp_path, env, extra=["--replace"])
+    assert r.returncode == 0, r.stderr
+    assert build(md, env) == {"rebuilt": [FOLDER], "fresh": 0} and index_files(md) != good
+    assert not list((md / FOLDER).glob(".index-*")) and not list(idx.glob(".stage-*"))  # no leftovers
+    write_cfg(tmp_path / "cfg", md=md, search=True)
+    r = docrag(["search", "pump flow"], tmp_path / "cfg", env)
+    assert r.returncode == 0 and "pump.md" in r.stdout, r.stderr  # docrag reads the Rust-published index
+
+
+def test_rust_waits_for_the_python_lock(tmp_path, env):
+    """The Rust writer takes the Python writer's lock files with the same OS lock, so the two exclude each other."""
+    md = store_with_docs(tmp_path, env)
+    with store.Lock(md / FOLDER / ".docrag-index.lock"):
+        run = subprocess.Popen([str(RUST), "index-build", "--md", str(md)], env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        time.sleep(1.5)
+        assert run.poll() is None, run.communicate()
+    out, err = run.communicate(timeout=60)
+    assert run.returncode == 0 and json.loads(out) == {"rebuilt": [FOLDER], "fresh": 0}, err
+    with store.Lock(md / ".ingest.lock"):
+        run = subprocess.Popen([str(RUST), "index-build", "--md", str(md)], env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        time.sleep(1.5)
+        assert run.poll() is None, run.communicate()
+    out, err = run.communicate(timeout=60)
+    assert run.returncode == 0 and json.loads(out) == {"rebuilt": [], "fresh": 1}, err
+    # Python can take both locks again: Rust released them.
+    with store.Lock(md / ".ingest.lock", wait_s=0), store.Lock(md / FOLDER / ".docrag-index.lock", wait_s=0):
+        pass
 
 
 def test_indexer_rust_through_the_writer(tmp_path, env):
@@ -55,6 +133,7 @@ def test_indexer_rust_through_the_writer(tmp_path, env):
     assert r.returncode == 0 and "warning" not in r.stdout, r.stdout + r.stderr
     hits = docrag(["search", "pump station flow"], tmp_path, env)
     assert hits.returncode == 0 and "pump.md" in hits.stdout, hits.stderr
+    assert json.loads(next((tmp_path / "md").rglob("meta.json")).read_text())["indexer"] == "rust"
     r = ingest(["index"], tmp_path, dict(env, DOCRAG_BIN=str(RUST)))
     assert r.returncode == 0 and json.loads(r.stdout) == {"indexed": [], "up_to_date": 1}, r.stderr
 
@@ -69,5 +148,15 @@ def test_indexer_rejections(tmp_path, env, monkeypatch):
     monkeypatch.setenv("DOCRAG_BIN", str(tmp_path / "missing-docrag"))
     with pytest.raises(ValueError, match="Set DOCRAG_BIN to the docrag program"):
         search.index_store(md, "rust")
-    r = docrag(["index-build", "--md", str(md), "docs/acme/widget/9", "--out", str(tmp_path)], tmp_path, env)
+    r = docrag(["index-build", "--md", str(md), "docs/acme/widget/9"], tmp_path, env)
     assert r.returncode == 1 and "No manifest.tsv in docs/acme/widget/9." in r.stderr
+    r = docrag(["index-build", "--md", str(md), "../escape/a/b/c"], tmp_path, env)
+    assert r.returncode == 1, r.stdout
+    (md / ".pending.json").write_text("{}")
+    r = docrag(["index-build", "--md", str(md)], tmp_path, env)
+    assert r.returncode == 1 and "Interrupted ingest. Retry the add before indexing." in r.stderr
+    (md / ".pending.json").unlink()
+    (md / ".docrag-format").write_bytes(b"9.9\n")
+    r = docrag(["index-build", "--md", str(md)], tmp_path, env)
+    assert r.returncode == 1 and "Unknown store format. Use a writer matching this store." in r.stderr
+    assert not (md / FOLDER / search.INDEX_DIR).exists()

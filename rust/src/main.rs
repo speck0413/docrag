@@ -219,17 +219,14 @@ enum Cmd {
         #[arg(long, help = "Use this local Markdown store directory instead of configured sources")]
         md: Option<PathBuf>,
     },
-    /// Build one version folder's search chunks and vectors (the writer calls this with indexer = "rust")
+    /// Refresh the search index of a store's version folders (the writer calls this with indexer = "rust")
     #[command(hide = true, name = "index-build")]
     IndexBuild {
         /// Markdown store root
         #[arg(long)]
         md: PathBuf,
-        /// Version folder inside it: category/vendor/tool/version
-        folder: String,
-        /// Empty folder that receives chunks.tsv and vectors.f32
-        #[arg(long)]
-        out: PathBuf,
+        /// Version folders inside it (category/vendor/tool/version); all of them when none is given
+        folders: Vec<String>,
     },
     /// Write docrag's Markdown and figures for one DoclingDocument JSON (the writer calls this with exporter = "rust")
     #[command(hide = true, name = "export-md")]
@@ -547,8 +544,8 @@ fn main() {
         }
         return;
     }
-    if let Cmd::IndexBuild { md, folder, out } = &cli.cmd {
-        if let Err(e) = indexer::run(md, folder, out) {
+    if let Cmd::IndexBuild { md, folders } = &cli.cmd {
+        if let Err(e) = indexer::run(md, folders) {
             eprintln!("docrag error: {e}");
             std::process::exit(1);
         }

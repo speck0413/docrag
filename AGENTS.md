@@ -21,12 +21,14 @@ them with citations back to the original page. They also get figures as PNGs, ve
   - stdout `{"results":[...]}`.
   - Exit codes: 0 ok, 3 exists with different content, 1 error.
   - Rust never imports, embeds or links Python.
-- **Writer-helper exception (0.5.0, opt-in).** The writer may run two `docrag` subcommands that write only into
-  a private folder it names, and it still publishes their output:
-  - `exporter = "rust"`: `docrag export-md`, DoclingDocument JSON to Markdown and figures. Byte-identical to the
-    Python exporter (`scripts/export_parity.py`).
-  - `indexer = "rust"`: `docrag index-build`, a version folder's search chunks and vectors. Chunks identical,
-    vectors within rounding.
+- **Writer-helper exception (0.5.0, opt-in).** The writer may run two `docrag` subcommands:
+  - `exporter = "rust"`: `docrag export-md`, DoclingDocument JSON to Markdown and figures, written only into a
+    private folder the writer names and then publishes. Byte-identical to the Python exporter
+    (`scripts/export_parity.py`).
+  - `indexer = "rust"`: `docrag index-build` refreshes `.docrag-index/` itself: freshness, build, signature and
+    publication under the Python writer's lock files (`md/.ingest.lock`, `<folder>/.docrag-index.lock`).
+    Chunks are identical; `meta.json` `indexer` records the builder, and the other builder rebuilds, so bge
+    vectors from the two never mix.
 - **Modes** are chosen by external config (`docrag.toml`), never by separate builds or code forks:
   - **standalone** (default): a local or shared store.
   - **client:** `mode = "remote"`.

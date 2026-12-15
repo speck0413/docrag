@@ -17,9 +17,11 @@ default writer and the store format is unchanged; everything below is opt-in.
   line breaks; blocks inside a list item (code, tables, paragraphs, a sub-list next to them) are indented
   under the item instead of flush left; and a table inside a table cell is flattened to its cells' text.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
-- **Search index building in Rust (phase 2, started), off by default.** With `indexer = "rust"` the writer
-  asks `docrag index-build` for a version folder's chunks and vectors, then checks, signs and publishes the
-  index as before. Chunks and metadata are identical; with the test `hash` model the vectors are too.
+- **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
+  index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
+  the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and an index from the
+  other builder is rebuilt, so switching `indexer` rebuilds the store's indexes once and the two builders'
+  vectors never mix. Chunks are identical; with the test `hash` model the vectors are too.
   `scripts/index_parity.py` compares the two builders on copies of a store.
 
 ## 0.4.2

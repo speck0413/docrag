@@ -82,8 +82,8 @@ class Embedder:
 
 
 class RustIndexer:
-    """indexer = "rust": `docrag index-build` chunks and embeds a folder; this module still decides whether the
-    index is fresh, signs meta.json and publishes it under the store lock."""
+    """indexer = "rust": `docrag index-build` decides freshness, builds, signs and publishes the index of the
+    named version folders (or the whole store) under the same locks; no indexing runs in Python."""
 
     def __init__(self) -> None:
         self.model = model_name()
@@ -91,10 +91,9 @@ class RustIndexer:
         if not self.binary:
             raise ValueError('indexer = "rust" needs the docrag program. Put docrag on PATH or set DOCRAG_BIN to it.')
 
-    def build(self, md_root: Path, folder: Path, out: Path) -> dict[str, str]:
-        rel = folder.relative_to(md_root).as_posix()
+    def run(self, md_root: Path, folders: list[str]) -> tuple[list[str], int]:
         try:
-            run = subprocess.run([self.binary, "index-build", "--md", str(md_root), rel, "--out", str(out)],
+            run = subprocess.run([self.binary, "index-build", "--md", str(md_root), *folders],
                                  stdin=subprocess.DEVNULL, capture_output=True, check=False)
         except OSError as exc:
             raise ValueError(f'Cannot run {self.binary} for indexer = "rust" ({exc.strerror}). Set DOCRAG_BIN to '
@@ -102,7 +101,8 @@ class RustIndexer:
         if run.returncode:
             detail = run.stderr.decode(errors="replace").strip()[-2000:]
             raise ValueError(f"docrag index-build exited with status {run.returncode}. {detail}")
-        return json.loads(run.stdout)["digests"]
+        out = json.loads(run.stdout)
+        return out["rebuilt"], out["fresh"]
 
 
 def embedder(indexer: str = "python") -> Embedder | RustIndexer:
@@ -157,8 +157,9 @@ def _read_meta(folder: Path) -> dict[str, Any] | None:
         return None
 
 
-def index_folder(md_root: Path, folder: Path, emb: Embedder | RustIndexer) -> bool:
-    """(Re)build one manifest folder's index if missing or out of date. Returns True if rebuilt."""
+def index_folder(md_root: Path, folder: Path, emb: Embedder) -> bool:
+    """(Re)build one manifest folder's index if missing, out of date or built by the Rust indexer (meta.json
+    `indexer`, absent for Python). Returns True if rebuilt."""
     import numpy as np
 
     if (md_root / ".pending.json").exists():
@@ -175,7 +176,8 @@ def index_folder(md_root: Path, folder: Path, emb: Embedder | RustIndexer) -> bo
         return {key: digests[key] for key, row in rows.items() if not row.md_sha256}
 
     meta = _read_meta(folder)
-    if isinstance(meta, dict) and meta.get("format") == INDEX_FORMAT and meta.get("model") == emb.model:
+    if (isinstance(meta, dict) and meta.get("format") == INDEX_FORMAT and meta.get("model") == emb.model
+            and meta.get("indexer", "python") == "python"):
         current = snapshot()
         try:
             idx = folder / INDEX_DIR
@@ -194,37 +196,33 @@ def index_folder(md_root: Path, folder: Path, emb: Embedder | RustIndexer) -> bo
     with tempfile.TemporaryDirectory(prefix=".index-", dir=folder) as tmp:
         tsv = Path(tmp) / "chunks.tsv"
         binary = Path(tmp) / "vectors.f32"
-        if isinstance(emb, RustIndexer):
-            digests = emb.build(md_root, folder, Path(tmp))
-            if set(digests) != set(rows):
-                raise ValueError("Documents changed during indexing. Retry the index command.")
-        else:
-            with tsv.open("wb") as chunks, binary.open("wb") as vectors:
-                def flush():
-                    if texts:
-                        matrix = np.asarray(emb.embed(texts), dtype="<f4")
-                        if matrix.shape != (len(texts), dim):
-                            raise ValueError("Unexpected embedding dimensions. Check the search model and retry.")
-                        vectors.write(matrix.tobytes())
-                        texts.clear()
+        with tsv.open("wb") as chunks, binary.open("wb") as vectors:
+            def flush():
+                if texts:
+                    matrix = np.asarray(emb.embed(texts), dtype="<f4")
+                    if matrix.shape != (len(texts), dim):
+                        raise ValueError("Unexpected embedding dimensions. Check the search model and retry.")
+                    vectors.write(matrix.tobytes())
+                    texts.clear()
 
-                chunks.write(b"md_path\tstart\tend\n")
-                for key, m in sorted(rows.items()):
-                    text = read(key)
-                    digests[key] = store.sha256_hex(text.encode())
-                    lines = store.split_lines(text)
-                    path = json.dumps(key) if any(c in key for c in "\r\n\t") else key
-                    for start, end in chunk_ranges(text):
-                        chunks.write(f"{path}\t{start}\t{end}\n".encode())
-                        texts.append(m.title + "\n" + "\n".join(lines[start - 1:end]))
-                        if len(texts) == 256:
-                            flush()
-                flush()
+            chunks.write(b"md_path\tstart\tend\n")
+            for key, m in sorted(rows.items()):
+                text = read(key)
+                digests[key] = store.sha256_hex(text.encode())
+                lines = store.split_lines(text)
+                path = json.dumps(key) if any(c in key for c in "\r\n\t") else key
+                for start, end in chunk_ranges(text):
+                    chunks.write(f"{path}\t{start}\t{end}\n".encode())
+                    texts.append(m.title + "\n" + "\n".join(lines[start - 1:end]))
+                    if len(texts) == 256:
+                        flush()
+            flush()
         meta = dict(format=INDEX_FORMAT, dim=dim, model=emb.model, signature=_signature(rows, digests),
                     chunks_sha256=store.file_hash(tsv), vectors_sha256=store.file_hash(binary))
         legacy = legacy_digests(digests)
         if legacy:
             meta["legacy_digests"] = legacy
+        meta["indexer"] = "python"
         with store.Lock(md_root / ".ingest.lock"):
             if ((md_root / ".pending.json").exists() or rows != store.read_manifest(folder / "manifest.tsv")
                     or digests != snapshot()):
@@ -240,6 +238,9 @@ def index_folder(md_root: Path, folder: Path, emb: Embedder | RustIndexer) -> bo
 
 def index_store(md_root: Path, indexer: str = "python") -> tuple[list[str], int]:
     root = md_root.resolve(strict=True)
+    emb = embedder(indexer)
+    if isinstance(emb, RustIndexer):
+        return emb.run(root, [])
     with store.Lock(root / ".ingest.lock"):
         store.check_format(root)
 
@@ -248,7 +249,6 @@ def index_store(md_root: Path, indexer: str = "python") -> tuple[list[str], int]
 
     folders = [d for d, _dirs, files in store.walk(root, onerror=warn)
                if len(d.relative_to(root).parts) == 4 and "manifest.tsv" in files]
-    emb = embedder(indexer)
     rebuilt: list[str] = []
     fresh = 0
     for f in folders:
@@ -265,6 +265,9 @@ def index_store(md_root: Path, indexer: str = "python") -> tuple[list[str], int]
 def refresh_folder(md_root: Path, md_path: str, emb: Embedder | RustIndexer) -> None:
     """Rebuild the index of the version folder holding `md_path` (after an ingest)."""
     root = md_root.resolve()
+    if isinstance(emb, RustIndexer):
+        emb.run(root, ["/".join(md_path.split("/")[:4])])
+        return
     folder = root.joinpath(*md_path.split("/")[:4])
     with store.Lock(folder / ".docrag-index.lock"):
         index_folder(root, folder, emb)

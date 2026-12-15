@@ -63,8 +63,8 @@ def main() -> int:
         vb = np.frombuffer((b / "vectors.f32").read_bytes(), dtype="<f4").reshape(-1, meta_b["dim"])
         row = {"folder": folder, "chunks": len(va),
                "chunks_identical": (a / "chunks.tsv").read_bytes() == (b / "chunks.tsv").read_bytes(),
-               "meta_identical": {k: v for k, v in meta_a.items() if k != "vectors_sha256"}
-               == {k: v for k, v in meta_b.items() if k != "vectors_sha256"},
+               "meta_identical": {k: v for k, v in meta_a.items() if k not in ("vectors_sha256", "indexer")}
+               == {k: v for k, v in meta_b.items() if k not in ("vectors_sha256", "indexer")},
                "vectors_bytes_identical": (a / "vectors.f32").read_bytes() == (b / "vectors.f32").read_bytes()}
         if va.shape == vb.shape and len(va):
             row["rows_identical"] = int(np.sum(np.all(va == vb, axis=1)))

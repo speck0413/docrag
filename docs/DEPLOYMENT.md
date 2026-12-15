@@ -681,10 +681,12 @@ The writer runs `DOCRAG_BIN` if set, else `docrag` on PATH; `docrag ingest` and 
 path. Figure captions (`--caption-url`) still need `exporter = "python"`. `scripts/export_parity.py` compares
 the two exporters on any set of documents.
 
-`indexer = "rust"` (default `"python"`) does the same for the search index: `docrag index-build` chunks the
-Markdown and computes the vectors, and the writer still checks, signs and publishes the index. The chunks are
-identical; vectors from the `bge-small-en-v1.5` model agree to within rounding. Use a build with the ONNX model
-(not the static `linux-x86_64` bundle) for that model.
+`indexer = "rust"` (default `"python"`) moves the search index to Rust: `docrag-ingest index` and the refresh
+after `add` run `docrag index-build`, which checks, builds, signs and publishes each version folder's index
+under the writer's locks. The chunks are identical; vectors from the `bge-small-en-v1.5` model agree only to
+within rounding, so each index records its builder and switching `indexer` rebuilds every index once (plan
+the time on a large store). Use a build with the ONNX model (not the static `linux-x86_64` bundle) for that
+model.
 
 Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
 turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages
