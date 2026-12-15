@@ -10,6 +10,8 @@ mod search;
 mod server;
 mod store;
 mod original;
+#[allow(dead_code)] // parts of the API wait for the publish stream
+mod writer;
 
 use base64::Engine as _;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -248,6 +250,23 @@ enum Cmd {
         /// List the words of each picture's text children (docmill's OCR) when the PDF gave none
         #[arg(long)]
         ocr_words: bool,
+    },
+    /// The Rust writer's store core: init, recover, clean-stages, commit (0.5.0, beside the Python writer)
+    #[command(hide = true, name = "writer-store")]
+    WriterStore {
+        action: writer::init::Action,
+        /// Markdown root
+        #[arg(long)]
+        md: PathBuf,
+        /// Originals root
+        #[arg(long)]
+        raw: PathBuf,
+        /// Archive root
+        #[arg(long)]
+        archive: PathBuf,
+        /// For commit: JSON file {"plans": [...], "sources": [original file per plan]}
+        #[arg(long)]
+        plans: Option<PathBuf>,
     },
 }
 
@@ -543,6 +562,9 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if let Cmd::WriterStore { action, md, raw, archive, plans } = &cli.cmd {
+        std::process::exit(writer::init::run(*action, md, raw, archive, plans.as_deref()));
     }
     if let Cmd::IndexBuild { md, folders } = &cli.cmd {
         if let Err(e) = indexer::run(md, folders) {
@@ -873,6 +895,7 @@ fn main() {
                 server::run(cfg_server, &host, port)?;
             }
             Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } => unreachable!("handled before configuration"),
+            Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 
