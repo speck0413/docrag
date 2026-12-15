@@ -31,6 +31,7 @@ class FakeGraph:
         self.fail_on = None
         self.single = None  # bytes: share one file without history instead of the folder
         self.revoked = False
+        self.pathless = False
         self.requests = []
         self.grants = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -77,10 +78,16 @@ class FakeGraph:
                         return self.reply(200, {"id": "id", "name": "doc.md", "parentReference": {"driveId": "d"}})
                     return self.reply(200, {"id": "root", "name": "Specs", "folder": {},
                                             "parentReference": {"driveId": "d", "path": "/drives/d/root:/Shared Documents"}})
+                if path == "/drives/d/items/f-sub":  # a folder looked up by ID (pathless delta references)
+                    return self.reply(200, {"id": "f-sub", "name": "sub", "parentReference": {"driveId": "d", "id": "root"}})
                 if path.endswith("/delta"):
+                    def parent(p):
+                        if not graph.pathless:
+                            return {"path": f"/drives/d/root:/{p}"}
+                        return {"driveId": "d", "id": "f-sub" if p.endswith("/sub") else "root"}
                     return self.reply(200, {"value": [
                         {"id": i, "name": n, "file": {}, "webUrl": f"https://sp/{n}",
-                         "parentReference": {"path": f"/drives/d/root:/{p}"}} for i, (n, p) in graph.files.items()],
+                         "parentReference": parent(p)} for i, (n, p) in graph.files.items()],
                         "@odata.deltaLink": graph.base + "/graph/drives/d/items/root/delta?token=NEXT"})
                 if path.endswith("/versions"):
                     return self.reply(200, {"value": [] if graph.single is not None else [{"id": v} for v in graph.versions]})
@@ -423,3 +430,14 @@ def test_rust_github_limits_before_download(tmp_path, env):
     proc = rust(["writer-import-github", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--path", "big"], cfg, env)
     assert proc.returncode == 1 and "exceeds size limits" in proc.stderr
     assert not list((tmp_path / "md").rglob("*.md.zst"))
+
+
+def test_rust_sharepoint_pathless_delta_resolves_parents_once(tmp_path, env, graph):
+    cfg, _ = setup_store(tmp_path, env)
+    graph.pathless = True
+    graph.files["i3"] = ("c.md", "Shared Documents/Specs/sub")
+    r = sp(cfg, env, graph)
+    assert r.returncode == 0, r.stderr
+    paths = sorted(row["path"] for row in json.loads(r.stdout)["ingested"] if "/v2.0/" in row["path"])
+    assert paths == ["docs/acme/board/v2.0/a.md.zst", "docs/acme/board/v2.0/sub/b.md.zst", "docs/acme/board/v2.0/sub/c.md.zst"]
+    assert sum(p.endswith("/items/f-sub") for p, _ in graph.requests) == 1
