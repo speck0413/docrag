@@ -45,6 +45,7 @@ plain_path folder "$folder"
 
 # A folder install.sh made remembers its choices; a re-run reuses them and refuses to change them silently.
 state="$folder/.docrag-install"
+state_seen=$(cat "$state" 2>/dev/null || true)  # checked again under the lock, in case another run changed it
 if [ -e "$folder" ] && { [ ! -r "$folder" ] || [ ! -x "$folder" ]; }; then
   fail "$folder can't be listed, so install.sh can't tell what is in it. Choose a folder you can read, or ask IT to fix its permissions."
 fi
@@ -64,18 +65,20 @@ if [ -f "$state" ]; then
     *) fail "$state is damaged (mode=$was_mode, upload=$was_upload, service=$was_service). Restore it or install into a new folder." ;;
   esac
   [ "$was_mode" != docmill ] || [ -n "${was_docmill:-}" ] || fail "$state is damaged (docmill mode without a docmill path). Restore it or install into a new folder."
-  differs() {  # option name, value given, value recorded
-    [ -z "$2" ] || [ "$2" = "$3" ] || fail "$folder was installed with $1 ${3:-unset}. Edit start.sh or docrag.toml to change it, or install into a new folder."
+  differs() {  # option name, value given, value recorded, how to change it
+    [ -z "$2" ] || [ "$2" = "$3" ] || fail "$folder was installed with $1 ${3:-unset}. ${4:-Edit start.sh or docrag.toml to change it, or install into a new folder.}"
   }
   given_mode=; [ "$reader_only" != 1 ] || given_mode=reader; [ -z "$docmill" ] || given_mode=docmill
   [ -z "$docmill" ] || docmill=$(realpath -m -- "$docmill")
   differs "mode" "$given_mode" "${was_mode:-}"
   differs "--host" "$host" "${was_host:-}"; differs "--port" "$port" "${was_port:-}"
-  differs "--service" "$service" "${was_service:-}"; differs "--docmill" "$docmill" "${was_docmill:-}"
+  differs "--service" "$service" "${was_service:-}" "To switch between a user and a system service, install into a new folder."
+  # --docmill may point somewhere new (docmill moved or was upgraded); the mode itself can't change.
+  docmill_moved=; [ -z "$docmill" ] || [ "$docmill" = "${was_docmill:-}" ] || docmill_moved=1
   differs "--allow-upload" "$upload" "${was_upload:-}"
   reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
   host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
-  docmill=${was_docmill:-} upload=${was_upload:-false}
+  docmill=${docmill:-${was_docmill:-}} upload=${was_upload:-false}
 elif [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A -- "$folder")" ]; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
@@ -109,6 +112,7 @@ glibc_bundle=0; [ -f "$bundle/libonnxruntime.so.1" ] && glibc_bundle=1
 missing=()   # problems this script cannot fix without root
 it=()        # commands for IT, in order
 notes=()     # things that work but deserve a look
+[ -z "${docmill_moved:-}" ] || notes+=("docmill is now $docmill. Set docmill_binary = \"$docmill\" in $folder/docrag.toml too, then restart the service.")
 need() { missing+=("$1"); [ -z "${2:-}" ] || it+=("$2"); }
 
 # --- What this machine has -------------------------------------------------------------------
@@ -297,11 +301,20 @@ else
     || fail "Another install.sh is working on $folder (or one was killed: then remove $folder/.install.running)."
   trap 'rmdir "$folder/.install.running"' EXIT
 fi
+if [ "$(cat "$state" 2>/dev/null || true)" != "$state_seen" ]; then
+  fail "Another install.sh changed $folder while this one was checking it. Run this again to use what it installed."
+fi
+if [ -z "$state_seen" ] && [ -n "$(ls -A -- "$folder" | grep -vxF -e .install.lock -e .install.running)" ]; then
+  fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
+fi
 if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may be running
-  if [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
+  if [ ! -d /run/systemd/system ]; then active=inactive  # not booted with systemd (a container): no service runs
+  elif [ "$service" = user ]; then active=$(systemctl --user is-active docrag.service 2>/dev/null) || true
   else active=$(systemctl is-active docrag.service 2>/dev/null) || true; fi
-  case "$active" in active|activating|reloading|deactivating|refreshing)
-    fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
+  case "$active" in
+    inactive|failed) ;;  # only a confirmed stop counts
+    '') fail "Couldn't ask systemd whether the docrag service is running. Log in as $me over SSH (su and sudo -iu don't start a user service manager), then run install.sh again." ;;
+    *) fail "The docrag service is $active. Stop it first ($([ "$service" = user ] && echo 'systemctl --user' || echo 'sudo systemctl') stop docrag.service), then run install.sh again." ;;
   esac
   # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
   if [ -n "$(grep -alsF -- "$folder/venv/" /proc/[0-9]*/cmdline 2>/dev/null || true)" ]; then  # -a: NUL-separated
@@ -309,7 +322,8 @@ if [ -e "$folder/bin/docrag" ]; then  # an upgrade: nothing of this install may 
   fi
 fi
 printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s\n' \
-  "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state"
+  "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload" > "$state.tmp"
+mv -f "$state.tmp" "$state"  # whole or not at all
 mkdir -p "$folder/bin" "$folder/share" "$folder/store/md" "$folder/store/raw" "$folder/store/archive" "$folder/cache"
 mkdir -p -m 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
@@ -438,6 +452,10 @@ PY
       --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
     "$venv/bin/python" -m pip install -q -c "$bundle/constraints.txt" "${wheel}[search]"
   fi
+  # The new writer must be complete and match the reader before the previous one is let go.
+  [ -x "$venv/bin/docrag-ingest" ]
+  "$venv/bin/python" -I -c 'import importlib.metadata as m, sys; from pip._vendor.packaging.version import Version as V
+sys.exit(V(m.version("docrag-ingest")) != V(sys.argv[1]))' "$version"  # 0.5.0-dev and 0.5.0.dev0 are one version
   cat > "$up/new/docrag-ingest" <<EOF
 #!/usr/bin/env bash
 # Runs the writer with the same environment as the service. A configuration passed in (docrag ingest --config,

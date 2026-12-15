@@ -31,7 +31,9 @@ Markdown output, the store format and search are unchanged from 0.4.0, so the 0.
   `sudo -iu` don't start one). Upgrades refuse to run while the service or a writer from that folder runs, and
   a stopped first run prints the exact command to repeat. Only one install.sh runs per folder (a lock), a
   hang-up rolls back like Ctrl-C, `start.sh` ignores a `DOCRAG_CONFIG` or `TMPDIR` from the calling shell, and
-  firewall steps are skipped once the port is open and never fail `--check`. Mounts go in a systemd drop-in, which upgrades keep.
+  firewall steps are skipped once the port is open and never fail `--check`. The install record is checked again
+  under the lock and written whole, an unknown service state blocks upgrades, a new writer must report the
+  reader's version before the old one goes, and `--docmill` may name a new path on upgrades. Mounts go in a systemd drop-in, which upgrades keep.
   `--docmill` installs note that docmill is for evaluation.
 - `docrag ingest` passes the writer the configuration it loaded, also one found in the working folder, so the
   writer's limits always match the reader's.
