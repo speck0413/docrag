@@ -45,7 +45,7 @@ them with citations back to the original page. They also get figures as PNGs, ve
 - **A database server.** The store is plain files on disk or a share.
 - **Answer generation or an LLM inside docrag.** Agents do the reasoning; docrag gives them sources.
 - **Editing documents in the store.** Change the original and ingest it again.
-- **A web UI.**
+- **A web UI, for now.** A read-only citation viewer is a long-term roadmap item; nothing else is planned.
 - **Vision-language conversion by default.** granite-docling was evaluated and tabled; captions stay opt-in.
 
 ## Rules
@@ -97,7 +97,7 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
   - **Rule:** don't tag a release that the verdict calls NOT READY for production.
 
 ## Roadmap (agreed direction, not yet built)
-- **One program, converting with docmill:** merge back into a single `docrag` with no Python, using docmill
+- **Current work: one program, converting with docmill (0.5.0).** Merge back into a single `docrag` with no Python, using docmill
   (ours) for conversion. docmill replaces the earlier docling.rs plan: it is owned by us, so there is no
   outside-project stability wait. Config still picks standalone (default), client or server.
   - **Now:** `install.sh --docmill` runs the Python writer without Docling or torch.
@@ -105,4 +105,26 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
   - **Then:** port the writer (publication and recovery, Markdown export from DoclingDocument JSON, archives,
     index building, syncs) to Rust behind the same `docs/STORE_FORMAT.md`, with byte-identical Markdown so
     citations do not move.
+- **Long term, after the Rust migration: retrieval quality and citations** (agreed 2026-12-15, from a survey
+  of 2025-2026 retrieval designs). Roughly in this order; each change is judged by the evaluation set:
+  1. **An in-house evaluation set:** 100-300 real questions over mixed technical data and prose, with the
+     expected document and page. No public benchmark covers this kind of corpus.
+  2. **Citations that carry the quote** (and the figure number for a figure), not only the page.
+  3. **An `outline` read command:** headings and figures with pages per document, built at ingest.
+  4. **Agent-friendly results:** default caps and paging on grep, a concise mode, replies under 25k tokens.
+  5. **Positions beside the Markdown:** page boxes for figures and blocks, written by the writer (docmill
+     natively). A format change, so it starts in `docs/STORE_FORMAT.md`.
+  6. **A content class per document** (reference data or prose), from measurements such as table share and
+     identifier density, not from an LLM. It shapes chunking first, and search weighting if the evaluation
+     shows a gain.
+  7. **Keyword (BM25) search beside semantic search,** only if the evaluation shows a gain.
+  8. **Opt-in, each measured first:** OCR for bitmap-only diagrams, a stronger small embedding model, a CPU
+     reranker.
+  9. **A read-only citation viewer in `docrag serve`:** a citation opens the original with the quote (or the
+     figure's box) highlighted. PDF first, then Office files through a PDF copy made at ingest, then
+     spreadsheets as a highlighted cell range. Permissive licences only (no AGPL viewers). It needs
+     decisions on serving originals (`allow_originals`) and archived versions.
+  - **Not planned:** LLM-built knowledge graphs (GraphRAG and the like), LLM-written summaries, page-image
+    retrieval by default, and whole documents stuffed into context. None handles document versions, and
+    each needs an LLM or a GPU inside docrag.
 - Tabled for later: granite-docling v2 on extracted figures, and captions by default.
