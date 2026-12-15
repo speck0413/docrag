@@ -490,7 +490,7 @@ fn item_path(item: &Value, drive: &str, token: &str, parents: &mut HashMap<Strin
 /// The caller has run [`super::prepare`] (before signing in, which keeps its token in md/).
 pub fn pull_from_sharepoint(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_path: Option<&Path>) -> Result<Value, String> {
     let state_file = state_path.map(Path::to_path_buf).unwrap_or_else(|| o.md.join(".sharepoint_delta.json"));
-    let _lock = super::Lock::acquire(&state_file.with_extension("lock"))?;
+    let _lock = super::lock(&state_file.with_extension("lock"))?;
     pull(url, token, o, backfill, &state_file)
 }
 

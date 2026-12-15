@@ -441,3 +441,24 @@ def test_rust_sharepoint_pathless_delta_resolves_parents_once(tmp_path, env, gra
     paths = sorted(row["path"] for row in json.loads(r.stdout)["ingested"] if "/v2.0/" in row["path"])
     assert paths == ["docs/acme/board/v2.0/a.md.zst", "docs/acme/board/v2.0/sub/b.md.zst", "docs/acme/board/v2.0/sub/c.md.zst"]
     assert sum(p.endswith("/items/f-sub") for p, _ in graph.requests) == 1
+
+
+def test_rust_sync_waits_for_the_python_writer_lock(tmp_path, env):
+    """The syncs take `md/.ingest.lock` through the Rust writer's lock: the same file and OS lock as Python's."""
+    cfg, _ = setup_store(tmp_path, env)
+    sync = tmp_path / "sync"
+    sync.mkdir()
+    (sync / "a.md").write_bytes(b"# A\n")
+    py = sharepoint.sync_onedrive_folder(sync, md_root=tmp_path / "md", raw_root=tmp_path / "raw", category="docs",
+                                         vendor="acme", tool="pmic", debounce_minutes=0)
+    assert len(py["ingested"]) == 1
+    with store.Lock(tmp_path / "md" / ".ingest.lock"):
+        run = subprocess.Popen([str(RUST), "writer-sync-onedrive", str(sync), "--vendor", "acme", "--tool", "pmic",
+                                "--debounce-minutes", "0"], cwd=cfg, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        time.sleep(1.5)
+        assert run.poll() is None, run.communicate()
+    out, err = run.communicate(timeout=120)
+    assert run.returncode == 0 and json.loads(out)["unchanged"] == 1, err
+    with store.Lock(tmp_path / "md" / ".ingest.lock", wait_s=0):
+        pass

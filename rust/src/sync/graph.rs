@@ -4,7 +4,7 @@
 //! `DOCRAG_GRAPH_URL` and `DOCRAG_LOGIN_URL` replace the Graph and sign-in addresses; tests point them at a fake
 //! server on 127.0.0.1.
 
-use super::{atomic_write_private, py_dumps, Lock};
+use super::{atomic_write_private, lock, py_dumps};
 use base64::Engine as _;
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -93,7 +93,7 @@ fn token_post(url: &str, form: &[(&str, &str)]) -> Result<Result<Value, Value>, 
 /// Serialize refreshes and atomically rotate a private, application-specific credential.
 pub fn device_code_login(tenant_id: &str, client_id: &str, state_dir: &Path) -> Result<String, String> {
     let key = crate::store::sha256_hex(py_dumps(&serde_json::json!([tenant_id, client_id]), None, false).as_bytes());
-    let _lock = Lock::acquire(&state_dir.join(".sharepoint_tokens.lock"))?;
+    let _lock = lock(&state_dir.join(".sharepoint_tokens.lock"))?;
     let cache = state_dir.join(format!(".sharepoint_tokens-{key}"));
     let base = login_base(tenant_id);
     let tokens = if cache.exists() {

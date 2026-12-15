@@ -7,8 +7,10 @@
 //! The chunking must stay identical to `search.py` `chunk_ranges` (AGENTS.md rule 3).
 //!
 //! The lock files are the Python writer's (`store.Lock`): `md/.ingest.lock` and `<folder>/.docrag-index.lock`,
-//! an OS lock on the file (flock on Unix, a byte-range lock covering byte 0 on Windows).
-use crate::{search, store};
+//! taken through the Rust writer's `writer::lock` (flock on Unix, byte 0 with LockFileEx on Windows).
+use crate::writer::fs::{self as wfs, Data};
+use crate::writer::lock::{Lock, WRITER_WAIT};
+use crate::{search, store, writer};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -16,14 +18,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 /// The index format this writer produces (search.py `INDEX_FORMAT`).
 const INDEX_FORMAT: u64 = 2;
 /// The value this builder writes as `meta.json` `indexer`.
 const BUILDER: &str = "rust";
-/// How long to wait for a lock another writer holds (search.py `store.Lock`).
-const LOCK_WAIT: Duration = Duration::from_secs(600);
 
 const CHUNK_LINES: usize = 40;
 /// Texts embedded per call, as `search.py` flushes them.
@@ -90,83 +89,17 @@ fn py_json_string(s: &str) -> String {
     out + "\""
 }
 
-/// A held writer lock: `store.Lock` in Python. Released when dropped (the OS releases it if the process dies).
-struct Lock(fs::File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
+/// A held lock on one of the Python writer's lock files (core's `writer::lock`, the same file and OS lock as
+/// `store.Lock`), waiting up to 600 s.
 fn lock(path: &Path) -> Result<Lock, String> {
-    if path.is_dir() {
-        return Err(format!("Legacy lock {}. Stop writers on all hosts before removing the directory.", path.display()));
-    }
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)
-        .map_err(|e| format!("Cannot open the lock {}: {e}. Check the folder's permissions and retry.", path.display()))?;
-    let deadline = Instant::now() + LOCK_WAIT;
-    loop {
-        match file.try_lock() {
-            Ok(()) => break,
-            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
-            Err(fs::TryLockError::WouldBlock) => {
-                let owner = fs::read(path).map(|b| String::from_utf8_lossy(b.get(1..).unwrap_or_default()).into_owned());
-                return Err(format!("Busy lock {} {}. Check the writer and retry.", path.display(), owner.unwrap_or_default()));
-            }
-            Err(fs::TryLockError::Error(e)) => {
-                return Err(format!("Cannot lock {}: {e}. Check the folder's permissions and retry.", path.display()))
-            }
-        }
-    }
-    let host = std::env::var("HOSTNAME").or_else(|_| std::env::var("COMPUTERNAME")).unwrap_or_default();
-    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    // The owner note a busy-lock message shows, as the Python writer writes it.
-    let _ = file.set_len(0).and_then(|()| write!(file, " host={host} pid={} time={time}", std::process::id())).and_then(|()| file.flush());
-    Ok(Lock(file))
-}
-
-/// `store.check_format`, run under the store lock before the first write.
-fn check_format(root: &Path) -> Result<(), String> {
-    const FORMAT: &[u8] = b"0.4.0\n";
-    let marker = root.join(".docrag-format");
-    match fs::read(&marker) {
-        Ok(version) if version == FORMAT => Ok(()),
-        Ok(_) => Err("Unknown store format. Use a writer matching this store.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => publish(root, ".docrag-format", Source::Bytes(FORMAT)),
-        Err(e) => Err(format!("Cannot read {}: {e}. Check storage and retry.", marker.display())),
-    }
-}
-
-enum Source<'a> {
-    Bytes(&'a [u8]),
-    File(&'a Path),
+    Lock::acquire(path, WRITER_WAIT).map_err(|e| e.to_string())
 }
 
 /// `store.atomic_write`: a synced copy in the same folder, then an atomic rename over `name`.
-fn publish(dir: &Path, name: &str, data: Source) -> Result<(), String> {
-    let mut token = [0u8; 16];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut token).map_err(|_| "No system randomness. Retry.".to_string())?;
-    let tmp = dir.join(format!(".stage-{}", token.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-    let written = (|| {
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        match data {
-            Source::Bytes(b) => f.write_all(b)?,
-            Source::File(p) => {
-                std::io::copy(&mut fs::File::open(p)?, &mut f)?;
-            }
-        }
-        f.sync_all()?;
-        fs::rename(&tmp, dir.join(name))
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written.map_err(|e| format!("Cannot write {}: {e}. Check free space and permissions, then retry.", dir.join(name).display()))
+fn publish(dir: &Path, name: &str, data: Data) -> Result<(), String> {
+    let path = dir.join(name);
+    wfs::atomic_write(&path, data, "")
+        .map_err(|e| format!("Cannot write {}: {e}. Check free space and permissions, then retry.", path.display()))
 }
 
 /// The index folder of a version folder; it must be a real folder, not a link out of the store.
@@ -352,10 +285,10 @@ fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedde
         return Err(changed());
     }
     let dest = index_dir(&dir)?;
-    publish(&dest, ".publishing", Source::Bytes(b""))?;
-    publish(&dest, "chunks.tsv", Source::File(&tsv))?;
-    publish(&dest, "vectors.f32", Source::File(&vectors))?;
-    publish(&dest, "meta.json", Source::Bytes(Value::Object(meta).to_string().as_bytes()))?;
+    publish(&dest, ".publishing", Data::Bytes(b""))?;
+    publish(&dest, "chunks.tsv", Data::File(&tsv))?;
+    publish(&dest, "vectors.f32", Data::File(&vectors))?;
+    publish(&dest, "meta.json", Data::Bytes(Value::Object(meta).to_string().as_bytes()))?;
     fs::remove_file(dest.join(".publishing")).map_err(|e| format!("Cannot finish {}: {e}. Retry the index command.", dest.display()))?;
     Ok(true)
 }
@@ -388,7 +321,8 @@ pub fn run(md_root: &Path, only: &[String]) -> Result<(), String> {
         .map_err(|e| format!("Cannot open the store {}: {e}. Check --md and retry.", md_root.display()))?;
     {
         let _store = lock(&root.join(".ingest.lock"))?;
-        check_format(&root)?;
+        // As search.py `index_store`: `store.check_format` writes the marker on a store that has none.
+        writer::check_format(&root).map_err(|e| e.to_string())?;
     }
     let list = if only.is_empty() { folders(&root) } else { only.to_vec() };
     let mut embedder = None;

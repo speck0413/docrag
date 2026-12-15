@@ -14,10 +14,11 @@ mod graph;
 pub mod sharepoint;
 
 use crate::store::{self, Meta};
+use crate::writer::lock::{Lock, WRITER_WAIT};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{Read, Seek, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -391,74 +392,13 @@ fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common) -> Re
 
 // ---------- the writer lock and the store files the syncs keep ----------
 
-/// md/.ingest.lock (and the token lock), interlocking with Python's `store.Lock`: `flock` on Unix,
-/// `LockFileEx` on Windows (overlapping `msvcrt.locking`'s first byte). The file is never removed.
-pub struct Lock {
-    _file: fs::File,
+/// Lock `path` with the Rust writer's lock (the Python writer's files and OS lock, 600 s wait).
+pub fn lock(path: &Path) -> Result<Lock, String> {
+    Lock::acquire(path, WRITER_WAIT).map_err(|e| e.to_string())
 }
-
-impl Lock {
-    pub fn acquire(path: &Path) -> Result<Lock, String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}. Check permissions and retry. {e}", parent.display()))?;
-        }
-        if path.is_dir() {
-            return Err(format!("Legacy lock {}. Stop writers on all hosts before removing the directory.", path.display()));
-        }
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(path)
-            .map_err(|e| format!("Cannot open {}. Check permissions and retry. {e}", path.display()))?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-        loop {
-            match file.try_lock() {
-                Ok(()) => break,
-                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(100))
-                }
-                Err(_) => {
-                    let mut owner = String::new();
-                    let _ = file.seek(std::io::SeekFrom::Start(1)).and_then(|_| file.read_to_string(&mut owner));
-                    return Err(format!("Busy lock {} {owner}. Check the writer and retry.", path.display()));
-                }
-            }
-        }
-        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-        let _ = file.set_len(0);
-        let _ = write!(file, " host={} pid={} time={time}", hostname(), std::process::id());
-        Ok(Lock { _file: file })
-    }
-}
-
-fn hostname() -> String {
-    #[cfg(unix)]
-    {
-        let mut buf = [0u8; 256];
-        if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
-            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            return String::from_utf8_lossy(&buf[..end]).into_owned();
-        }
-        String::new()
-    }
-    #[cfg(not(unix))]
-    {
-        std::env::var("COMPUTERNAME").unwrap_or_default()
-    }
-}
-
-const FORMAT: &[u8] = b"0.4.0\n";
 
 fn check_format(md: &Path) -> Result<(), String> {
-    match fs::read(md.join(".docrag-format")) {
-        Ok(v) if v == FORMAT => Ok(()),
-        Ok(_) => Err("Unknown store format. Use a writer matching this store.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !listed(md, ".docrag-format") => {
-            atomic_write(&md.join(".docrag-format"), FORMAT)
-        }
-        Err(e) => Err(format!("Cannot read {}. Check the storage and retry. {e}", md.join(".docrag-format").display())),
-    }
+    crate::writer::check_format(md).map_err(|e| e.to_string())
 }
 
 /// A share can misreport one lookup: trust "not found" only when the folder listing agrees.
@@ -469,7 +409,7 @@ fn listed(folder: &Path, name: &str) -> bool {
 /// Run `f` under md/.ingest.lock after any journalled publication was replayed.
 pub fn locked<T>(o: &SyncOpts, mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     for _ in 0..3 {
-        let lock = Lock::acquire(&o.md.join(".ingest.lock"))?;
+        let lock = lock(&o.md.join(".ingest.lock"))?;
         let pending = o.md.join(".pending.json");
         if !pending.exists() && !listed(&o.md, ".pending.json") {
             check_format(&o.md)?;
@@ -483,27 +423,23 @@ pub fn locked<T>(o: &SyncOpts, mut f: impl FnMut() -> Result<T, String>) -> Resu
     Err("Another writer keeps publishing. Retry when other writers have finished.".into())
 }
 
-/// Write through a temporary file and an atomic rename, with the permissions the umask gives a new file.
+/// `store.atomic_write`: a synced temporary beside `path`, then an atomic rename.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
-    write_replace(path, data, 0o666)
+    crate::writer::fs::atomic_write(path, crate::writer::fs::Data::Bytes(data), "")
+        .map_err(|e| format!("Cannot write {}. Check free space and permissions, then retry. {e}", path.display()))
 }
 
-/// As [`atomic_write`], readable by the owner only (a credential).
+/// A credential, readable by the owner only, rotated as `sharepoint.device_code_login` does (a `.token-`
+/// temporary made private before anything is written, then an atomic rename).
 pub fn atomic_write_private(path: &Path, data: &[u8]) -> Result<(), String> {
-    write_replace(path, data, 0o600)
-}
-
-fn write_replace(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
     let folder = path.parent().unwrap_or(Path::new("."));
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".tmp-");
+    builder.prefix(".token-");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(mode));
+        builder.permissions(fs::Permissions::from_mode(0o600));
     }
-    #[cfg(not(unix))]
-    let _ = mode;
     let mut tmp = builder
         .tempfile_in(folder)
         .map_err(|e| format!("Cannot write in {}. Check permissions and retry. {e}", folder.display()))?;

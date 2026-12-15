@@ -160,3 +160,18 @@ def test_indexer_rejections(tmp_path, env, monkeypatch):
     r = docrag(["index-build", "--md", str(md)], tmp_path, env)
     assert r.returncode == 1 and "Unknown store format. Use a writer matching this store." in r.stderr
     assert not (md / FOLDER / search.INDEX_DIR).exists()
+
+
+def test_rust_index_writes_a_missing_format_marker_like_python(tmp_path, env, monkeypatch):
+    """Both indexers run `check_format` under the store lock: a store without `.docrag-format` gets the marker
+    (written atomically, with no temporaries left), exactly as `docrag-ingest index` writes it."""
+    md = store_with_docs(tmp_path / "rust", env)
+    python = store_with_docs(tmp_path / "python", env)
+    for root in (md, python):
+        (root / ".docrag-format").unlink()
+    build(md, env)
+    search.index_store(python)
+    assert (md / ".docrag-format").read_bytes() == (python / ".docrag-format").read_bytes() == store.FORMAT
+    assert not list(md.glob(".stage-*")) and not list((md / FOLDER / search.INDEX_DIR).glob(".stage-*"))
+    owner = (md / ".ingest.lock").read_text()
+    assert owner.startswith(" host=") and " pid=" in owner  # the Python writer's owner note
