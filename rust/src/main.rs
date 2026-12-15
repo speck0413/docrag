@@ -10,6 +10,7 @@ mod search;
 mod server;
 mod store;
 mod original;
+mod sync;
 #[allow(dead_code)] // parts of the API wait for the publish stream
 mod writer;
 
@@ -291,6 +292,9 @@ enum Cmd {
         #[arg(long, hide = true)]
         test_free_inodes: Option<i64>,
     },
+    /// Writer syncs: writer-sync-onedrive, writer-sync-sharepoint, writer-import-github (hidden)
+    #[command(flatten)]
+    Sync(sync::SyncCmd),
 }
 
 struct McpClient {
@@ -585,6 +589,9 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if let Cmd::Sync(cmd) = cli.cmd {
+        std::process::exit(sync::run(cmd, cli.config.as_deref()));
     }
     if let Cmd::WriterStore { action, md, raw, archive, plans } = &cli.cmd {
         std::process::exit(writer::init::run(*action, md, raw, archive, plans.as_deref()));
@@ -927,7 +934,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) => unreachable!("handled before configuration"),
             Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());

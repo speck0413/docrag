@@ -16,10 +16,11 @@ use std::time::Duration;
 pub struct Config {
     #[serde(default)]
     pub allow_originals: Vec<String>,
-    #[serde(default, rename = "github_base_url")]
-    _github_base_url: String,
-    #[serde(default, rename = "github_token_env")]
-    _github_token_env: String,
+    /// Read by the GitHub import (`rust/src/sync/github.rs`).
+    #[serde(default)]
+    pub github_base_url: String,
+    #[serde(default)]
+    pub github_token_env: String,
     #[serde(default = "default_categories")]
     pub categories: Vec<String>,
     #[serde(default = "default_warning")]

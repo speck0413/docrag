@@ -498,6 +498,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--not-latest", action="store_true", help="Add as an older version, not the latest")
     p.add_argument("--replace", action="store_true",
                    help="Replace a version that exists with different content (the old original is archived)")
+    # Hidden: docrag's Rust syncs (rust/src/sync/mod.rs) hand over one file with its name and provenance.
+    for flag in ("--markdown-name", "--source-url", "--source-version", "--image-root"):
+        p.add_argument(flag, default="", help=argparse.SUPPRESS)
+    p.add_argument("--graph-identity", nargs=2, metavar=("DRIVE", "ITEM"), help=argparse.SUPPRESS)
     _common(p, needs_version=True)
 
     p = sub.add_parser("init", help="Create an empty store (or confirm an existing one), so a server can start before the first document")
@@ -659,6 +663,9 @@ def _execute(args, cfg, md, raw, flush, output, archive=None):
                 raise ValueError("Omit local files and --name when using --from-github.")
         elif args.ref or args.path or not args.paths or not args.doc_version:
             raise ValueError("Supply input paths and --version, or use --from-github with optional --ref and --path.")
+        handed = args.markdown_name or args.source_url or args.source_version or args.image_root or args.graph_identity
+        if handed and (args.from_github or len(args.paths) != 1 or not args.name or not args.paths[0].is_file()):
+            raise ValueError("Hand over exactly one file with --name when passing a name or provenance.")
         o = store.IngestOpts(category=args.category, vendor=args.vendor, tool=args.tool, version=args.doc_version,
                              is_latest=not args.not_latest, replace=args.replace, reconvert=args.reconvert, compress=not args.no_compress)
         with tempfile.TemporaryDirectory(prefix="docrag-unzip-") as td:
@@ -697,12 +704,15 @@ def _execute(args, cfg, md, raw, flush, output, archive=None):
                         try:
                             for rel, path in files[start:start + interval]:
                                 current = rel
-                                opts = replace(o, markdown_name=names[rel], batch=batch)
+                                opts = replace(o, markdown_name=args.markdown_name or names[rel], batch=batch,
+                                               graph_identity=tuple(args.graph_identity) if args.graph_identity else None)
                                 extra = github.provenance(prefix, commit, rel) if args.from_github else {}
+                                if args.source_url or args.source_version:
+                                    extra = dict(source_url=args.source_url, source_version=args.source_version)
                                 if store.ext_lower(rel) == "md":
                                     # A single file has no accompanying assets, even if --name has subfolders.
                                     if path in args.paths:
-                                        root = None
+                                        root = Path(args.image_root) if args.image_root else None
                                     elif path.is_relative_to(td):
                                         root = Path(td) / path.relative_to(td).parts[0]
                                     else:
