@@ -308,7 +308,7 @@ def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack
 
     binary = os.environ.get("DOCRAG_BIN") or shutil.which("docrag")
     if not binary:
-        raise ValueError('exporter = "rust" needs the docrag program. Put docrag on PATH or set DOCRAG_BIN to it.')
+        raise ConverterMissing('exporter = "rust" needs the docrag program. Put docrag on PATH or set DOCRAG_BIN to it.')
     assets = stage / f"{store.assets_stem(md_name)}_assets"
     if last := max((i for i, pic in enumerate(doc.pictures, 1) if pic.image is not None), default=0):
         store.check_names(assets, f"fig_{last:03d}.png")  # the longest figure name
@@ -324,7 +324,7 @@ def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack
             run = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                  check=False)
         except OSError as exc:
-            raise ValueError(f"Cannot run {binary} for exporter = \"rust\" ({exc.strerror}). Set DOCRAG_BIN to the "
+            raise ConverterMissing(f"Cannot run {binary} for exporter = \"rust\" ({exc.strerror}). Set DOCRAG_BIN to the "
                              "docrag program.") from None
         if run.returncode:
             detail = run.stderr.decode(errors="replace").strip()[-2000:]

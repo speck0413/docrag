@@ -70,6 +70,12 @@ pub struct Config {
     pub config_path: Option<PathBuf>,
 }
 
+/// The errors for a `writer` key in the other key's place (cli.py says the same).
+const WRITER_PROGRAM: &str = "writer above [paths] chooses the writer program: set it to \"python\" or \"rust\". To \
+                              allow local writes beside other sources, put writer = true in [paths] beside md_dir.";
+const WRITER_LOCAL: &str = "writer in [paths] allows local writes beside other sources: set it to true or false. To \
+                            choose the Rust writer, put writer = \"rust\" above [paths] with the other global keys.";
+
 fn default_categories() -> Vec<String> {
     store::CATEGORIES.map(String::from).to_vec()
 }
@@ -230,7 +236,14 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
                     }
                 }
             }
+            // Two keys share the name `writer`: the writer program above [paths], local writes inside it.
+            if table.get("writer").is_some_and(|v| v.is_bool()) {
+                return Err(WRITER_PROGRAM.into());
+            }
             if let Some(paths) = table.get("paths").and_then(|v| v.as_table()) {
+                if paths.get("writer").is_some_and(|v| !v.is_bool()) {
+                    return Err(WRITER_LOCAL.into());
+                }
                 if paths.contains_key("writer") && paths.get("md_dir").and_then(|v| v.as_str()).unwrap_or("").is_empty()
                 {
                     return Err("Set writer alongside md_dir in [paths].".into());

@@ -33,7 +33,7 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling, captions, Markdown with image links and PDFs with figure text are refused
+  docmill conversions only; Docling, captions, Markdown with image links and PDFs that keep any figure are refused
   with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and the OneDrive, SharePoint and GitHub syncs publish through it in process.
   SIGTERM or Ctrl+C stops it as it stops Python: docmill is killed, a publication already begun finishes, and it

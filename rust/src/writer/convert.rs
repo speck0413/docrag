@@ -125,8 +125,8 @@ pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str) ->
     if pdf && stage.join(format!("{}_assets", export::assets_stem(md_name))).exists() {
         // The Python writer adds the words a PDF prints inside each figure (pdfium's text layer); Rust cannot
         // read them yet, and leaving them out would change the Markdown.
-        return Err("The Rust writer cannot yet read the text a PDF prints inside its figures. Add this PDF with \
-                    writer = \"python\" in docrag.toml."
+        return Err("The Rust writer cannot yet add a PDF with figures, because it cannot read the text a PDF prints \
+                    inside them. Add this PDF with writer = \"python\" in docrag.toml."
             .into());
     }
     Ok((text, format!("docmill/schema-{version}")))

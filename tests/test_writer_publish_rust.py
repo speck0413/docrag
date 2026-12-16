@@ -217,6 +217,9 @@ def test_names_compression_and_errors_match(setup):
     both(tmp_path, env, str(files / "missing.html"), *ARGS, "--version", "1")
     both(tmp_path, env, str(files / "Dup.txt"), *ARGS, "--version", "1", "--name", "sub/renamed.HTML")
     both(tmp_path, env, str(files / "a.html"), "--vendor", "bad/vendor", "--tool", "t", "--version", "1")
+    # A failure before any one file is named speaks of "the add", a word users know.
+    r = both(tmp_path, env, str(files / "b.md"), str(files / "b.md"), *ARGS, "--version", "1")
+    assert "Could not finish the add. Duplicate input paths." in r.stderr, r.stderr
     store = same_stores(tmp_path)
     assert any(k.startswith("md/docs/acme/widget/v1/.plain-") for k in store)
 
@@ -255,6 +258,26 @@ def test_docrag_ingest_hands_over_to_the_rust_writer(tmp_path, env):
     cli.validate_config({"writer": "rust"})
     with pytest.raises(ValueError, match="Set writer to python or rust"):
         cli.validate_config({"writer": "java"})
+
+
+def test_writer_in_the_other_place_says_where_it_goes(tmp_path, env):
+    """`writer` above [paths] picks the program, inside [paths] allows local writes: each in the other's place gets
+    an error that points to the right one, from both programs."""
+    from docrag_ingest import cli
+
+    (tmp_path / "a.txt").write_text("# Hello\n")
+    md = json.dumps(str(tmp_path / "md"))
+    for text, cfg, message in [
+        (f'allow_upload = true\n[paths]\nmd_dir = {md}\nwriter = "rust"\n',
+         {"paths": {"md_dir": "md", "writer": "rust"}}, 'put writer = "rust" above [paths]'),
+        (f"allow_upload = true\nwriter = true\n[paths]\nmd_dir = {md}\n",
+         {"writer": True, "paths": {"md_dir": "md"}}, "put writer = true in [paths]"),
+    ]:
+        (tmp_path / "docrag.toml").write_text(text)
+        r = docrag(["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "1"], tmp_path, env)
+        assert r.returncode == 1 and message in r.stderr, r.stderr
+        with pytest.raises(ValueError, match=re.escape(message)):
+            cli.validate_config(cfg)
 
 
 def broken_documents() -> dict[str, tuple[dict, bool]]:
@@ -320,7 +343,7 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
     files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "f.pdf": "PDF with a figure\n"})
     for args, message in [
         ([str(files / "pics.md")], "links images"),
-        ([str(files / "f.pdf")], "text a PDF prints inside its figures"),
+        ([str(files / "f.pdf")], "cannot yet add a PDF with figures"),
         ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
         ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
     ]:

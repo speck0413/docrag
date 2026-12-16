@@ -14,7 +14,7 @@ pub const WRITER_WAIT: Duration = Duration::from_secs(600);
 /// A held lock. Dropping it releases the lock.
 #[derive(Debug)]
 pub struct Lock {
-    file: File,
+    _held: File, // closing it releases the lock
 }
 
 #[cfg(unix)]
@@ -111,7 +111,7 @@ impl Lock {
         file.seek(SeekFrom::Start(0))?;
         file.write_all(format!(" host={} pid={} time={time}", hostname(), std::process::id()).as_bytes())?;
         file.flush()?;
-        Ok(Lock { file })
+        Ok(Lock { _held: file })
     }
 
     /// `md/.ingest.lock`, the writer lock that serialises every store mutation.
@@ -123,11 +123,7 @@ impl Lock {
     /// another process holds it.
     pub fn probe(path: &Path) -> io::Result<Option<Lock>> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        Ok(try_lock(&file).ok().map(|()| Lock { file }))
-    }
-
-    pub fn file(&self) -> &File {
-        &self.file
+        Ok(try_lock(&file).ok().map(|()| Lock { _held: file }))
     }
 }
 

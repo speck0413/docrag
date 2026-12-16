@@ -85,6 +85,11 @@ def test_release_guidance_and_eval_privacy():
     from docrag_ingest import __version__
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "BENCHMARK_REPORT.md" in readme
+    # The checksum example names this release's bundle.
+    assert f"$file = 'docrag-{__version__.removesuffix('-dev')}-windows-x86_64.zip'" in readme
+    # The Rust writer keys ship as experimental, not as a development stream.
+    example = (REPO / "docrag.toml").read_text(encoding="utf-8")
+    assert "development" not in example and example.count('"rust" (experimental)') == 3
     series = __version__.rsplit(".", 1)[0]  # patch releases keep their series' benchmark
     if not __version__.endswith("-dev"):  # a development stream is benchmarked before its release
         assert f"v{series}." in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")

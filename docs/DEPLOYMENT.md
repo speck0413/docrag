@@ -667,7 +667,7 @@ or `--converter docmill`. The server controls remote conversions. A missing bina
 failed conversion or PDF with zero pages (including password-protected files that
 produce empty output) fails ingestion without automatic fallback.
 
-## Experimental Rust exporter (0.5.0 development)
+## Experimental Rust exporter
 
 The writer can hand the converted document to `docrag export-md`, the Rust exporter, instead of writing the
 Markdown with docling-core. It writes the same Markdown byte for byte and figures with the same pixels (their PNG
@@ -693,8 +693,9 @@ the Rust port of `docrag-ingest add`: the same arguments, results and exit codes
 the same store byte for byte (`tests/test_writer_publish_rust.py`), archives included. Both writers can take
 turns on one store. The OneDrive, SharePoint and GitHub syncs publish through it too, in the same process. It
 converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling, figure captions, Markdown that links images, and PDFs whose figures carry text (pdfium's text
-layer is Python-only). With `search = true` it refreshes each touched version folder's index after the add:
+yet: Docling, figure captions, Markdown that links images, and any PDF that keeps a figure (96 px or more),
+whether or not the figure holds text, because the Python writer reads the words a PDF prints inside each figure
+with pdfium's text layer. With `search = true` it refreshes each touched version folder's index after the add:
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by
 running `docrag-ingest index`. A failed refresh is a warning on the result; the documents stay stored. SIGTERM
 or Ctrl+C stops an add as with Python: the running docmill is killed, a publication already begun finishes, and

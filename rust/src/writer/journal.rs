@@ -151,17 +151,8 @@ pub fn decode_marked(bytes: &[u8]) -> Result<Vec<(Plan, bool)>> {
     Ok(out)
 }
 
-/// Parse journal bytes (see `decode_marked`).
-pub fn decode(bytes: &[u8]) -> Result<Vec<Plan>> {
-    Ok(decode_marked(bytes)?.into_iter().map(|(plan, _)| plan).collect())
-}
-
-/// The journal's plans: `Ok(None)` when it is confirmed absent; an error for a damaged journal.
-pub fn read(md: &Path) -> Result<Option<Vec<Plan>>> {
-    Ok(read_marked(md)?.map(|plans| plans.into_iter().map(|(plan, _)| plan).collect()))
-}
-
-/// `read`, with each plan's lone-surrogate mark (see `decode_marked`).
+/// The journal's plans, each with its lone-surrogate mark (see `decode_marked`): `Ok(None)` when it is confirmed
+/// absent; an error for a damaged journal.
 pub fn read_marked(md: &Path) -> Result<Option<Vec<(Plan, bool)>>> {
     let pending = md.join(".pending.json");
     match fs::read(&pending) {
@@ -356,6 +347,10 @@ impl Drop for StageRegistration {
 mod tests {
     use super::*;
     use crate::writer::rows::test_row;
+
+    fn decode(bytes: &[u8]) -> Result<Vec<Plan>> {
+        Ok(decode_marked(bytes)?.into_iter().map(|(plan, _)| plan).collect())
+    }
 
     #[test]
     fn journals_are_written_as_python_writes_them() {

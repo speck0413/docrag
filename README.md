@@ -62,7 +62,7 @@ Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 On Windows, run these PowerShell commands in the download folder, adjusting the filename for the release.
 
 ```powershell
-$file = 'docrag-0.4.2-windows-x86_64.zip'
+$file = 'docrag-0.5.0-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```

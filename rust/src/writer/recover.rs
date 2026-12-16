@@ -882,7 +882,7 @@ pub fn clean_stages(roots: &Roots) -> Result<usize> {
 /// The rows a store's journal would publish, for tests and diagnostics.
 #[cfg(test)]
 pub(crate) fn journalled(md: &Path) -> Vec<String> {
-    journal::read(md).unwrap().unwrap_or_default().into_iter().map(|p| p.row.md_path).collect()
+    journal::read_marked(md).unwrap().unwrap_or_default().into_iter().map(|(p, _)| p.row.md_path).collect()
 }
 
 #[cfg(test)]

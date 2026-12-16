@@ -51,6 +51,24 @@ def test_rust_export_matches_python(tmp_path, monkeypatch, name, ocr_words):
         assert pixels(py_stage / figure) == pixels(rs_stage / figure)
 
 
+def test_table_digits_beyond_ascii_align_as_in_python(tmp_path, monkeypatch):
+    """tabulate right-aligns a column Python's float() reads, and float() reads every Unicode decimal digit."""
+    from docling_core.types.doc import DoclingDocument, TableCell, TableData
+
+    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
+    rows = [["name", "value", "mixed"], ["a", "١٢٣", "1٢"], ["bb", "4", "x"], ["c", "٤٥", "۳_۴"], ["d", "１０", "߁"]]
+    cells = [TableCell(text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                       end_col_offset_idx=c + 1, column_header=r == 0)
+             for r, row in enumerate(rows) for c, text in enumerate(row)]
+    doc = DoclingDocument(name="digits")
+    doc.add_table(data=TableData(num_rows=len(rows), num_cols=3, table_cells=cells))
+    with ExitStack() as stack:
+        py = pipeline._export(doc, tmp_path / "py", "a.md", None, stack, "", "", ocr_words=False)
+        rs = pipeline._export_rust(doc, tmp_path / "rs", "a.md", None, stack, ocr_words=False)
+    assert rs == py
+    assert "|     ١٢٣ |" in py  # right-aligned as a number
+
+
 def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     """The cases the fixtures exist for, so a regenerated fixture cannot quietly drop one."""
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
@@ -156,7 +174,8 @@ def test_exporter_rejections(tmp_path, env, monkeypatch):
                 "--caption-model", "m"], tmp_path, env)
     assert r.returncode == 1 and 'Figure captions need exporter = "python"' in r.stderr
     monkeypatch.setenv("DOCRAG_BIN", str(tmp_path / "missing-docrag"))
-    with ExitStack() as stack, pytest.raises(ValueError, match="Set DOCRAG_BIN to the docrag program"):
+    # A missing program is not the document's fault: ConverterMissing is reported without "Check the document".
+    with ExitStack() as stack, pytest.raises(pipeline.ConverterMissing, match="Set DOCRAG_BIN to the docrag program"):
         pipeline._export_rust(load("flat"), tmp_path / "s", "x.md", None, stack, ocr_words=False)
 
 

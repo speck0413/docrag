@@ -11,7 +11,6 @@ mod server;
 mod store;
 mod original;
 mod sync;
-#[allow(dead_code)] // parts of the API wait for the publish stream
 mod writer;
 
 use base64::Engine as _;

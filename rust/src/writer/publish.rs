@@ -911,7 +911,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     };
     *started = true;
     let mut files: Vec<(String, PathBuf)> = Vec::new();
-    let mut current = "the input batch".to_owned();
+    let mut current = "the add".to_owned();
     let outcome = (|| -> Result<()> {
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
         let mut errors = Vec::new();
@@ -1128,7 +1128,7 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
     };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
     let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
-    let mut current = "the input batch";
+    let mut current = "the add";
     let outcome = (|| -> Result<Value> {
         check_converter(&files, h.converter)?;
         let inputs = if o.replace { vec![h.rel.to_owned()] } else { naming_inputs(&files) };

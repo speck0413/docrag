@@ -73,6 +73,15 @@ def validate_config(cfg: dict) -> None:
         raise ValueError("Set converter to docling or docmill.")
     if cfg.get("exporter", "python") not in ("python", "rust"):
         raise ValueError("Set exporter to python or rust.")
+    # Two keys share the name `writer`: the writer program above [paths], local writes inside it (engine.rs says the
+    # same).
+    if isinstance(cfg.get("writer"), bool):
+        raise ValueError('writer above [paths] chooses the writer program: set it to "python" or "rust". To allow '
+                         "local writes beside other sources, put writer = true in [paths] beside md_dir.")
+    paths_writer = cfg.get("paths", {}).get("writer", False) if isinstance(cfg.get("paths"), dict) else False
+    if not isinstance(paths_writer, bool):
+        raise ValueError("writer in [paths] allows local writes beside other sources: set it to true or false. To "
+                         'choose the Rust writer, put writer = "rust" above [paths] with the other global keys.')
     if cfg.get("writer", "python") not in ("python", "rust"):
         raise ValueError("Set writer to python or rust.")
     if cfg.get("indexer", "python") not in ("python", "rust"):
@@ -713,7 +722,7 @@ def _execute(args, cfg, md, raw, flush, output, archive=None):
             results = []
             warnings = []
             files = []
-            current = "the input batch"
+            current = "the add"
             kw["index"] = False
             try:
                 if args.from_github:
@@ -770,7 +779,7 @@ def _execute(args, cfg, md, raw, flush, output, archive=None):
                                 if batch:
                                     failed = [r["path"] for r in prepared
                                               if r["status"] == "ingested" and r["path"] not in batch.confirmed]
-                                    current = ", ".join(failed) or "the input batch"
+                                    current = ", ".join(failed) or "the add"
                                 raise
 
                 if files:
