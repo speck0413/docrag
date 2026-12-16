@@ -2140,15 +2140,17 @@ _LOCK_TEXT = re.compile(rb"( host=\S* pid=\d+ time=[0-9.e+-]+)?")
 
 def _lock_text_ok(path: Path) -> bool:
     """A lock file holds only an owner line. On Windows another writer's lock makes its first byte (the space)
-    unreadable (ERROR_LOCK_VIOLATION): check the text after it, as the busy message reads it."""
-    try:
-        return _LOCK_TEXT.fullmatch(path.read_bytes()) is not None
-    except PermissionError as exc:
-        if getattr(exc, "winerror", None) != 33:
-            raise
+    unreadable once the file is open (the C runtime reports EACCES, without a winerror): check the text after it,
+    as the busy message reads it."""
     with path.open("rb") as file:
-        file.seek(1)
-        return re.fullmatch(rb"(host=\S* pid=\d+ time=[0-9.e+-]+)?", file.read()) is not None
+        try:
+            data = file.read()
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            file.seek(1)
+            data = b" " + file.read()
+    return _LOCK_TEXT.fullmatch(data) is not None
 
 
 def _only_leftovers(role: str, root: Path, held: bool = False) -> bool:
