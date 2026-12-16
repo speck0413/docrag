@@ -113,7 +113,7 @@ pub fn device_code_login(tenant_id: &str, client_id: &str, state_dir: &Path) -> 
         }
     } else {
         let tokens = interactive_login(&base, client_id)?;
-        if !tokens["refresh_token"].as_str().is_some_and(|t| !t.is_empty()) {
+        if tokens["refresh_token"].as_str().is_none_or(|t| t.is_empty()) {
             return Err("No refresh token issued. Check offline_access and sign in again.".into());
         }
         tokens
