@@ -35,6 +35,9 @@ if data.startswith(b"signal "):  # stop the writer mid-conversion, then hang unt
     (Path(os.environ["TMPDIR"]) / "docmill.pid").write_text(str(os.getpid()))
     os.kill(os.getppid(), getattr(signal, data.split()[1].decode()))
     time.sleep(60)
+if data.startswith(b"{"):  # a DoclingDocument given as is, broken or not
+    (Path(args[-1]) / (Path(src).stem + ".json")).write_bytes(data)
+    sys.exit()
 text = data.decode("utf-8", "replace")
 lines = [line.strip() for line in text.splitlines() if line.strip()]
 doc = DoclingDocument(name=Path(src).stem)
@@ -252,6 +255,64 @@ def test_docrag_ingest_hands_over_to_the_rust_writer(tmp_path, env):
     cli.validate_config({"writer": "rust"})
     with pytest.raises(ValueError, match="Set writer to python or rust"):
         cli.validate_config({"writer": "java"})
+
+
+def broken_documents() -> dict[str, tuple[dict, bool]]:
+    """Documents docling-core refuses on load or export, each with whether Python's reason has a fixed text."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, TableCell, TableData
+
+    d = DoclingDocument(name="x")
+    d.add_heading(text="H")
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="p")
+    cell = TableCell(text="c", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0,
+                     end_col_offset_idx=1)
+    d.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[cell]))
+    base = d.export_to_dict()
+
+    def case(change) -> dict:
+        doc = json.loads(json.dumps(base))
+        change(doc)
+        return doc
+
+    deep = DoclingDocument(name="d")
+    parent = None
+    for _ in range(300):
+        parent = deep.add_group(label=GroupLabel.SECTION, parent=parent)
+    deep.add_text(label=DocItemLabel.PARAGRAPH, text="deep", parent=parent)
+    return {
+        # The council's case: the body lists #/texts/0, and there are no texts.
+        "no-texts": (case(lambda x: x.update(texts=[], body={**x["body"], "children": [{"$ref": "#/texts/0"},
+                                                                                      {"$ref": "#/tables/0"}]})
+                          or x["tables"][0].update(captions=[])), True),
+        "child": (case(lambda x: x["body"]["children"].append({"$ref": "#/texts/9"})), True),
+        "collection": (case(lambda x: x["body"]["children"].append({"$ref": "#/foo/0"})), True),
+        "parent": (case(lambda x: x["texts"][1].update(parent={"$ref": "#/groups/3"})), True),
+        "wrong-parent": (case(lambda x: x["texts"][1].update(parent={"$ref": "#/texts/0"})), True),
+        "caption": (case(lambda x: x["tables"][0]["captions"].append({"$ref": "#/texts/9"})), True),
+        "footnote": (case(lambda x: x["tables"][0]["footnotes"].append({"$ref": "#/texts/9"})), True),
+        "cell": (case(lambda x: x["tables"][0]["data"]["table_cells"][0].update(ref={"$ref": "#/groups/5"})), True),
+        "pointer": (case(lambda x: x["body"]["children"].append({"$ref": "texts/0"})), True),
+        "big-table": (case(lambda x: x["tables"][0]["data"].update(num_rows=100_001, num_cols=50)), True),
+        # Python stops with a RecursionError near 200 levels, Rust at 256 with its own sentence.
+        "deep": (deep.export_to_dict(), False),
+    }
+
+
+def test_broken_conversions_are_refused_as_python_refuses(setup):
+    """Neither writer publishes a document docling-core refuses, and both give its reason."""
+    tmp_path, env = setup
+    for name, (doc, exact) in broken_documents().items():
+        files = write(tmp_path / "in", {f"{name}.html": json.dumps(doc)})
+        runs = {w: add(tmp_path, env, w, [str(files / f"{name}.html"), *ARGS, "--version", "1"]) for w in ("py", "rs")}
+        for r in runs.values():
+            assert r.returncode == 1 and f"Cannot convert {name}.html. Check the document and retry." in r.stderr, \
+                (name, r.stderr)
+        reason = {w: r.stderr.split("Check the document and retry. ", 1)[1].strip() for w, r in runs.items()}
+        if exact:
+            # Python adds pydantic's field path and input around docling-core's sentence.
+            assert reason["rs"] and reason["rs"].rstrip(".") in reason["py"], (name, reason)
+    for store in stores(tmp_path).values():
+        assert not list(store.rglob("manifest.tsv")) and not list(store.rglob("*.md*"))
 
 
 def test_rust_writer_refuses_what_it_cannot_do_yet(setup):

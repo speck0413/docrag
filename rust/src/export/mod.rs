@@ -7,6 +7,7 @@
 //!
 //! Not here: the `text in figure, from the PDF` words (they need pdfium, so the caller passes them in) and
 //! machine captions (`--caption-url`), which stay with the Python exporter.
+pub mod check;
 pub mod serialize;
 
 use base64::Engine as _;
@@ -131,19 +132,17 @@ fn picture_png(pic: &V, number: usize) -> Result<Option<(Vec<u8>, u32, u32)>, St
 }
 
 /// docling-core `caption_text`: each caption's plain text, concatenated.
-fn caption_text(doc: &V, pic: &V) -> String {
-    fn subtree(doc: &V, item: &V, depth: usize) -> String {
-        if depth > 256 {
-            return String::new();
+fn caption_text(doc: &V, pic: &V) -> Result<String, String> {
+    fn subtree(doc: &V, item: &V, depth: usize) -> Result<String, String> {
+        if depth > check::MAX_DEPTH {
+            return Err(check::too_deep());
         }
         let mut parts: Vec<String> = Vec::new();
         if item["self_ref"].as_str().is_some_and(|r| r.starts_with("#/tables/")) {
-            // docling-core reads a table's grid, where a spanning cell fills every slot it covers.
+            // docling-core reads a table's grid, where a spanning cell fills every slot it covers. The grid is
+            // bounded by `check::document`.
             let data = &item["data"];
             let (h, w) = (data["num_rows"].as_u64().unwrap_or(0) as usize, data["num_cols"].as_u64().unwrap_or(0) as usize);
-            if h.saturating_mul(w) > 5_000_000 {
-                return String::new();
-            }
             let mut grid: Vec<Option<&V>> = vec![None; h * w];
             for c in data["table_cells"].as_array().into_iter().flatten() {
                 let at = |k: &str| c[k].as_u64().unwrap_or(0) as usize;
@@ -154,45 +153,45 @@ fn caption_text(doc: &V, pic: &V) -> String {
                 }
             }
             let texts = grid.iter().flatten().filter_map(|c| c["text"].as_str()).filter(|t| !t.is_empty());
-            return texts.collect::<Vec<_>>().join(" ");
+            return Ok(texts.collect::<Vec<_>>().join(" "));
         }
         if let Some(t) = item["text"].as_str().filter(|t| !t.is_empty()) {
             parts.push(t.to_owned());
         }
         for r in item["children"].as_array().into_iter().flatten() {
-            if let Some(child) = resolve(doc, r) {
-                let t = subtree(doc, child, depth + 1);
+            if let check::Obj::Item(child, _) = check::resolve(doc, r["$ref"].as_str().unwrap_or_default())? {
+                let t = subtree(doc, child, depth + 1)?;
                 if !t.is_empty() {
                     parts.push(t);
                 }
             }
         }
-        parts.join(if item["label"] == "inline" { "" } else { " " })
+        Ok(parts.join(if item["label"] == "inline" { "" } else { " " }))
     }
     let mut text = String::new();
     for r in pic["captions"].as_array().into_iter().flatten() {
-        if let Some(cap) = resolve(doc, r) {
-            if cap["children"].as_array().is_none_or(Vec::is_empty) {
-                text += cap["text"].as_str().unwrap_or_default();
-            } else {
-                text += &subtree(doc, cap, 0);
-            }
+        let cap = check::resolve(doc, r["$ref"].as_str().unwrap_or_default())?.item("_get_plain_text")?;
+        if cap["children"].as_array().is_none_or(Vec::is_empty) {
+            text += cap["text"].as_str().unwrap_or_default();
+        } else {
+            text += &subtree(doc, cap, 0)?;
         }
     }
-    text
+    Ok(text)
 }
 
 /// `_ocr_text`: the words of a picture's text children, as docmill's OCR left them.
-fn ocr_text(doc: &V, pic: &V) -> String {
+fn ocr_text(doc: &V, pic: &V) -> Result<String, String> {
     let mut out = Vec::new();
     for r in pic["children"].as_array().into_iter().flatten() {
-        if let Some(text) = resolve(doc, r).and_then(|c| c["text"].as_str()) {
+        let child = check::resolve(doc, r["$ref"].as_str().unwrap_or_default())?;
+        if let Some(text) = child.item("text").ok().and_then(|c| c["text"].as_str()) {
             if !text.trim_matches(py_space).is_empty() {
                 out.push(words(text));
             }
         }
     }
-    out.join(" · ")
+    Ok(out.join(" · "))
 }
 
 /// Export `doc` as docrag stores it, writing figures under `stage/<stem>_assets/`. Returns the Markdown.
@@ -200,6 +199,7 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
     if doc["schema_name"] != "DoclingDocument" || !doc["body"].is_object() {
         return Err("The input is not DoclingDocument JSON. Pass a file saved by Docling or docmill.".into());
     }
+    check::document(doc)?;
     let stem = assets_stem(md_name);
     let assets = stage.join(format!("{stem}_assets"));
     let pictures = doc["pictures"].as_array().map_or(&[][..], Vec::as_slice);
@@ -226,7 +226,7 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
         fs::create_dir_all(&assets).map_err(|e| format!("Cannot create {}: {e}", assets.display()))?;
         let name = format!("fig_{number:03}.png");
         fs::write(assets.join(&name), &png).map_err(|e| format!("Cannot write {}: {e}", assets.join(&name).display()))?;
-        let cap = words(&caption_text(doc, pic));
+        let cap = words(&caption_text(doc, pic)?);
         let mut tag = if page > 0 { format!("fig_{number:03} (p.{page})") } else { format!("fig_{number:03}") };
         if !cap.is_empty() {
             tag += ": ";
@@ -237,7 +237,7 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
         if let Some(w) = from_pdf {
             block += &format!("\n> [text in figure, from the PDF: {w}]");
         } else if opts.ocr_words {
-            let w = ocr_text(doc, pic);
+            let w = ocr_text(doc, pic)?;
             if !w.is_empty() {
                 block += &format!("\n> [text in figure, read by OCR: {w}]");
             }
@@ -265,13 +265,14 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
     }
     let mut placed: HashSet<&str> = HashSet::new();
     let ph = opts.placeholder;
+    check::captions(doc)?;
 
     let mut pages: Vec<usize> =
         doc["pages"].as_object().into_iter().flatten().filter_map(|(k, _)| k.parse::<usize>().ok()).collect();
     pages.sort_unstable();
     pages.dedup();
     if pages.is_empty() {
-        let md = serialize::markdown(doc, ph);
+        let md = serialize::markdown(doc, ph)?;
         placed.extend(all.iter().copied());
         let mut order: Vec<&str> = all.iter().map(|r| block_of[r]).collect();
         order.extend(
@@ -285,7 +286,7 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
         return Ok(fill_placeholders(&md, ph, &order));
     }
 
-    let segments = serialize::pages(doc, ph);
+    let segments = serialize::pages(doc, ph)?;
     let mut parts: Vec<String> = Vec::with_capacity(pages.len());
     for p in &pages {
         let refs = by_page.get(p).map_or(&[][..], Vec::as_slice);
@@ -393,7 +394,7 @@ mod tests {
 
     #[test]
     fn unmarked_item_after_enumerated_first_item_is_numbered() {
-        assert_eq!(serialize::markdown(&list_doc(false), "P"), "1. item 0\n2. item 1");
+        assert_eq!(serialize::markdown(&list_doc(false), "P").unwrap(), "1. item 0\n2. item 1");
     }
 
     #[test]
@@ -406,6 +407,6 @@ mod tests {
             "pictures": [{"self_ref": "#/pictures/0", "parent": {"$ref": "#/body"}, "children": [{"$ref": "#/texts/0"}],
                           "label": "picture", "prov": [], "captions": [{"$ref": "#/texts/0"}]}],
             "groups": [], "tables": [], "pages": {}});
-        assert_eq!(serialize::markdown(&doc, "P"), "Figure 1\n\nP");
+        assert_eq!(serialize::markdown(&doc, "P").unwrap(), "Figure 1\n\nP");
     }
 }

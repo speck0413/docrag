@@ -224,21 +224,31 @@ struct Writer<'a> {
     gap: bool,
     /// Rendering a rich table cell: a table met inside is flattened (docling-core `_nested_in_table`).
     in_cell: usize,
+    /// Writing page segments: a code item on no page is left out, so docling-core never resolves its footnotes
+    /// (it does resolve those of a table or picture on no page).
+    paged: bool,
+    /// Why the document cannot be written as docling-core writes it; the first reason wins.
+    error: Option<String>,
 }
 impl<'a> Writer<'a> {
+    fn fail(&mut self, reason: String) {
+        self.error.get_or_insert(reason);
+    }
     /// docling-core `_collect_subtree_text`: every text in the subtree joined with spaces (an inline group's runs
     /// as they are); a table gives its grid cells' text, a cell repeated in each slot it spans, rich cells once.
-    fn flat(&self, n: &'a V, depth: usize) -> String {
-        if depth > 256 || n["content_layer"] == "furniture" {
+    fn flat(&mut self, n: &'a V, depth: usize) -> String {
+        if depth > super::check::MAX_DEPTH {
+            self.fail(super::check::too_deep());
+            return String::new();
+        }
+        if n["content_layer"] == "furniture" {
             return String::new();
         }
         let mut parts: Vec<String> = Vec::new();
         if n["label"] == "table" {
             let data = &n["data"];
             let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
-            if h.saturating_mul(w) > 5_000_000 {
-                return String::new();
-            }
+            // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
             let mut grid: Vec<Option<&V>> = vec![None; h * w];
             for c in array(&data["table_cells"]) {
                 for i in index(&c["start_row_offset_idx"])..index(&c["end_row_offset_idx"]).min(h) {
@@ -281,7 +291,10 @@ impl<'a> Writer<'a> {
     fn mark_seen(&mut self, n: &'a V, depth: usize) {
         self.seen.insert(string(&n["self_ref"]));
         for r in array(&n["children"]) {
-            if let Some(child) = self.resolve(r).filter(|_| depth < 256) {
+            if let Some(child) = self.resolve(r) {
+                if depth >= super::check::MAX_DEPTH {
+                    return self.fail(super::check::too_deep());
+                }
                 self.mark_seen(child, depth + 1)
             }
         }
@@ -291,7 +304,8 @@ impl<'a> Writer<'a> {
     }
     fn grid(&mut self, data: &'a V, depth: usize) -> String {
         let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
-        if w == 0 || h == 0 || h.saturating_mul(w) > 5_000_000 {
+        // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
+        if w == 0 || h == 0 {
             return String::new();
         }
         let mut rows = vec![vec![String::new(); w]; h];
@@ -360,8 +374,10 @@ impl<'a> Writer<'a> {
     fn node(&mut self, n: &'a V, scope: Scope, before: &str, role: Role, out: &mut Render) {
         let Scope { depth, level, inline, .. } = scope;
         let me = string(&n["self_ref"]);
-        if depth > 256
-            || n["content_layer"] == "furniture"
+        if depth > super::check::MAX_DEPTH {
+            return self.fail(super::check::too_deep());
+        }
+        if n["content_layer"] == "furniture"
             || role == Role::Tree && me.starts_with("#/texts/") && self.attached.contains(me)
             || !self.seen.insert(me)
         {
@@ -529,20 +545,26 @@ impl<'a> Writer<'a> {
         if !value.is_empty() {
             out.emit(sep(out), &value, page);
         }
-        let trailing = if label == "code" { array(&n["captions"]) } else { &[] };
-        let list = matches!(label, "list" | "ordered_list");
-        for (r, role) in array(&n["footnotes"])
-            .iter()
-            .chain(trailing)
-            .map(|r| (r, Role::Attached))
-            .chain(children.iter().map(|r| (r, Role::Tree)))
-        {
-            if let Some(child) = self.resolve(r) {
-                let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
-                let gap = std::mem::take(&mut self.gap) && list && out.text.len() != start;
-                let before = if gap { "\n\n" } else { sep(out) };
-                self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, before, role, out)
+        // docling-core `serialize_footnotes` resolves a floating item's footnotes when it writes the item, and
+        // writes those that are text items.
+        let floating = label == "code" || me.starts_with("#/tables/") || me.starts_with("#/pictures/");
+        let mut attached = Vec::new();
+        for r in array(&n["footnotes"]) {
+            match super::check::resolve(self.doc, string(&r["$ref"])) {
+                Ok(super::check::Obj::Item(v, "texts")) => attached.push(v),
+                Err(e) if floating && !(self.paged && page == 0 && label == "code") => return self.fail(e),
+                _ => {}
             }
+        }
+        let trailing = if label == "code" { array(&n["captions"]) } else { &[] };
+        attached.extend(trailing.iter().filter_map(|r| self.resolve(r)));
+        let kids: Vec<&'a V> = children.iter().filter_map(|r| self.resolve(r)).collect();
+        let list = matches!(label, "list" | "ordered_list");
+        for (child, role) in attached.into_iter().map(|c| (c, Role::Attached)).chain(kids.into_iter().map(|c| (c, Role::Tree))) {
+            let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
+            let gap = std::mem::take(&mut self.gap) && list && out.text.len() != start;
+            let before = if gap { "\n\n" } else { sep(out) };
+            self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, before, role, out)
         }
         if list {
             self.gap = false
@@ -551,28 +573,29 @@ impl<'a> Writer<'a> {
 }
 
 /// The document as docling-core's whole-document export writes it, with `placeholder` for each picture.
-pub fn markdown(doc: &V, placeholder: &str) -> String {
-    render(doc, placeholder, false).text
+pub fn markdown(doc: &V, placeholder: &str) -> Result<String, String> {
+    Ok(render(doc, placeholder, false)?.text)
 }
 
 /// Each page's Markdown as docling-core's `export_to_markdown(page_no=p)` writes it, keyed by page number.
 /// Text before the first located item belongs to no page and is left out, as docling-core leaves it out.
-pub fn pages(doc: &V, placeholder: &str) -> BTreeMap<usize, String> {
-    let out = render(doc, placeholder, true);
+pub fn pages(doc: &V, placeholder: &str) -> Result<BTreeMap<usize, String>, String> {
+    let out = render(doc, placeholder, true)?;
     let mut pages: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
     for (i, &(page, start)) in out.cuts.iter().enumerate() {
         let end = out.cuts.get(i + 1).map_or(out.text.len(), |c| c.1);
         pages.entry(page).or_default().push(out.text[start..end].trim_matches('\n'));
     }
-    pages.into_iter().map(|(p, parts)| (p, parts.join("\n\n"))).collect()
+    Ok(pages.into_iter().map(|(p, parts)| (p, parts.join("\n\n"))).collect())
 }
 
-fn render(doc: &V, placeholder: &str, by_page: bool) -> Render {
+/// The whole document, or why it cannot be written as docling-core writes it: never part of it.
+fn render(doc: &V, placeholder: &str, by_page: bool) -> Result<Render, String> {
     let mut out = Render { pages: by_page, ..Default::default() };
     let mime = string(&doc["origin"]["mimetype"]);
     let mut attached = HashSet::new();
-    collect_attached(doc, &doc["body"], 0, &mut attached);
-    Writer {
+    collect_attached(doc, &doc["body"], 0, &mut attached)?;
+    let mut writer = Writer {
         doc,
         placeholder,
         seen: HashSet::new(),
@@ -581,22 +604,28 @@ fn render(doc: &V, placeholder: &str, by_page: bool) -> Render {
         in_cell: 0,
         office: mime.contains("presentationml") || mime.contains("spreadsheetml"),
         part_number: 0,
+        paged: by_page,
+        error: None,
+    };
+    writer.node(&doc["body"], Scope::default(), "", Role::Tree, &mut out);
+    match writer.error {
+        Some(reason) => Err(reason),
+        None => Ok(out),
     }
-    .node(&doc["body"], Scope::default(), "", Role::Tree, &mut out);
-    out
 }
 
 /// The captions and footnotes of every item reachable from the body, pictures' children included, all layers.
-fn collect_attached<'a>(doc: &'a V, n: &'a V, depth: usize, out: &mut HashSet<&'a str>) {
-    if depth > 256 {
-        return;
+fn collect_attached<'a>(doc: &'a V, n: &'a V, depth: usize, out: &mut HashSet<&'a str>) -> Result<(), String> {
+    if depth > super::check::MAX_DEPTH {
+        return Err(super::check::too_deep());
     }
     for key in ["captions", "footnotes"] {
         out.extend(array(&n[key]).iter().filter_map(|r| r["$ref"].as_str()));
     }
     for r in array(&n["children"]) {
         if let Some(child) = string(&r["$ref"]).strip_prefix('#').and_then(|p| doc.pointer(p)) {
-            collect_attached(doc, child, depth + 1, out)
+            collect_attached(doc, child, depth + 1, out)?
         }
     }
+    Ok(())
 }

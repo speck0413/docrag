@@ -174,3 +174,43 @@ def test_export_md_refuses_bad_input(tmp_path, env):
                tmp_path, env)
     assert r.returncode == 1 and 'Picture 1 has an embedded image that is not a PNG. Export this document with ' \
                                   'exporter = "python".' in r.stderr
+
+
+def test_export_md_refuses_what_docling_core_refuses(tmp_path, env):
+    """A table docling-core refuses, a reference it cannot resolve and nesting too deep to export fail export-md with
+    a reason; none drops content and exits 0."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, TableCell, TableData
+
+    def run(doc: dict) -> str:
+        graph, out = tmp_path / "g.json", tmp_path / "o.md"
+        graph.write_text(json.dumps(doc))
+        out.unlink(missing_ok=True)
+        r = docrag(["export-md", str(graph), "--stage", str(tmp_path), "--name", "x.md", "--out", str(out)],
+                   tmp_path, env)
+        assert r.returncode == 1 and not out.exists(), r.stderr
+        return r.stderr
+
+    def table(rows: int, cols: int) -> dict:
+        d = DoclingDocument(name="t")
+        cell = TableCell(text="a", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0,
+                         end_col_offset_idx=1)
+        d.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[cell]))
+        doc = d.export_to_dict()
+        doc["tables"][0]["data"].update(num_rows=rows, num_cols=cols)
+        return doc
+
+    assert "Table of 100001x50 cells exceeds the limit of 1000000 cells" in run(table(100_001, 50))
+    many = table(1000, 1000)
+    for i in range(1, 6):
+        many["tables"].append({**many["tables"][0], "self_ref": f"#/tables/{i}"})
+        many["body"]["children"].append({"$ref": f"#/tables/{i}"})
+    assert "Document tables declare 6000000 cells in total, exceeding the limit of 5000000" in run(many)
+    dangling = table(1, 1)
+    dangling["tables"][0]["captions"] = [{"$ref": "#/texts/0"}]
+    assert "list index out of range" in run(dangling)
+    deep = DoclingDocument(name="d")
+    parent = None
+    for _ in range(300):
+        parent = deep.add_group(label=GroupLabel.SECTION, parent=parent)
+    deep.add_text(label=DocItemLabel.PARAGRAPH, text="deep", parent=parent)
+    assert "nests items more than 256 levels deep" in run(deep.export_to_dict())
