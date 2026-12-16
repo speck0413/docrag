@@ -315,8 +315,12 @@ def broken_documents() -> dict[str, tuple[dict, bool]]:
         "caption": (case(lambda x: x["tables"][0]["captions"].append({"$ref": "#/texts/9"})), True),
         "footnote": (case(lambda x: x["tables"][0]["footnotes"].append({"$ref": "#/texts/9"})), True),
         "cell": (case(lambda x: x["tables"][0]["data"]["table_cells"][0].update(ref={"$ref": "#/groups/5"})), True),
-        "pointer": (case(lambda x: x["body"]["children"].append({"$ref": "texts/0"})), True),
+        "pointer": (case(lambda x: x["body"]["children"].append({"$ref": "texts/0"})), False),
         "big-table": (case(lambda x: x["tables"][0]["data"].update(num_rows=100_001, num_cols=50)), True),
+        # Council 2 #4: fields docling-core's model requires or types (every case: tests/test_export_rust.py).
+        "no-text": (case(lambda x: x["texts"][1].pop("text")), False),
+        "page-type": (case(lambda x: x["tables"][0].update(prov=[{"page_no": "one"}])), False),
+        "extra-field": (case(lambda x: x["texts"][0].update(colour="red")), False),
         # Python stops with a RecursionError near 200 levels, Rust at 256 with its own sentence.
         "deep": (deep.export_to_dict(), False),
     }
@@ -351,6 +355,47 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
         r = add(tmp_path, env, "rs", [*args, *ARGS, "--version", "1"])
         assert r.returncode == 1 and message in r.stderr, r.stderr
     assert not list((tmp_path / "rs").rglob("manifest.tsv"))
+
+
+def test_rust_writer_refuses_what_docling_core_repairs(setup):
+    """docling-core quietly rewrites some documents as it reads them; the Rust writer refuses them with a reason
+    instead of writing different Markdown, and Python still adds them."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument
+
+    tmp_path, env = setup
+    d = DoclingDocument(name="x")
+    d.add_heading(text="H")
+    d.add_list_item(text="loose", parent=d.add_list_group())
+    d.add_text(label=DocItemLabel.TEXT, text="a ", parent=d.add_inline_group())
+    picture = d.add_picture()
+    base = d.export_to_dict()
+    loose = json.loads(json.dumps(base))
+    group = loose["groups"][0]["self_ref"]
+    item = next(t for t in loose["texts"] if t["label"] == "list_item")
+    item["parent"] = {"$ref": "#/body"}
+    loose["groups"][0]["children"] = []
+    loose["body"]["children"] = [c for c in loose["body"]["children"] if c["$ref"] != group] + \
+        [{"$ref": item["self_ref"]}]
+    loose["groups"].pop(0)  # keep the references sound
+    for g in loose["groups"]:
+        g["self_ref"] = "#/groups/0"
+        for c in g["children"]:
+            next(t for t in loose["texts"] if t["self_ref"] == c["$ref"])["parent"] = {"$ref": "#/groups/0"}
+    loose["body"]["children"] = [{"$ref": "#/groups/0"} if c["$ref"] == "#/groups/1" else c
+                                 for c in loose["body"]["children"]]
+    annotated = json.loads(json.dumps(base))
+    annotated["pictures"][0]["annotations"] = [{"kind": "description", "text": "d", "provenance": "p"}]
+    old = json.loads(json.dumps(base))
+    old["version"] = "1.10.0"
+    assert picture.self_ref == "#/pictures/0"
+    cases = {"loose.html": (loose, "is not in a list"), "annotated.html": (annotated, "has annotations"),
+             "old.html": (old, "uses schema 1.10.0")}
+    files = write(tmp_path / "in", {name: json.dumps(doc) for name, (doc, _) in cases.items()})
+    for name, (_, message) in cases.items():
+        r = add(tmp_path, env, "rs", [str(files / name), *ARGS, "--version", "1"])
+        assert r.returncode == 1 and message in r.stderr and 'writer = "python"' in r.stderr, (name, r.stderr)
+        r = add(tmp_path, env, "py", [str(files / name), *ARGS, "--version", "1"])
+        assert r.returncode == 0, (name, r.stderr)
 
 
 def test_image_links_in_code_match(setup):

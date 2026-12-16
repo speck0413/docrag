@@ -230,6 +230,9 @@ enum Cmd {
         /// Version folders inside it (category/vendor/tool/version); all of them when none is given
         folders: Vec<String>,
     },
+    /// Check DoclingDocument JSON files as the Rust writer checks docmill's output, one JSON line per file (tests)
+    #[command(hide = true, name = "check-docling")]
+    CheckDocling { files: Vec<PathBuf> },
     /// Write docrag's Markdown and figures for one DoclingDocument JSON (the writer calls this with exporter = "rust")
     #[command(hide = true, name = "export-md")]
     ExportMd {
@@ -595,6 +598,10 @@ fn main() {
         }
         return;
     }
+    if let Cmd::CheckDocling { files } = &cli.cmd {
+        print!("{}", export::schema::check_files(files));
+        return;
+    }
     if let Cmd::Sync(cmd) = cli.cmd {
         std::process::exit(sync::run(cmd, cli.config.as_deref()));
     }
@@ -939,7 +946,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) | Cmd::WriterAdd(_) => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::CheckDocling { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) | Cmd::WriterAdd(_) => unreachable!("handled before configuration"),
             Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());

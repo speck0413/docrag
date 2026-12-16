@@ -123,10 +123,12 @@ fn docmill(src: &Path, binary: &str) -> Result<Value, String> {
 /// `ingest.convert_document` with `converter = "docmill"`: Markdown text and the manifest's `docling_version`.
 /// Figures go to `stage/<stem>_assets/`.
 pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str) -> Result<(String, String), String> {
-    let doc = docmill(src, docmill_binary)?;
+    let mut doc = docmill(src, docmill_binary)?;
     let version = schema_version(&doc)?;
     // docling-core validates the document as Python loads it, before the PDF check.
+    export::schema::validate(&mut doc)?;
     export::check::document(&doc)?;
+    export::check::repaired(&doc)?;
     let pdf = super::plan::ext_lower(&src.to_string_lossy()) == "pdf";
     if pdf && doc["pages"].as_object().is_none_or(|p| p.is_empty()) {
         return Err("docmill returned no PDF pages. Check for encryption or damage and retry.".into());

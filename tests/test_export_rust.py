@@ -357,3 +357,225 @@ def test_item_meta_is_written_as_python_writes_it(tmp_path):
     del paged["groups"][0]["meta"], paged["body"]["meta"]
     py, rs = export_both(tmp_path, paged)
     assert rs == py and "<!-- page: 1 -->" in py and "code summary" in py
+
+
+def every_item_type() -> dict:
+    """A document holding every item type docling-core 2.110 knows, with most optional fields set."""
+    from docling_core.types.doc import (BoundingBox, CodeLanguageLabel, DocItemLabel, DoclingDocument, Formatting,
+                                        GraphCell, GraphCellLabel, GraphData, GraphLink, GraphLinkLabel, ImageRef,
+                                        ProvenanceItem, Size, TableCell, TableData)
+    from docling_core.types.doc.common.reference import MediaRef
+    from docling_core.types.doc.common.source import TrackSource
+    from docling_core.types.doc.document import DocumentOrigin, RichTableCell
+    from PIL import Image
+
+    def prov(p=1):
+        return ProvenanceItem(page_no=p, charspan=(0, 3), bbox=BoundingBox(l=0, t=10, r=50, b=0))
+
+    image = ImageRef.from_pil(Image.new("RGB", (2, 2), (9, 9, 9)), dpi=72)
+    d = DoclingDocument(name="all", origin=DocumentOrigin(mimetype="application/pdf", binary_hash=123,
+                                                          filename="all.pdf", uri="https://example.com/all.pdf"))
+    d.add_page(page_no=1, size=Size(width=100, height=100), image=image)
+    d.add_title(text="Title", prov=prov())
+    d.add_heading(text="Heading", level=2, prov=prov())
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="Bold", prov=prov(), formatting=Formatting(bold=True),
+               hyperlink="https://example.com/x")
+    items = d.add_list_group()
+    d.add_list_item(text="first", enumerated=True, marker="1.", parent=items, prov=prov())
+    d.add_code(text="x = 1", code_language=CodeLanguageLabel.PYTHON, prov=prov(), caption=d.add_text(label=DocItemLabel.CAPTION,
+                                                                                     text="Listing"))
+    d.add_formula(text="E=mc^2", prov=prov())
+    run = d.add_inline_group()
+    d.add_text(label=DocItemLabel.TEXT, text="a ", parent=run)
+    d.add_text(label=DocItemLabel.TEXT, text="b", parent=run)
+    d.add_picture(image=image, prov=prov(), caption=d.add_text(label=DocItemLabel.CAPTION, text="Figure"))
+    table = d.add_table(data=TableData(num_rows=1, num_cols=2, table_cells=[TableCell(
+        text="cell", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=1,
+        column_header=True)]), prov=prov())
+    rich = d.add_group(parent=table)
+    d.add_text(label=DocItemLabel.TEXT, text="rich", parent=rich)
+    d.add_table_cell(table, RichTableCell(text="rich", ref=rich.get_ref(), start_row_offset_idx=0, end_row_offset_idx=1,
+                                          start_col_offset_idx=1, end_col_offset_idx=2))
+    graph = GraphData(cells=[GraphCell(label=GraphCellLabel.KEY, cell_id=0, text="k", orig="k"),
+                             GraphCell(label=GraphCellLabel.VALUE, cell_id=1, text="v", orig="v")],
+                      links=[GraphLink(label=GraphLinkLabel.TO_VALUE, source_cell_id=0, target_cell_id=1)])
+    d.add_key_values(graph=graph, prov=prov())
+    d.add_form(graph=graph, prov=prov())
+    region = d.add_field_region(prov=prov())
+    field = d.add_field_item(parent=region)
+    d.add_field_key(text="Name", parent=field)
+    d.add_field_value(text="Ada", parent=field)
+    d.add_field_heading(text="Section A", parent=region)
+    track = d.add_track(prov=prov(), audio=MediaRef(mimetype="audio/mpeg", uri="talk.mp3"))
+    d.add_text(label=DocItemLabel.TEXT, text="cue", parent=track, source=TrackSource(start_time=0.0, end_time=1.5,
+                                                                                     voice="Ada"))
+    doc = d.export_to_dict()
+    texts = {t["text"]: t for t in doc["texts"]}
+    texts["Bold"]["meta"] = {"summary": {"text": "s", "confidence": 0.5}, "keywords": {"values": ["a", "b"]},
+                             "acme__note": "n"}
+    doc["tables"][0]["meta"] = {"description": {"text": "t"}}
+    doc["pictures"][0]["meta"] = {
+        "classification": {"predictions": [{"class_name": "chart", "confidence": 0.9}]}, "molecule": {"smi": "CCO"}}
+    return doc
+
+
+def walk(node, path=()):
+    """Every container in a JSON value, with its path."""
+    yield path, node
+    items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else []
+    for key, value in items:
+        yield from walk(value, path + (key,))
+
+
+def mutations(doc: dict):
+    """Each field of each object removed, set to null, set to a value of another type, set to text or numbers pydantic
+    converts, and an unknown field added: every required field, type and union docling-core declares that the
+    document reaches."""
+    import copy
+
+    others = {str: [7, ["x"]], int: ["x", 2.5, "3", 3.0, True, " 4 ", "5.0", None], float: ["x", "2.5", 1, False],
+              bool: ["maybe", "yes", 1, 0.0, "OFF", 2], list: [{}, "x"], dict: [[], "x"], type(None): [[], {}, "x"]}
+    for path, node in list(walk(doc)):
+        if isinstance(node, dict):
+            for key in list(node):
+                values = [None] + others[type(node[key])] if not isinstance(node[key], str) or len(node[key]) < 200 else [5]
+                for value in ["__delete__", *values]:
+                    changed = copy.deepcopy(doc)
+                    target = changed
+                    for p in path:
+                        target = target[p]
+                    if value == "__delete__":
+                        del target[key]
+                    else:
+                        target[key] = value
+                    yield f"{'/'.join(map(str, path + (key,)))} = {value!r}", changed
+            changed = copy.deepcopy(doc)
+            target = changed
+            for p in path:
+                target = target[p]
+            target["zz_extra"] = 1
+            yield f"{'/'.join(map(str, path))} + zz_extra", changed
+
+
+def test_docling_core_schema_is_current():
+    """rust/src/export/docling_core.json is what scripts/docling_core_schema.py writes for the installed docling-core."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import docling_core_schema
+
+    stored = json.loads((REPO / "rust/src/export/docling_core.json").read_text(encoding="utf-8"))
+    current = json.loads(json.dumps(docling_core_schema.asset()))
+    if sys.version_info[:2] != (3, 13):  # the MIME types are Python 3.13's built-in table
+        for key in ("image_mimetypes", "origin_mimetypes"):
+            del stored[key], current[key]
+    assert stored == current, "Run scripts/docling_core_schema.py."
+
+
+def disagreements(tmp_path, cases) -> list[str]:
+    """The cases `docrag check-docling` and `DoclingDocument.model_validate` judge differently: one refuses and the
+    other does not, or the pydantic error type (else docling-core's message) differs."""
+    import copy
+    import warnings
+
+    from docling_core.types.doc import DoclingDocument
+
+    files, expected = [], {}
+    for i, (name, doc) in enumerate(cases):
+        path = tmp_path / f"{i}.json"
+        path.write_text(json.dumps(doc))
+        files.append(str(path))
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                DoclingDocument.model_validate(copy.deepcopy(doc))
+            expected[str(path)] = (name, None)
+        except Exception as exc:  # a ValidationError, or what a docling-core validator raises
+            expected[str(path)] = (name, " ".join(str(exc).split()) or type(exc).__name__)
+    out = subprocess.run([str(RUST), "check-docling", *files], capture_output=True, text=True, check=True).stdout
+    assert len(out.splitlines()) == len(cases)
+    wrong = []
+    for line in out.splitlines():
+        row = json.loads(line)
+        name, python = expected[row["file"]]
+        rust = row["error"]
+        if (python is None) != (rust is None):
+            wrong.append(f"{name}: python {python!r}, rust {rust!r}")
+        elif rust is not None:
+            kind = rust.rsplit("[type=", 1)[1].rstrip("]") if "[type=" in rust else None
+            reason = " ".join(rust.removeprefix("The document is not valid DoclingDocument JSON. ").split())
+            if (f"type={kind}" not in python) if kind else (reason not in python):
+                wrong.append(f"{name}: python {python!r}, rust {rust!r}")
+    return wrong
+
+
+def test_rust_refuses_what_docling_core_refuses(tmp_path):
+    """Every mutation of a document holding every item type is refused by the Rust check exactly when
+    `DoclingDocument.model_validate` refuses it, with the same pydantic error type."""
+    base = every_item_type()
+    cases = [("unchanged", base), *mutations(base)]
+    assert len(cases) > 2000
+    wrong = disagreements(tmp_path, cases)
+    assert not wrong, "\n".join(wrong[:40]) + f"\n... {len(wrong)} in all"
+
+
+def changed(doc: dict, path: str, value) -> dict:
+    """A copy of `doc` with the value at a dotted path replaced (`...` deletes it)."""
+    import copy
+
+    doc = copy.deepcopy(doc)
+    *parents, last = path.split(".")
+    target = doc
+    for p in parents:
+        target = target[int(p) if isinstance(target, list) else p]
+    last = int(last) if isinstance(target, list) else last
+    if value is ...:
+        del target[last]
+    else:
+        target[last] = value
+    return doc
+
+
+@pytest.mark.parametrize("path, value", [
+    # `DocumentOrigin.parse_hex_string` and the MIME checks.
+    ("origin.binary_hash", "abc123"), ("origin.binary_hash", "0x" + "f" * 64), ("origin.binary_hash", "xyz"),
+    ("origin.mimetype", "text/markdown"), ("origin.mimetype", "application/x-nothing"),
+    ("pictures.0.image.mimetype", "image/jpeg"), ("pictures.0.image.mimetype", "image/x-nothing"),
+    ("tracks.0.audio.mimetype", "video/mp4"), ("tracks.0.audio.uri", "data:audio/mpeg;base64,AA=="),
+    ("tracks.0.audio.mimetype", "audio/x-nothing"), ("tracks.0.video", {"mimetype": "audio/mpeg", "uri": "a.mp3"}),
+    ("tracks.0.video", {"mimetype": "video/mp4", "uri": "a.mp4"}),
+    # `TrackSource.check_times`, `GraphData.validate_links`, table cell offsets and text.
+    ("texts.14.source.0.end_time", None), ("texts.14.source.0.end_time", -1.0),
+    ("key_value_items.0.graph.links.0.target_cell_id", 9), ("form_items.0.graph.links.0.source_cell_id", 9),
+    ("tables.0.data.table_cells.0.end_row_offset_idx", -1), ("tables.0.data.table_cells.0.text", ...),
+    # Meta: custom names, unique keyword lists.
+    ("texts.2.meta.plain", 1), ("texts.2.meta.ns__", 1), ("texts.2.meta.keywords.values", ["a", "a"]),
+    ("texts.2.meta.keywords.values", []), ("texts.2.meta.summary.acme__x", 1),
+    ("texts.2.meta.summary.plain", 1), ("pictures.0.meta.classification.predictions", []),
+    # Labels, versions, numbers given as text.
+    ("groups.0.label", "ordered_list"), ("version", "1.12.0"), ("version", "1.14.0"), ("version", "2.0.0"),
+    ("version", "1.x"), ("pages.1.page_no", "1"), ("pages.01", "moved"), ("pages.01", "copied"),
+    ("pages.x", "copied"),
+])
+def test_rust_checks_what_docling_core_validators_check(tmp_path, path, value):
+    """The checks docling-core makes in code rather than in its schema agree with Python's."""
+    doc = every_item_type()
+    if path.startswith("pages.") and value in ("moved", "copied"):
+        doc["pages"][path.split(".")[1]] = doc["pages"]["1"] if value == "copied" else doc["pages"].pop("1")
+    else:
+        doc = changed(doc, path, value)
+    wrong = disagreements(tmp_path, [(f"{path} = {value!r}", doc)])
+    assert not wrong, wrong[0]
+
+
+def test_rust_checks_field_items_and_table_cell_text(tmp_path):
+    """A field item with two keys is refused, and a table cell without text takes its bbox token, as in Python."""
+    doc = every_item_type()
+    key = next(t for t in doc["texts"] if t["label"] == "field_key")
+    second = dict(key, self_ref=f"#/texts/{len(doc['texts'])}", text="Again", orig="Again")
+    doc["texts"].append(second)
+    doc["field_items"][0]["children"].append({"$ref": second["self_ref"]})
+    cell = changed(every_item_type(), "tables.0.data.table_cells.0.text", ...)
+    cell["tables"][0]["data"]["table_cells"][0]["bbox"] = {"l": 0, "t": 0, "r": 1, "b": 1, "token": "tok"}
+    bad = changed(every_item_type(), "tables.0.data.table_cells.0.text", ...)
+    bad["tables"][0]["data"]["table_cells"][0]["bbox"] = {"l": 0, "t": 0, "r": 1, "b": 1, "token": 5}
+    wrong = disagreements(tmp_path, [("two keys", doc), ("bbox token", cell), ("token not text", bad)])
+    assert not wrong, wrong

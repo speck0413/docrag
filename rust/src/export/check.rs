@@ -250,7 +250,56 @@ pub fn document(doc: &V) -> Result<(), String> {
         return Err(format!("Document tables declare {cells} cells in total, exceeding the limit of {MAX_TABLE_CELLS}"));
     }
     tree(doc, &doc["body"], false)?;
-    tree(doc, &doc["furniture"], false)
+    tree(doc, &doc["furniture"], false)?;
+    // `_validate_field_items`: a field item has at most one key.
+    for item in array(&doc["field_items"]) {
+        let mut keys = 0;
+        for r in array(&item["children"]) {
+            keys += usize::from(resolve(doc, string(&r["$ref"]))?.item("label")?["label"] == "field_key");
+        }
+        if keys > 1 {
+            return Err(format!("Field item {} has {keys} keys, at most one is allowed", string(&item["self_ref"])));
+        }
+    }
+    Ok(())
+}
+
+/// What docling-core repairs when it reads a document, which the Rust writer does not copy: it refuses such a
+/// document instead of writing it differently. A list item outside a list is moved into a new one
+/// (`validate_misplaced_list_items`), `annotations` move into `meta`, and documents older than schema 1.11 get
+/// spaces between inline runs (1.0.0: page headers and footers move to the furniture).
+pub fn repaired(doc: &V) -> Result<(), String> {
+    let refuse = |what: String| Err(format!("{what} Add it with writer = \"python\" in docrag.toml."));
+    let mut stack: Vec<&V> = vec![&doc["body"]];
+    while let Some(node) = stack.pop() {
+        for r in array(&node["children"]) {
+            if let Ok(Obj::Item(child, _)) = resolve(doc, string(&r["$ref"])) {
+                stack.push(child);
+            }
+        }
+        if node["label"] == "list_item" && string(&node["self_ref"]).starts_with("#/texts/") {
+            let up = parent(doc, node).ok().and_then(|p| p.item("label").ok());
+            if !up.is_some_and(|p| string(&p["self_ref"]).starts_with("#/groups/") && matches!(string(&p["label"]), "list" | "ordered_list")) {
+                return refuse(format!("List item {} is not in a list. docling-core moves it into one, which the Rust \
+                                       writer does not do yet.", string(&node["self_ref"])));
+            }
+        }
+    }
+    for item in array(&doc["pictures"]).iter().chain(array(&doc["tables"])) {
+        if !array(&item["annotations"]).is_empty() {
+            return refuse(format!("{} has annotations, which docling-core moves into meta and the Rust writer does \
+                                   not yet.", string(&item["self_ref"])));
+        }
+    }
+    let version = string(&doc["version"]);
+    let minor = version.split('.').nth(1).and_then(|m| m.parse::<u64>().ok()).unwrap_or(u64::MAX);
+    let legacy = minor < 11 && array(&doc["groups"]).iter().any(|g| g["label"] == "inline")
+        || version == "1.0.0" && array(&doc["texts"]).iter().any(|t| matches!(string(&t["label"]), "page_header" | "page_footer"));
+    if legacy {
+        return refuse(format!("The document uses schema {version}, which docling-core updates as it reads it and the \
+                               Rust writer does not."));
+    }
+    Ok(())
 }
 
 /// The captions docling-core's Markdown export resolves before it writes anything (`_satellite_descendants`):

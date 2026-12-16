@@ -8,6 +8,7 @@
 //! Not here: the `text in figure, from the PDF` words (they need pdfium, so the caller passes them in) and
 //! machine captions (`--caption-url`), which stay with the Python exporter.
 pub mod check;
+pub mod schema;
 pub mod serialize;
 
 use base64::Engine as _;
@@ -346,8 +347,12 @@ pub fn placeholder() -> String {
 /// `docrag export-md GRAPH --stage DIR --name NAME --out FILE [--figure-text JSON] [--ocr-words]`.
 pub fn run(graph: &Path, stage: &Path, md_name: &str, out: &Path, figure_text: Option<&Path>, ocr_words: bool) -> Result<(), String> {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("Cannot read {}: {e}", p.display()));
-    let doc: V = serde_json::from_slice(&read(graph)?)
+    let mut doc: V = serde_json::from_slice(&read(graph)?)
         .map_err(|e| format!("{} is not valid JSON ({e}). Pass DoclingDocument JSON.", graph.display()))?;
+    if doc["schema_name"] != "DoclingDocument" || !doc["body"].is_object() {
+        return Err("The input is not DoclingDocument JSON. Pass a file saved by Docling or docmill.".into());
+    }
+    schema::validate(&mut doc)?;
     let figure_text: HashMap<String, String> = match figure_text {
         Some(p) => serde_json::from_slice(&read(p)?).map_err(|e| {
             format!("{} is not a JSON object of picture references to text ({e}).", p.display())
