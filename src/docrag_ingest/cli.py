@@ -224,6 +224,40 @@ class _StrictTarInfo(tarfile.TarInfo):
         except (tarfile.InvalidHeaderError, tarfile.TruncatedHeaderError, tarfile.EmptyHeaderError) as exc:
             raise tarfile.ReadError("Invalid or missing TAR header.") from exc
 
+    # tarfile buffers a GNU long name or PAX header whole and recurses into the header after it, before the member
+    # limits see a member: bound both (the Rust writer checks the same).
+    def _proc_gnulong(self, archive):
+        return self._proc_metadata(super()._proc_gnulong, archive)
+
+    def _proc_pax(self, archive):
+        result = self._proc_metadata(super()._proc_pax, archive)
+        if self.type == tarfile.XGLTYPE and sum(
+                len(k.encode("utf-8", "surrogateescape")) + len(v.encode("utf-8", "surrogateescape"))
+                for k, v in archive.pax_headers.items()) > _MAX_TAR_METADATA:
+            raise tarfile.ReadError(f"TAR global PAX headers are limited to {_MAX_TAR_METADATA >> 20} MiB in all. "
+                                    "Repack the archive and retry.")
+        return result
+
+    def _proc_metadata(self, proc, archive):
+        if self.size > _MAX_TAR_METADATA:
+            raise tarfile.ReadError(f"TAR long names and PAX headers are limited to {_MAX_TAR_METADATA >> 20} MiB "
+                                    "each. Repack the archive and retry.")
+        depth = getattr(archive, "_docrag_chain", 0)
+        if depth >= _MAX_TAR_CHAIN:
+            raise tarfile.ReadError(f"More than {_MAX_TAR_CHAIN} TAR long-name or PAX headers precede one member. "
+                                    "Repack the archive and retry.")
+        archive._docrag_chain = depth + 1
+        try:
+            return proc(archive)
+        finally:
+            archive._docrag_chain = depth
+
+
+# The largest GNU long-name or PAX header and the most global PAX data kept, and the most such headers before one
+# member (MAX_TAR_METADATA and MAX_TAR_CHAIN in rust/src/writer/unpack.rs).
+_MAX_TAR_METADATA = 1 << 20
+_MAX_TAR_CHAIN = 32
+
 
 class _ZstdReader:
     """stream_reader accepts truncated frames. Check each frame's EOF explicitly."""

@@ -909,6 +909,17 @@ impl From<io::Error> for HeaderErr {
     }
 }
 
+/// The largest GNU long-name or PAX header, and the most global PAX data kept (`_MAX_TAR_METADATA` in cli.py).
+const MAX_TAR_METADATA: i128 = 1 << 20;
+/// The most long-name and PAX headers before one member (`_MAX_TAR_CHAIN` in cli.py).
+const MAX_TAR_CHAIN: usize = 32;
+
+/// A long-name or PAX header read, waiting for the member it applies to.
+enum Chained {
+    Long(Vec<u8>),
+    Pax(Records),
+}
+
 fn read_error(msg: &str) -> Fail {
     Fail::Archive(msg.to_owned())
 }
@@ -1067,13 +1078,44 @@ impl Tar {
         }
     }
 
-    /// `TarInfo._fromtarfile`.
+    /// `TarInfo._fromtarfile` with `_proc_member`: a member and the GNU long-name and PAX headers before it.
+    ///
+    /// Python recurses from each such header into the next one; this reads the chain in a loop, then applies the
+    /// headers innermost first, as the recursion unwinds. An error past the first header of a chain is a
+    /// ReadError, as Python's SubsequentHeaderError becomes one. Each header is at most `MAX_TAR_METADATA` bytes
+    /// and a chain at most `MAX_TAR_CHAIN` long, checked before anything is buffered (docrag-ingest does the same).
     fn read_header(&mut self, dircheck: bool) -> Result<Member, HeaderErr> {
-        let buf = self.read_up_to(BLOCK)?;
-        let header_at = self.pos - buf.len() as u64;
-        let mut m = self.parse_block(&buf, dircheck)?;
-        m.offset = header_at;
-        self.process(m)
+        let subsequent = |depth: usize, e: HeaderErr| match e {
+            HeaderErr::Eof if depth > 0 => HeaderErr::Fail(read_error("end of file header")),
+            HeaderErr::Invalid(msg) if depth > 0 => HeaderErr::Fail(read_error(msg)),
+            e => e,
+        };
+        let mut chain: Vec<(Member, Chained)> = Vec::new();
+        let mut m = loop {
+            let depth = chain.len();
+            let buf = self.read_up_to(BLOCK)?;
+            let header_at = self.pos - buf.len() as u64;
+            let mut m = self.parse_block(&buf, dircheck && depth == 0).map_err(|e| subsequent(depth, e))?;
+            m.offset = header_at;
+            if !matches!(m.typ, b'L' | b'K' | b'x' | b'g' | b'X') {
+                break self.member(m).map_err(|e| subsequent(depth, e))?;
+            }
+            if m.size > MAX_TAR_METADATA {
+                return Err(read_error(&format!("TAR long names and PAX headers are limited to {} MiB each. Repack \
+                                                the archive and retry.", MAX_TAR_METADATA >> 20)).into());
+            }
+            if depth >= MAX_TAR_CHAIN {
+                return Err(read_error(&format!("More than {MAX_TAR_CHAIN} TAR long-name or PAX headers precede one \
+                                                member. Repack the archive and retry.")).into());
+            }
+            let chained = self.metadata(&m).map_err(|e| subsequent(depth, e))?;
+            chain.push((m, chained));
+        };
+        while let Some((header, chained)) = chain.pop() {
+            let depth = chain.len();
+            m = self.apply(header, chained, m).map_err(|e| subsequent(depth, e))?;
+        }
+        Ok(m)
     }
 
     /// `TarInfo._frombuf`, strict: a damaged or missing header is an error, never an early end.
@@ -1116,37 +1158,45 @@ impl Tar {
         Ok(Member { name, size, typ, offset: 0 })
     }
 
-    /// `TarInfo._proc_member`.
-    fn process(&mut self, mut m: Member) -> Result<Member, HeaderErr> {
-        match m.typ {
-            b'L' | b'K' => {
-                let buf = self.read_up_to(block(m.size)?)?;
-                let mut next = self.subsequent()?;
-                next.offset = m.offset;
-                if m.typ == b'L' {
+    /// `_proc_gnulong` and `_proc_pax` before they read the next header: the header's data.
+    fn metadata(&mut self, m: &Member) -> Result<Chained, HeaderErr> {
+        let buf = self.read_up_to(block(m.size)?)?;
+        if matches!(m.typ, b'L' | b'K') {
+            return Ok(Chained::Long(buf));
+        }
+        let records = pax_records(&buf)?;
+        Ok(Chained::Pax(if m.typ == b'g' {
+            merge(&mut self.globals, records);
+            self.globals.clone()
+        } else {
+            let mut local = self.globals.clone();
+            merge(&mut local, records);
+            local
+        }))
+    }
+
+    /// `_proc_gnulong` and `_proc_pax` after the next header: `header` applied to the member it precedes.
+    fn apply(&mut self, header: Member, chained: Chained, mut next: Member) -> Result<Member, HeaderErr> {
+        match chained {
+            Chained::Long(buf) => {
+                next.offset = header.offset;
+                if header.typ == b'L' {
                     next.name = nts(&buf).to_vec();
                 }
                 if next.typ == DIRTYPE && next.name.ends_with(b"/") {
                     next.name.pop();
                 }
-                Ok(next)
             }
-            b'x' | b'g' | b'X' => {
-                let buf = self.read_up_to(block(m.size)?)?;
-                let records = pax_records(&buf)?;
-                let local = if m.typ == b'g' {
-                    merge(&mut self.globals, records);
-                    self.globals.clone()
-                } else {
-                    let mut local = self.globals.clone();
-                    merge(&mut local, records);
-                    local
-                };
-                let mut next = self.subsequent()?;
+            Chained::Pax(local) => {
                 if local.iter().any(|(k, _)| k.starts_with(b"GNU.sparse.")) {
                     return Err(sparse().into());
                 }
-                if m.typ != b'g' {
+                if header.typ == b'g' {
+                    if self.globals.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() as i128 > MAX_TAR_METADATA {
+                        return Err(read_error(&format!("TAR global PAX headers are limited to {} MiB in all. \
+                                                        Repack the archive and retry.", MAX_TAR_METADATA >> 20)).into());
+                    }
+                } else {
                     apply_pax(&mut next, &local)?;
                     if let Some((_, size)) = local.iter().find(|(k, _)| k == b"size") {
                         let mut offset = next.offset + BLOCK;
@@ -1155,33 +1205,26 @@ impl Tar {
                         }
                         self.offset = offset;
                     }
-                    next.offset = m.offset;
+                    next.offset = header.offset;
                 }
-                Ok(next)
-            }
-            _ => {
-                let mut offset = self.pos;
-                if m.skips_data() {
-                    offset += block(m.size)?;
-                }
-                self.offset = offset;
-                let globals = self.globals.clone();
-                apply_pax(&mut m, &globals)?;
-                if m.typ == DIRTYPE {
-                    rstrip_slashes(&mut m.name);
-                }
-                Ok(m)
             }
         }
+        Ok(next)
     }
 
-    /// A header that must follow a GNU long name or PAX header (SubsequentHeaderError becomes a ReadError).
-    fn subsequent(&mut self) -> Result<Member, HeaderErr> {
-        match self.read_header(false) {
-            Err(HeaderErr::Eof) => Err(read_error("end of file header").into()),
-            Err(HeaderErr::Invalid(msg)) => Err(read_error(msg).into()),
-            other => other,
+    /// `_proc_builtin`: a member that is not a long-name or PAX header.
+    fn member(&mut self, mut m: Member) -> Result<Member, HeaderErr> {
+        let mut offset = self.pos;
+        if m.skips_data() {
+            offset += block(m.size)?;
         }
+        self.offset = offset;
+        let globals = self.globals.clone();
+        apply_pax(&mut m, &globals)?;
+        if m.typ == DIRTYPE {
+            rstrip_slashes(&mut m.name);
+        }
+        Ok(m)
     }
 
     /// A member's data (`extractfile`).

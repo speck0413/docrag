@@ -364,6 +364,48 @@ def test_tar_pax_path_and_size_override(tmp_path, monkeypatch):
     assert got["files"] == ["after.md", "renamed/by/pax.md"]
 
 
+def raw_header(typ: bytes, data: bytes = b"", size: int | None = None, name: str = "././@LongLink") -> bytes:
+    """One TAR header block of type `typ` declaring `size` (default: the data's), then the data, padded."""
+    info = tarfile.TarInfo(name)
+    info.size = len(data) if size is None else size
+    block = bytearray(info.tobuf(tarfile.USTAR_FORMAT))
+    block[156:157] = typ
+    block[148:156] = b"%06o\0 " % (sum(block[:148]) + 256 + sum(block[156:]))
+    return bytes(block) + data + bytes(-len(data) % 512)
+
+
+def pax_record(key: str, value: str) -> bytes:
+    body = f" {key}={value}\n".encode()
+    n = len(body) + 1
+    while len(str(n)) + len(body) != n:
+        n += 1
+    return str(n).encode() + body
+
+
+@pytest.mark.parametrize("case", ["long-name", "pax", "chain", "globals", "chain-at-limit"])
+def test_tar_metadata_is_bounded_before_buffering(tmp_path, monkeypatch, case):
+    """GNU long names and PAX headers are bounded in size and count before either writer buffers them, and a chain
+    of them is read without recursion."""
+    member = tar_bytes([("a.md", b"text")], tarfile.USTAR_FORMAT)[:1024]
+    if case == "long-name":  # declares 2 MiB and holds nothing: refused before the read
+        raw = raw_header(b"L", size=2 << 20)
+    elif case == "pax":
+        raw = raw_header(b"x", size=(1 << 20) + 1)
+    elif case.startswith("chain"):
+        raw = raw_header(b"L", b"long/name.md\0") * (32 if case == "chain-at-limit" else 33) + member
+    else:  # global headers adding up past 1 MiB, each well under it
+        raw = b"".join(raw_header(b"g", pax_record(f"docrag.k{i}", "v" * 600_000)) + member for i in range(2))
+    got = same(tmp_path, monkeypatch, write_tar(tmp_path / "meta.tar.gz", raw + bytes(1024)))
+    expected = {"long-name": "TAR long names and PAX headers are limited to 1 MiB each.",
+                "pax": "TAR long names and PAX headers are limited to 1 MiB each.",
+                "chain": "More than 32 TAR long-name or PAX headers precede one member.",
+                "globals": "TAR global PAX headers are limited to 1 MiB in all."}
+    if case == "chain-at-limit":
+        assert got["files"] == ["long/name.md"]
+    else:
+        assert expected[case] in got["error"] and "Repack the archive and retry." in got["error"], got
+
+
 @pytest.mark.parametrize("name", ["../evil.md", "/abs.md", "C:/abs.md", "a/../../evil.md"])
 def test_tar_slip(tmp_path, monkeypatch, name):
     got = same(tmp_path, monkeypatch, write_tar(tmp_path / "slip.tar.zst", tar_bytes([("ok.md", b"1"), (name, b"2")])))
