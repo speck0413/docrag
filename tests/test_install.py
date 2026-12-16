@@ -1,4 +1,5 @@
 """install.sh: a server installed into a folder the user owns, with root steps written out for IT."""
+import json
 import os
 import shutil
 import subprocess
@@ -899,3 +900,203 @@ def test_nothing_is_settled_before_the_record_is_trusted_and_the_service_stopped
 
     r = run(b, [str(folder)], {**path_env, "FAKE_PIP_FAIL": "1"})  # once stopped, the old writer comes back
     assert "An earlier install stopped part-way" in r.stdout and not (folder / ".upgrade").exists()
+
+
+# --- --no-python: the Rust writer in docrag itself, without Python, uv or pip ------------------------------------
+
+def no_python_bundle(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
+    """A bundle without the Python wheel (as release.yml's no-python variant), and a PATH on which every Python,
+    pip or uv logs that it ran and fails, so a test can show the install and the writer never use one."""
+    b = bundle(tmp_path)
+    shutil.rmtree(b / "python")
+    traps = tmp_path / "python-traps"
+    traps.mkdir()
+    log = tmp_path / "python-ran.log"
+    for name in ("python", "python3", "python3.11", "python3.12", "python3.13", "pip", "pip3", "uv", "uvx"):
+        (traps / name).write_text(f'#!/bin/sh\necho "$0 $*" >> "{log}"\nexit 97\n')
+        (traps / name).chmod(0o755)
+    return b, {"PATH": f"{traps}{os.pathsep}{os.environ['PATH']}"}, log
+
+
+def fake_docmill(tmp_path: Path, text: str = "UVLO_THRESHOLD 2.7 V") -> Path:
+    """A docmill stand-in (a shell script, no Python) that writes one fixed DoclingDocument for any input."""
+    from docling_core.types.doc import DoclingDocument
+
+    doc = DoclingDocument(name="note")
+    doc.add_text(label="text", text=text)
+    fixture = tmp_path / "docmill-output.json"
+    fixture.write_text(json.dumps(doc.export_to_dict()))  # as docmill writes it: field aliases such as $ref
+    exe = tmp_path / "docmill-bin" / "docmill"
+    exe.parent.mkdir(exist_ok=True)
+    exe.write_text(f'#!/bin/sh\nfor a; do out=$a; done\nname=$(basename "$2")\ncp "{fixture}" "$out/${{name%.*}}.json"\n')
+    exe.chmod(0o755)
+    return exe
+
+
+def serve_once(folder: Path, port: int, env: dict[str, str]) -> None:
+    """Start the install's start.sh, check its health, and stop it."""
+    proc = subprocess.Popen([BASH, str(folder / "start.sh")], env=env, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(200):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/health", timeout=1) as h:
+                    assert h.status == 200 and b'"ok":true' in h.read()
+                return
+            except OSError:
+                assert proc.poll() is None, proc.stderr.read()
+                time.sleep(0.05)
+        pytest.fail("start.sh did not start the server")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def writer_add(folder: Path, source: Path, version: str, env: dict[str, str]) -> subprocess.CompletedProcess:
+    """The add command install.sh prints for a --no-python install, run as printed."""
+    return subprocess.run([BASH, "-c", f"(. {folder}/env.sh && docrag writer-add {source} --vendor acme --tool widget "
+                                       f"--version {version})"], env=env, capture_output=True, text=True, timeout=120)
+
+
+def test_no_python_install_serves_adds_and_upgrades_without_python(tmp_path: Path, env: dict[str, str]):
+    b, traps, ran = no_python_bundle(tmp_path)
+    docmill = fake_docmill(tmp_path)
+    env = {k: v for k, v in env.items() if k != "PYTHONPATH"} | traps
+    folder = tmp_path / "srv" / "docrag"
+    port = free_port()
+    r = run(b, ["--check", "--no-python", "--docmill", str(docmill), "--service", "system", "--port", str(port),
+                str(folder)], env)
+    assert r.returncode == 1 and "Nothing is missing" in r.stdout, r.stdout + r.stderr  # only IT's unit is left
+    assert "reading and writing with docmill, without Python" in r.stdout and "sudo tee /etc/systemd" in r.stdout
+    assert "pypi" not in r.stdout and "python3" not in r.stdout and not folder.exists()
+
+    r = run(b, ["--no-python", "--docmill", str(docmill), "--service", "system", "--port", str(port), str(folder)], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (folder / "venv").exists() and not (folder / "bin" / "docrag-ingest").exists()
+    config = (folder / "docrag.toml").read_text()
+    for line in ('writer = "rust"', 'exporter = "rust"', 'indexer = "rust"', 'converter = "docmill"',
+                 f'docmill_binary = "{docmill}"', "allow_upload = false"):
+        assert f"\n{line}" in config, config
+    assert "ingest_command" not in config
+    assert "mode=rust\n" in (folder / ".docrag-install").read_text()
+    store = folder / "store"
+    assert all((store / role / ".docrag-owner").is_file() for role in ("md", "raw", "archive"))
+    assert all((store / role).stat().st_mode & 0o007 == 0 for role in ("md", "raw", "archive"))
+    assert f"(. {folder}/env.sh && docrag writer-add manual.pdf" in r.stdout
+    request = (folder / "IT-REQUEST.txt").read_text()
+    assert "sudo tee /etc/systemd/system/docrag.service" in request and "Rust writer" in request
+
+    serve_once(folder, port, env)  # the service starts on the empty store the install made
+    note = tmp_path / "note.html"
+    note.write_text("<p>UVLO_THRESHOLD 2.7 V</p>")
+    added = writer_add(folder, note, "1", env)
+    assert added.returncode == 0, added.stderr
+
+    newer = b / "docrag"  # an upgrade from a newer bundle: same version, different file
+    newer.write_bytes(newer.read_bytes() + b"\0")
+    r = run(b, [str(folder)], env)  # a bare re-run keeps the mode and every choice
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("Kept your") == 3 and "without Python" in r.stdout
+    assert (folder / "bin" / "docrag").read_bytes() == newer.read_bytes()
+    assert not (folder / ".upgrade").exists() and not (folder / ".upgrade.done").exists()
+    assert writer_add(folder, note, "1.1", env).returncode == 0
+    grep = subprocess.run([BASH, "-c", f". {folder}/env.sh && docrag grep UVLO_THRESHOLD --all-versions"], env=env,
+                          capture_output=True, text=True)
+    assert grep.returncode == 0 and "acme/widget/v1/note.md" in grep.stdout and "acme/widget/v1.1/note.md" in grep.stdout, grep
+    serve_once(folder, port, env)
+    assert not ran.exists(), ran.read_text()  # no Python, pip or uv ran at any point
+
+
+def test_no_python_choices_are_checked_and_kept(tmp_path: Path, env: dict[str, str]):
+    b, traps, ran = no_python_bundle(tmp_path)
+    env = env | traps
+    docmill = fake_docmill(tmp_path)
+    folder = tmp_path / "docrag"
+    for args, message in ([["--no-python"], "this bundle has none. Pass your docmill executable with --docmill"],
+                          [["--no-python", "--reader-only"], "leave out one of them"],
+                          [["--no-python", "--docmill", str(tmp_path / "missing")], "is not an executable file"],
+                          [[], "no Python wheel"]):
+        r = run(b, [*args, "--service", "system", str(folder)], env)
+        assert r.returncode == 1 and message in r.stderr and not folder.exists(), r.stderr
+    assert "or pass --no-python" in r.stderr  # the Python-free bundle says how to use it
+
+    assert run(b, ["--no-python", "--docmill", str(docmill), "--service", "system", str(folder)], env).returncode == 0
+    for args, message in ((["--reader-only"], "installed with mode rust"),
+                          (["--allow-upload"], "installed with --allow-upload"),
+                          (["--port", "9000"], "installed with --port")):
+        r = run(b, [*args, str(folder)], env)
+        assert r.returncode == 1 and message in r.stderr, r.stderr
+    moved = tmp_path / "elsewhere" / "docmill"  # docmill moved: --docmill alone keeps the mode and says what to edit
+    moved.parent.mkdir()
+    shutil.copy(docmill, moved)
+    r = run(b, ["--docmill", str(moved), str(folder)], env)
+    assert r.returncode == 0, r.stderr
+    assert f"docmill is now {moved}" in r.stdout and f"docmill={moved}\n" in (folder / ".docrag-install").read_text()
+
+    reader = tmp_path / "reader"
+    assert run(b, ["--reader-only", "--service", "system", str(reader)], env).returncode == 0
+    r = run(b, ["--no-python", "--docmill", str(docmill), str(reader)], env)
+    assert r.returncode == 1 and "installed with mode reader" in r.stderr
+
+    record = folder / ".docrag-install"
+    record.write_text(record.read_text().replace(f"docmill={moved}", "docmill="))
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 1 and "is damaged (rust mode without a docmill path)" in r.stderr
+    assert not ran.exists(), ran.read_text()
+
+
+def test_no_python_installs_a_bundled_docmill_with_the_other_programs(tmp_path: Path, env: dict[str, str]):
+    b, traps, ran = no_python_bundle(tmp_path)
+    env = env | traps
+    shutil.copy(fake_docmill(tmp_path), b / "docmill")
+    folder = tmp_path / "docrag"
+    r = run(b, ["--no-python", "--service", "system", str(folder)], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (folder / "bin" / "docmill").read_bytes() == (b / "docmill").read_bytes()
+    assert f'docmill_binary = "{folder}/bin/docmill"' in (folder / "docrag.toml").read_text()
+    note = tmp_path / "note.html"
+    note.write_text("<p>x</p>")
+    added = writer_add(folder, note, "1", env)
+    assert added.returncode == 0, added.stderr
+
+    installed = (folder / "bin" / "docrag").read_bytes()
+    (b / "docmill").write_text((b / "docmill").read_text() + "# a newer docmill\n")
+    newer = b / "docrag"
+    newer.write_bytes(installed + b"\0")
+    (b / "docmill").chmod(0o111)  # executable but unreadable: copying it fails part-way through the upgrade
+    try:
+        r = run(b, [str(folder)], env)
+        assert r.returncode != 0 and "previous version is still in place" in r.stderr, r.stdout + r.stderr
+        assert (folder / "bin" / "docrag").read_bytes() == installed and not (folder / ".upgrade").exists()
+    finally:
+        (b / "docmill").chmod(0o755)
+    r = run(b, [str(folder)], env)  # the bundle's newer docmill comes with the upgrade
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (folder / "bin" / "docmill").read_text().endswith("# a newer docmill\n")
+    assert (folder / "bin" / "docrag").read_bytes() == newer.read_bytes()
+
+    (b / "docmill").unlink()  # a later bundle without docmill: say what to pass instead
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 1 and "this bundle has none" in r.stderr
+    assert not ran.exists(), ran.read_text()
+
+
+def test_no_python_upgrade_never_makes_a_store_over_a_missing_mount(tmp_path: Path, env: dict[str, str]):
+    b, traps, _ = no_python_bundle(tmp_path)
+    env = env | traps
+    folder = tmp_path / "docrag"
+    docmill = fake_docmill(tmp_path)
+    assert run(b, ["--no-python", "--docmill", str(docmill), "--service", "system", str(folder)], env).returncode == 0
+    store = folder / "store"
+    (store / "md").rename(tmp_path / "unmounted")
+    (store / "md").mkdir()
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 1 and "holds no docrag store. If the store's disk isn't mounted, mount it" in r.stdout
+    assert not list((store / "md").iterdir())
+    cmd = (f"mkdir -p '{folder}/store' && '{folder}/bin/docrag' writer-store init --md '{folder}/store/md' "
+           f"--raw '{folder}/store/raw' --archive '{folder}/store/archive'")
+    assert cmd in r.stdout
+    shutil.rmtree(store)  # a first install that stopped early: the printed command makes the store as printed
+    made = subprocess.run([BASH, "-c", cmd], capture_output=True, text=True, env=env)
+    assert made.returncode == 0, made.stderr
+    assert run(b, [str(folder)], env).returncode == 0

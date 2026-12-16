@@ -13,6 +13,9 @@ Each GitHub release has three bundles:
 
 Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, `constraints.txt`, docs, the plugin,
 `docrag.toml` and the license. Both Linux bundles also hold `install.sh`.
+Each also comes without Python, as `docrag-<ver>-<platform>-no-python` (0.5.0, experimental): the same files minus
+`python/` and `constraints.txt`, for a store written by the Rust writer in `docrag` itself; see
+[Without Python](#without-python-the-rust-writer-experimental).
 Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
@@ -143,6 +146,37 @@ as far as installing the programs also creates the empty store in `/data/docrag/
   `uv python install 3.13`, put it first on `PATH`, run install.sh, and keep that Python installed.
 
 The manual steps below do the same with root throughout.
+
+### Without Python: the Rust writer (experimental)
+
+`install.sh --no-python` installs a server whose writer is `docrag` itself: no Python, uv, pip, venv or
+downloads at install time. Use the `-no-python` bundle (the full bundle works too; its wheel is left unused).
+Everything else is as above: the same folder layout, service, permissions, `--check`, `IT-REQUEST.txt`,
+upgrades (all or nothing, refused while docrag runs) and failure reports, and IT never needs to install Python.
+
+```bash
+tar -xzf docrag-<ver>-linux-x86_64-glibc-no-python.tar.gz && cd docrag-<ver>-linux-x86_64-glibc-no-python
+./install.sh --check --no-python --docmill /opt/docmill/bin/docmill /data/docrag
+./install.sh --no-python --docmill /opt/docmill/bin/docmill /data/docrag
+```
+
+- **What it writes.** `docrag.toml` gets `writer = "rust"`, `exporter = "rust"`, `indexer = "rust"`,
+  `converter = "docmill"` and `docmill_binary`, and no `ingest_command`. The first run creates the empty store
+  with `docrag writer-store init`, so the service starts before the first document. Later runs never create a
+  store; if `store/md` is empty (an unmounted disk, or a first run that stopped early) they print the command.
+- **Converting.** The Rust writer converts with docmill only. Pass your executable with `--docmill`; a bundle
+  that carries `docmill` beside `docrag` installs it as `bin/docmill`, and `--docmill` may then be left out.
+  If docmill moves, re-run with `--docmill` and the new path and set `docmill_binary` to match, as above.
+- **Adding documents.** `(. /data/docrag/env.sh && docrag writer-add handbook.pdf --vendor acme --tool widget
+  --version 4)`: the same arguments, results and exit codes as `docrag-ingest add`. With `--allow-upload`,
+  uploads to the server publish the same way.
+- **Search** (glibc bundle): set `search = true`; each add then indexes its version folder in process, and
+  `bin/docrag index-build --md store/md` (from `/data/docrag`, after `. env.sh`) indexes documents already
+  there. The first index build downloads the small search model from huggingface.co into `cache/`.
+- **Limits.** The Rust writer is experimental in 0.5.0 and refuses, with a plain message, what it cannot do yet
+  (see [Experimental Rust exporter](#experimental-rust-exporter)). The mode is fixed per folder: a re-run
+  refuses to switch between `--no-python` and a Python writer; install into a new folder instead. A store written
+  by either writer can be read and written by the other.
 
 ### Rocky Linux 9 (and RHEL or Alma Linux 9)
 

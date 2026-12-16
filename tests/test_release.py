@@ -194,6 +194,26 @@ def test_bundle_gates_and_fixture():
         pdf.close()
 
 
+def test_every_platform_also_ships_a_bundle_without_python():
+    """The no-python variant: the same programs minus the wheel, smoke-tested with the Rust writer, installed with
+    install.sh --no-python on Linux with every Python trapped, and summed with the other bundles."""
+    steps = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]["bundle"]["steps"]
+    run = {step.get("name", ""): step.get("run", "") for step in steps}
+    assemble = run["Assemble one folder with everything"]
+    assert 'cp -r "$d" "$d-no-python"' in assemble
+    assert 'rm -r "$d-no-python/python" "$d-no-python/constraints.txt"' in assemble
+    assert 'for b in "$BUNDLE" "$BUNDLE_NOPY"' in next(r for n, r in run.items() if n.startswith("Compress"))
+    assert 'dist/"$BUNDLE".*' in run["Test the documented pip install from each extracted bundle"]
+    smoke = next(r for n, r in run.items() if n.startswith("Test each extracted bundle without Python"))
+    assert 'dist/"$BUNDLE_NOPY".*' in smoke and "scripts/smoke_bundle_rust.py" in smoke
+    install = next(r for n, r in run.items() if n.startswith("Install a server with install.sh --no-python"))
+    for needed in ("--no-python", "python-traps", '"${as[@]}" "${nopy[@]}" ./install.sh "$f"', "/v1/search", "add 1.1"):
+        assert needed in install
+    names = list(run)
+    assert names.index(next(n for n in names if n.startswith("Test each extracted bundle without Python"))) \
+        < names.index(next(n for n in names if n.startswith("Install a server with install.sh --no-python")))
+
+
 def test_production_guidance():
     deploy = (REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
     client = tomllib.loads(deploy.split("named `notes-upload.toml`")[1].split("```toml")[1].split("```")[0])
