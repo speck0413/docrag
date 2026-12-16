@@ -129,4 +129,9 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
   (`docrag correct`), published as a new version marked as a correction (who, when, why), keeping the original
   conversion and its page citations. A later new original warns that the previous version had corrections.
   Designed format-first in `docs/STORE_FORMAT.md`, Rust only. A browser editor comes later with the web UI.
+- **Weak-spot context for agents (0.5.1, with corrections):** the writer keeps the converter's confidence per page
+  and per element (Docling's confidence report: layout, OCR, parse and table scores and grade), plus known weak
+  constructs (scanned pages, complex tables, formulas, charts). Read tools expose it (a `stat` field, a command
+  listing low-confidence pages, and MCP guidance on what to double-check) without changing the Markdown, so an
+  agent can help a user review those spots and an admin can correct them (`docrag correct`).
 - Tabled for later: granite-docling v2 on extracted figures, and captions by default.
