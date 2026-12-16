@@ -490,7 +490,9 @@ def disagreements(tmp_path, cases) -> list[str]:
             expected[str(path)] = (name, None)
         except Exception as exc:  # a ValidationError, or what a docling-core validator raises
             expected[str(path)] = (name, " ".join(str(exc).split()) or type(exc).__name__)
-    out = subprocess.run([str(RUST), "check-docling", *files], capture_output=True, text=True, check=True).stdout
+    # In batches: Windows limits a command line to 32,767 characters.
+    out = "".join(subprocess.run([str(RUST), "check-docling", *files[i:i + 100]], capture_output=True, text=True,
+                                  check=True).stdout for i in range(0, len(files), 100))
     assert len(out.splitlines()) == len(cases)
     wrong = []
     for line in out.splitlines():
