@@ -461,8 +461,10 @@ impl Doc<'_> {
             Lock::acquire(&stage.join(".lock"), WRITER_WAIT)?
         };
         let mut docling_version = String::new();
-        let converted;
-        let body: &[u8] = if convert_body {
+        let converted: Vec<u8>;
+        let mut in_memory: &[u8];
+        let mut from_file;
+        let body: &mut dyn io::BufRead = if convert_body {
             stop::check()?;
             let (text, version) = convert::convert(self.snapshot, &stage, &md_name, &o.docmill)
                 .map_err(|reason| {
@@ -479,10 +481,12 @@ impl Doc<'_> {
             }
             docling_version = version;
             converted = text.into_bytes();
-            &converted
+            in_memory = &converted;
+            &mut in_memory
         } else {
-            converted = fs::read(self.snapshot)?;
-            &converted
+            // A text file is copied as it streams in, never held whole, as Python copies it.
+            from_file = io::BufReader::new(fs::File::open(self.snapshot)?);
+            &mut from_file
         };
         let staged = plan::stage_markdown(&stage.join(".doc"), body, self.rel, o.compress).map_err(|e| Error::Io(wfs::eio(e)))?;
         let mut row = Row {
@@ -644,6 +648,105 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
     Ok(Some((tmp, dest)))
 }
 
+/// ingest.py `_IMAGE`, an inline image link, in the `regex` crate's syntax. Python's possessive whitespace runs
+/// become plain ones (they match the same text here), and a space run inside a destination, which Python requires
+/// to be followed by a character that is neither space nor `)`, is written together with that character.
+const IMAGE_LINK: &str = concat!(
+    r#"!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*(?:<([^<>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]+(?:\\.|[^()\s\\]|"#,
+    r#"\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))"#,
+    r#"(?:\s+("(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*\)"#
+);
+/// ingest.py's reference-style image (`![alt][label]`), which Python reports and leaves as it is.
+const REFERENCE_IMAGE: &str = r"!\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*\]\[[^\]\n]*\]";
+
+/// `urlsplit(link).scheme` is set: letters, digits, `+`, `-` and `.` before a colon, starting with a letter.
+fn has_scheme(link: &str) -> bool {
+    link.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    })
+}
+
+/// ingest.py `_multiline_alts`: whether an inline image's alt text runs across a line break in one paragraph.
+fn multiline_alt(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut pos = 0;
+    while let Some(found) = memchr::memmem::find(&b[pos.min(b.len())..], b"![") {
+        let at = pos + found;
+        let (mut depth, mut i, mut crossed) = (1, at + 2, false);
+        while i < b.len() {
+            match b[i] {
+                b'\\' => i += 1,
+                b'\n' => {
+                    let rest = &b[i + 1..];
+                    let gap = rest.iter().take_while(|c| b" \t\r".contains(c)).count();
+                    if rest.get(gap).is_none_or(|&c| c == b'\n') {
+                        break;
+                    }
+                    crossed = true
+                }
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if crossed && b.get(i + 1) == Some(&b'(') {
+                            return true;
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        pos = i + 1;
+    }
+    false
+}
+
+/// ingest.py `_linked_images` for a Markdown file with no image the Rust writer imports. An image link in prose
+/// that points into the folder (one Python would import, or report as missing), a reference-style image and alt
+/// text across lines are refused; a link Python leaves alone is kept. Python reads the file whole only when it
+/// holds `![`, and so does this. Returns the warnings Python adds for links shown inside code.
+fn image_links(snapshot: &Path, src: &Path, rel: &str) -> Result<Vec<String>> {
+    let mut file = fs::File::open(snapshot)?;
+    let mut buf = vec![0u8; 65536];
+    let mut previous = 0u8;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        if previous == b'!' && buf[0] == b'[' || memchr::memmem::find(&buf[..n], b"![").is_some() {
+            break;
+        }
+        previous = buf[n - 1];
+    }
+    let text = String::from_utf8_lossy(&fs::read(snapshot)?).into_owned();
+    let cannot = || invalid(format!("{rel} links images, which the Rust writer cannot import yet. Add it with \
+                                     writer = \"python\" in docrag.toml."));
+    static RX: std::sync::OnceLock<[regex::Regex; 2]> = std::sync::OnceLock::new();
+    let [image, reference] =
+        RX.get_or_init(|| [regex::Regex::new(IMAGE_LINK).unwrap(), regex::Regex::new(REFERENCE_IMAGE).unwrap()]);
+    if reference.is_match(&text) || multiline_alt(&text) {
+        return cannot();
+    }
+    let code = store::code_mask(&text);
+    let name = src.file_name().unwrap_or_default().to_string_lossy();
+    let mut warnings = Vec::new();
+    for m in image.captures_iter(&text) {
+        let link = m.get(2).or(m.get(3)).map_or("", |l| l.as_str());
+        if code.get(m.get(0).map_or(0, |m| m.start())).copied().unwrap_or(false) {
+            if !has_scheme(link) && super::unpack::IMAGE_EXTS.contains(&plan::ext_lower(link).as_str()) {
+                warnings.push(format!("Left image link {link} in {name} unchanged because it is inside code."));
+            }
+        } else if !(has_scheme(link) || link.starts_with('/')) {
+            return cannot();
+        }
+    }
+    Ok(warnings)
+}
+
 /// `store.ingest_file` + `ingest.ingest_path` for one file: snapshot the source, check its name, publish it.
 fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts) -> Result<Value> {
     let snapshot_dir = crate::handoff::private_dir("docrag-source-")?;
@@ -663,10 +766,7 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts) -> Result<Value> 
         let kinds: Vec<&str> = store::INGEST_EXTS.iter().copied().chain(store::ARCHIVE_SUFFIXES).collect();
         return invalid(format!("{rel} has an unsupported file type. Choose one of {}.", kinds.join(", ")));
     }
-    if ext == "md" && memchr::memmem::find(&fs::read(&snapshot)?, b"![").is_some() {
-        return invalid(format!("{rel} links images, which the Rust writer cannot import yet. Add it with \
-                                writer = \"python\" in docrag.toml."));
-    }
+    let image_warnings = if ext == "md" { image_links(&snapshot, src, &rel)? } else { Vec::new() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
     super::validate_roots(roots)?;
     wfs::check_names(&roots.md, &format!("{}/{}", o.tool_rel(), store::norm_ver(&o.version)))?;
@@ -683,7 +783,18 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts) -> Result<Value> 
     let mut retry = o.clone();
     loop {
         match doc.ingest_once(&retry)? {
-            Once::Done(v) => return Ok(v),
+            // cli.py puts a Markdown file's image warnings on its own result.
+            Once::Done(mut v) => {
+                if !image_warnings.is_empty() {
+                    if !v["warnings"].is_array() {
+                        v["warnings"] = json!([]);
+                    }
+                    if let Some(all) = v["warnings"].as_array_mut() {
+                        all.extend(image_warnings.into_iter().map(Value::from));
+                    }
+                }
+                return Ok(v);
+            }
             // A concurrent publication is never an implicit format replacement.
             Once::NameChanged => {
                 retry.replace = false;

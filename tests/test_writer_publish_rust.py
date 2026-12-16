@@ -12,6 +12,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -350,6 +351,59 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
         r = add(tmp_path, env, "rs", [*args, *ARGS, "--version", "1"])
         assert r.returncode == 1 and message in r.stderr, r.stderr
     assert not list((tmp_path / "rs").rglob("manifest.tsv"))
+
+
+def test_image_links_in_code_match(setup):
+    """`![` shown in inline code or a code block, or an image Python leaves alone (a remote link, `![` that is no
+    link), is stored as Python stores it, with Python's warnings; a prose link into the folder, a reference-style
+    image and alt text across lines are refused."""
+    tmp_path, env = setup
+    docs = write(tmp_path / "docs", {
+        "inline.md": "# Syntax\n\nWrite `![alt](fig.png)` to show a figure, or `![x](https://e.com/a.png)`.\n",
+        "block.md": "# Block\n\n```markdown\n![one](a.png) and ![two](b.jpg \"t\")\n```\n\n    ![three](c.gif)\n",
+        "remote.md": "# Remote\n\n![logo](https://example.com/logo.png) and ![root](/abs.png); press ![ to start.\n",
+    })
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    assert r.returncode == 0, r.stderr
+    rows = {Path(row["path"]).name: row for row in json.loads(r.stdout)["results"]}
+    assert rows["inline.md.zst"]["warnings"] == [
+        "Left image link fig.png in inline.md unchanged because it is inside code."]
+    assert len(rows["block.md.zst"]["warnings"]) == 3 and "warnings" not in rows["remote.md.zst"]
+    same_stores(tmp_path)
+    refused = write(tmp_path / "refused", {"prose.md": "See ![x](a.png).\n", "ref.md": "`code` ![x][ref]\n",
+                                           "alt.md": "![first\nsecond](a.png)\n"})
+    for name in ("prose.md", "ref.md", "alt.md"):
+        r = add(tmp_path, env, "rs", [str(refused / name), *ARGS, "--version", "2"])
+        assert r.returncode == 1 and "links images, which the Rust writer cannot import yet" in r.stderr, name
+
+
+def test_text_streams_into_the_store(setup):
+    """A text member is copied in pieces, as Python streams it: the stores match across piece boundaries (a long
+    heading, characters split between pieces, invalid UTF-8), and the Rust writer's memory does not grow with it."""
+    tmp_path, env = setup
+    long_heading = "# " + "é" * 200_000 + "\n"
+    data = (long_heading + "x" * 262_143 + "é€😀" * 70_000 + "\n").encode() + b"bad \xe2\x82 bytes\n# Last\n"
+    docs = write(tmp_path / "docs", {"long.md": data, "notes.txt": b"\xff" + ("ü" * 300_000).encode()})
+    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    assert r.returncode == 0, r.stderr
+    same_stores(tmp_path)
+    if os.name == "nt":
+        return
+    big = tmp_path / "big" / "big.txt"
+    big.parent.mkdir()
+    with big.open("wb") as f:
+        for _ in range(256):
+            f.write(b"y" * (1 << 20))  # 256 MiB on one line
+    probe = ("import resource, subprocess, sys; subprocess.run(sys.argv[1:], check=True, stdout=subprocess.DEVNULL); "
+             "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)")
+    from conftest import RUST
+    out = subprocess.run([sys.executable, "-c", probe, str(RUST), "writer-add", str(big), *ARGS, "--version", "3",
+                          "--md", str(tmp_path / "rs/md"), "--raw", str(tmp_path / "rs/raw"), "--archive",
+                          str(tmp_path / "rs/archive"), "--no-index"], cwd=tmp_path, env=env, capture_output=True,
+                         text=True)
+    assert out.returncode == 0, out.stderr
+    peak = int(out.stdout) // (1024 if sys.platform == "darwin" else 1)  # KiB (macOS reports bytes)
+    assert peak < 128 * 1024, peak  # well under the 256 MiB the file holds
 
 
 def zip_bytes(members: dict[str, bytes]) -> bytes:

@@ -9,7 +9,7 @@ use super::{fs as wfs, Result as WResult};
 use crate::store;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 /// Python's `str.isspace`, which `strip`, `split` and the regex `\s` use (Rust's `char::is_whitespace` leaves
@@ -264,10 +264,33 @@ fn heading(line: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// `store.stage_markdown`: write the document (zstd level 3 with a checksum, or plain), line by line, and collect
-/// its title, first ten headings and SHA-256. Invalid UTF-8 is replaced, as Python decodes it.
-pub fn stage_markdown(dest: &Path, data: &[u8], rel_name: &str, compress: bool) -> Result<Staged, String> {
+/// How much of a line `stage_markdown` holds at once: 4 bytes for each of the 65,536 characters Python reads at a
+/// time, so a piece always holds the start of a line that Python looks at for a heading.
+const PIECE: usize = 4 * 65536;
+
+/// How many bytes at the end of `piece` begin a UTF-8 character that the next piece completes.
+fn split_char(piece: &[u8]) -> usize {
+    for back in 1..=piece.len().min(3) {
+        let b = piece[piece.len() - back];
+        if b & 0xC0 != 0x80 {
+            let need = match b {
+                0xC2..=0xDF => 2,
+                0xE0..=0xEF => 3,
+                0xF0..=0xF4 => 4,
+                _ => 1,
+            };
+            return if need > back { back } else { 0 };
+        }
+    }
+    0
+}
+
+/// `store.stage_markdown`: write the document (zstd level 3 with a checksum, or plain), streaming it in pieces of at
+/// most `PIECE` bytes, and collect its title, first ten headings and SHA-256. Invalid UTF-8 is replaced, as Python
+/// decodes it. Only a heading line is held whole, as Python holds it.
+pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, compress: bool) -> Result<Staged, String> {
     let fail = |e: io::Error| format!("Cannot write {}: {e}", dest.display());
+    let read_fail = |e: io::Error| format!("Cannot read {rel_name}: {e}");
     let file = fs::File::create(dest).map_err(fail)?;
     // Never flushed before the end: a flush would close a zstd block early, and Python's frame has none.
     enum Out {
@@ -284,28 +307,51 @@ pub fn stage_markdown(dest: &Path, data: &[u8], rel_name: &str, compress: bool) 
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut heads: Vec<String> = Vec::new();
     let mut replaced = false;
-    for raw in data.split_inclusive(|&b| b == b'\n') {
-        let line = match std::str::from_utf8(raw) {
-            Ok(s) => std::borrow::Cow::Borrowed(s),
+    let mut emit = |raw: &[u8], out: &mut Out| -> Result<String, String> {
+        let text = match std::str::from_utf8(raw) {
+            Ok(s) => s.to_owned(),
             Err(_) => {
                 replaced = true;
-                String::from_utf8_lossy(raw)
+                String::from_utf8_lossy(raw).into_owned()
             }
         };
-        digest.update(line.as_bytes());
-        match &mut out {
-            Out::Zstd(w) => w.write_all(line.as_bytes()),
-            Out::Plain(w) => w.write_all(line.as_bytes()),
+        digest.update(text.as_bytes());
+        match out {
+            Out::Zstd(w) => w.write_all(text.as_bytes()),
+            Out::Plain(w) => w.write_all(text.as_bytes()),
         }
         .map_err(fail)?;
+        Ok(text)
+    };
+    let mut start = true;
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        let mut piece = std::mem::take(&mut carry);
+        let room = PIECE - piece.len();
+        let got = io::Read::take(&mut *data, room as u64).read_until(b'\n', &mut piece).map_err(read_fail)?;
+        if piece.is_empty() {
+            break;
+        }
+        let whole = piece.ends_with(b"\n");
+        if !whole && got == room {
+            carry = piece.split_off(piece.len() - split_char(&piece));
+        }
+        let text = emit(&piece, &mut out)?;
         // Python reads at most 65536 characters at a time and looks for a heading only in a line's first piece.
-        if heads.len() < 10 {
-            let first: String = line.chars().take(65536).collect();
-            if first.trim_start_matches(py_space).starts_with('#') {
-                if let Some(h) = heading(&line) {
-                    heads.push(h);
-                }
+        let first: String = text.chars().take(65536).collect();
+        if start && heads.len() < 10 && first.trim_start_matches(py_space).starts_with('#') {
+            let mut line = text;
+            if !whole {
+                let mut rest = std::mem::take(&mut carry);
+                data.read_until(b'\n', &mut rest).map_err(read_fail)?;
+                line += &emit(&rest, &mut out)?;
             }
+            if let Some(h) = heading(&line) {
+                heads.push(h);
+            }
+            start = true;
+        } else {
+            start = whole;
         }
     }
     match out {

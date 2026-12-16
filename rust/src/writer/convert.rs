@@ -37,17 +37,29 @@ fn schema_version(doc: &Value) -> Result<&'static str, String> {
     }
 }
 
-/// Wait for docmill or `docrag-ingest index`, collecting its stderr. A termination signal to the writer kills it (Python's
-/// `subprocess.run` does that when the writer unwinds) and reports `Interrupted`.
+/// How much of a child's stderr is kept: its last 64 KiB, far more than the 2,000 characters a message quotes.
+const STDERR_TAIL: usize = 64 * 1024;
+
+/// Read `from` to its end, keeping only its last `STDERR_TAIL` bytes, so a chatty child cannot fill memory.
+fn tail(from: &mut impl std::io::Read) -> Vec<u8> {
+    let mut kept = std::collections::VecDeque::with_capacity(STDERR_TAIL);
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = from.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        kept.extend(&buf[..n]);
+        let extra = kept.len().saturating_sub(STDERR_TAIL);
+        kept.drain(..extra);
+    }
+    kept.into()
+}
+
+/// Wait for docmill or `docrag-ingest index`, collecting the tail of its stderr. A termination signal to the writer
+/// kills it (Python's `subprocess.run` does that when the writer unwinds) and reports `Interrupted`.
 pub(super) fn wait_unless_stopped(mut child: std::process::Child) -> std::io::Result<std::process::Output> {
     let mut stderr = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        let mut text = Vec::new();
-        if let Some(s) = stderr.as_mut() {
-            let _ = std::io::Read::read_to_end(s, &mut text);
-        }
-        text
-    });
+    let reader = std::thread::spawn(move || stderr.as_mut().map(tail).unwrap_or_default());
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -143,6 +155,14 @@ mod tests {
         assert_eq!(schema_version(&json!({"version": "1.13.0"})).unwrap(), "1.13.0");
         assert!(schema_version(&json!({"version": "1.14.0"})).is_err());
         assert!(schema_version(&json!({"version": "2.0.0"})).is_err());
+    }
+
+    #[test]
+    fn stderr_keeps_only_its_tail() {
+        let mut long: Vec<u8> = (0..STDERR_TAIL * 3 + 5).map(|i| (i % 251) as u8).collect();
+        let kept = tail(&mut &long[..]);
+        assert_eq!(kept, long.split_off(long.len() - STDERR_TAIL));
+        assert_eq!(tail(&mut &b"short"[..]), b"short");
     }
 
     #[test]

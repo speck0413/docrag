@@ -23,7 +23,7 @@ pub const MAX_MEMBERS: u64 = 1_000_000;
 pub const MAX_GB: u64 = 64;
 const MAX_RATIO: u128 = 1000;
 /// Figures that Markdown members may link to; unpacked beside them but not returned (store.py IMAGE_EXTS).
-const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+pub(super) const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 const ARCHIVE_ERROR: &str = "Cannot unpack archive. Check the archive and retry.";
 
 #[derive(Clone, Copy, Debug)]
