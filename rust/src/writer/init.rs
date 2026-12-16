@@ -19,6 +19,12 @@ fn is_symlink(path: &Path) -> bool {
 /// contents, never opened for writing: anything else may be someone's files.
 fn only_leftovers(role: &str, root: &Path, held: bool) -> Result<bool> {
     let lock_text = regex::bytes::Regex::new(r"^(?: host=\S* pid=\d+ time=[0-9.e+-]+)?$").unwrap();
+    // Held by another writer on Windows: its first byte (the space) is locked, so check the text after it.
+    let held_text = regex::bytes::Regex::new(r"^(?:host=\S* pid=\d+ time=[0-9.e+-]+)?$").unwrap();
+    let lock_ok = |path: &Path| -> Result<bool> {
+        let (text, skipped) = super::lock::read_text(path)?;
+        Ok(if skipped { &held_text } else { &lock_text }.is_match(&text))
+    };
     for entry in fs::read_dir(root)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -26,8 +32,8 @@ fn only_leftovers(role: &str, root: &Path, held: bool) -> Result<bool> {
         let ok = if name.strip_prefix(".stage-").is_some_and(|t| super::rows::is_hex(t, 32)) {
             plain
         } else if name == if role == "md" { ".ingest.lock" } else { ".owner.lock" } {
-            // The md lock this init holds is its own (and Windows refuses to read a locked file).
-            plain && ((held && role == "md") || lock_text.is_match(&fs::read(&path)?))
+            // The md lock this init holds is its own (and Windows refuses to read its locked byte).
+            plain && ((held && role == "md") || lock_ok(&path)?)
         } else if role == "md" && name == ".docrag-format" {
             plain && fs::read(&path)? == FORMAT
         } else if role == "md" && name == ".claim.json" {
@@ -236,5 +242,17 @@ mod tests {
         fs::create_dir_all(&staged).unwrap();
         fs::write(staged.join(format!(".stage-{}", "0".repeat(32))), b"").unwrap();
         init_store(&staged, &t.join("staged/raw"), &t.join("staged/archive")).unwrap();
+    }
+
+    #[test]
+    fn a_lock_another_writer_holds_is_a_leftover() {
+        // On Windows its locked first byte cannot be read; the owner text after it still is.
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = tmp.path().join("raw");
+        let _held = Lock::acquire(&raw.join(".owner.lock"), std::time::Duration::ZERO).unwrap();
+        assert!(only_leftovers("raw", &raw, false).unwrap());
+        let md = tmp.path().join("md");
+        let _md = Lock::acquire(&md.join(".ingest.lock"), std::time::Duration::ZERO).unwrap();
+        assert!(only_leftovers("md", &md, false).unwrap());
     }
 }

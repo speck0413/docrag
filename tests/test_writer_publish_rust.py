@@ -59,6 +59,9 @@ def setup(tmp_path, env):
     program = tmp_path / "fake-docmill.py"
     program.write_text(f"#!{sys.executable}\n" + FAKE)
     program.chmod(0o700)
+    if os.name == "nt":  # Windows runs no shebang scripts: wrap the fake in a .cmd, as test_docmill.py does
+        program = tmp_path / "fake-docmill.cmd"
+        program.write_text(f'@"{sys.executable}" "{tmp_path / "fake-docmill.py"}" %*')
     env["DOCRAG_DOCMILL"] = str(program)
     write_cfg(tmp_path, extra='converter = "docmill"', ingest_command=None)
     return tmp_path, env

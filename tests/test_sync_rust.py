@@ -499,9 +499,18 @@ def test_rust_writer_syncs_match_the_python_writer(tmp_path, env, graph):
     assert outputs("py") == outputs("rs")
     trees = []
     for root in roots.values():
-        quoted = json.dumps(str(root))[1:-1].encode()
+        # The store path as JSON writes it, and twice escaped: the SharePoint delta key is a JSON list kept as a
+        # JSON string, so a Windows path's backslashes are doubled once more there.
+        quoted = json.dumps(str(root))[1:-1]
+        forms = [json.dumps(quoted)[1:-1].encode(), quoted.encode()]
+
+        def masked(data: bytes, forms=forms) -> bytes:
+            for form in forms:
+                data = data.replace(form, b"STORE")
+            return data
+
         trees.append({k: ("lock owner" if k.endswith(".lock") else
-                          v[0].replace(quoted, b"STORE") if isinstance(v[0], bytes) else v[0], v[1])
+                          masked(v[0]) if isinstance(v[0], bytes) else v[0], v[1])
                       for k, v in tree(root).items()})
     assert trees[0].keys() == trees[1].keys()
     for key in trees[0]:

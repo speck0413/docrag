@@ -182,6 +182,18 @@ def test_python_and_rust_writers_exclude_each_other(tmp_path: Path, env: dict) -
         pass
 
 
+def test_a_held_lock_file_counts_as_a_leftover(tmp_path: Path) -> None:
+    """Python's init reads a lock another writer holds as Rust's does: on Windows its locked first byte cannot be
+    read (ERROR_LOCK_VIOLATION), so only the owner text after it is checked."""
+    with store.Lock(tmp_path / "raw/.owner.lock"), store.Lock(tmp_path / "md/.ingest.lock"):
+        assert store._only_leftovers("raw", tmp_path / "raw")
+        assert store._only_leftovers("md", tmp_path / "md")
+    (tmp_path / "raw/.owner.lock").write_bytes(b"someone's file")
+    with open(tmp_path / "raw/.owner.lock", "r+b") as file:
+        store._lock_file(file)
+        assert not store._only_leftovers("raw", tmp_path / "raw")
+
+
 def test_rust_finishes_a_python_journal(tmp_path: Path, env: dict, monkeypatch) -> None:
     base = tmp_path / "s"
     (base / "md").mkdir(parents=True)

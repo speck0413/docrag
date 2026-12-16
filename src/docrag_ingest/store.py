@@ -2138,6 +2138,19 @@ def _remove_stages(md: Path, protected: set[Path]) -> int:
 _LOCK_TEXT = re.compile(rb"( host=\S* pid=\d+ time=[0-9.e+-]+)?")
 
 
+def _lock_text_ok(path: Path) -> bool:
+    """A lock file holds only an owner line. On Windows another writer's lock makes its first byte (the space)
+    unreadable (ERROR_LOCK_VIOLATION): check the text after it, as the busy message reads it."""
+    try:
+        return _LOCK_TEXT.fullmatch(path.read_bytes()) is not None
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) != 33:
+            raise
+    with path.open("rb") as file:
+        file.seek(1)
+        return re.fullmatch(rb"(host=\S* pid=\d+ time=[0-9.e+-]+)?", file.read()) is not None
+
+
 def _only_leftovers(role: str, root: Path, held: bool = False) -> bool:
     """An unmarked root may hold only what an interrupted init or first add leaves behind, each checked by type and
     contents, never opened for writing: anything else may be someone's files."""
@@ -2146,8 +2159,8 @@ def _only_leftovers(role: str, root: Path, held: bool = False) -> bool:
         if re.fullmatch(r"\.stage-[0-9a-f]{32}", name):
             ok = plain
         elif name == (".ingest.lock" if role == "md" else ".owner.lock"):
-            # The md lock this init holds is its own (and Windows refuses to read a locked file).
-            ok = plain and ((held and role == "md") or _LOCK_TEXT.fullmatch(entry.read_bytes()) is not None)
+            # The md lock this init holds is its own (and Windows refuses to read its locked byte).
+            ok = plain and ((held and role == "md") or _lock_text_ok(entry))
         elif role == "md" and name == ".docrag-format":
             ok = plain and entry.read_bytes() == FORMAT
         elif role == "md" and name == ".claim.json":

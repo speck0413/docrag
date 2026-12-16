@@ -87,6 +87,16 @@ fn unquote(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The folder a `file:` URL path names, as Python's `url2pathname` reads it: on Windows `/C:/srv` is `C:/srv`.
+fn file_url_path(path: &str, windows: bool) -> PathBuf {
+    let path = unquote(path);
+    let b = path.as_bytes();
+    if windows && b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        return PathBuf::from(&path[1..]);
+    }
+    PathBuf::from(path)
+}
+
 struct Git {
     root: PathBuf,
     env: Vec<(String, String)>,
@@ -180,7 +190,7 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
     std::fs::create_dir(root).map_err(|e| format!("Cannot create {}. Free space and retry. {e}", root.display()))?;
     git.run(&["init", "-q"])?;
     let mut remote = format!("{url}.git");
-    if parsed.scheme == "file" && Path::new(&unquote(&parsed.path)).join(repo).is_dir() {
+    if parsed.scheme == "file" && file_url_path(&parsed.path, cfg!(windows)).join(repo).is_dir() {
         remote = url.clone();
     }
     git.run(&["remote", "add", "origin", &remote])?;
@@ -436,5 +446,12 @@ mod tests {
         assert!(!ok("https://github.com?x=1"));
         assert!(!ok("file://host/srv"));
         assert!(!ok("https:///path"));
+    }
+
+    #[test]
+    fn file_url_paths() {
+        assert_eq!(file_url_path("/C:/Users/a%20b", true), PathBuf::from("C:/Users/a b"));
+        assert_eq!(file_url_path("/srv/git", true), PathBuf::from("/srv/git"));
+        assert_eq!(file_url_path("/C:/x", false), PathBuf::from("/C:/x"));
     }
 }

@@ -41,6 +41,28 @@ fn try_lock(file: &File) -> io::Result<()> {
     if ok != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// Whether `e` is Windows refusing a read of a byte range another handle has locked (ERROR_LOCK_VIOLATION): the
+/// lock byte of a lock file some writer holds. Never true on Unix, where `flock` does not block reads.
+pub fn held_elsewhere(e: &io::Error) -> bool {
+    cfg!(windows) && e.raw_os_error() == Some(33)
+}
+
+/// A lock file's owner text, from byte 1 on when another writer holds byte 0 (as Python's busy message reads it),
+/// and whether that byte was skipped.
+pub fn read_text(path: &Path) -> io::Result<(Vec<u8>, bool)> {
+    match fs::read(path) {
+        Ok(text) => Ok((text, false)),
+        Err(e) if held_elsewhere(&e) => {
+            let mut file = File::open(path)?;
+            file.seek(SeekFrom::Start(1))?;
+            let mut text = Vec::new();
+            file.read_to_end(&mut text)?;
+            Ok((text, true))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(unix)]
 fn hostname() -> String {
     let mut buf = [0u8; 256];
