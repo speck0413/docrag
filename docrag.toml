@@ -11,7 +11,7 @@
 # docmill_binary = "bin/docmill"  # relative to this file, overridden by DOCRAG_DOCMILL
 # exporter = "python"         # or "rust" (0.5.0 development): `docrag export-md` writes the Markdown and figures
 # indexer = "python"          # or "rust" (0.5.0 development): `docrag index-build` refreshes the search index
-# writer = "python"           # or "rust" (0.5.0 development): `docrag ingest` publishes with `docrag writer-add` (docmill only)
+# writer = "python"           # or "rust" (0.5.0 development): `docrag ingest` and the Rust syncs publish in Rust (docmill only)
 # allow_originals = ["docs/acme/widget"]  # exact category/vendor/tool grants, default []
 # github_base_url = "https://github.com"  # or an Enterprise HTTPS base
 # github_token_env = "GITHUB_TOKEN"       # environment variable name only

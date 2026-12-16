@@ -316,6 +316,14 @@ fn folders(root: &Path) -> Vec<String> {
 /// `docrag index-build --md ROOT [FOLDER...]`: refresh the named version folders' indexes, or every one in the
 /// store. Prints `{"rebuilt": [...], "fresh": N}`.
 pub fn run(md_root: &Path, only: &[String]) -> Result<(), String> {
+    let (rebuilt, fresh) = refresh(md_root, only)?;
+    println!("{}", json!({ "rebuilt": rebuilt, "fresh": fresh }));
+    Ok(())
+}
+
+/// Refresh the named version folders' indexes (every one when `only` is empty); returns the rebuilt folders and
+/// the number found fresh. The Rust writer calls this after an add (search.py `refresh_folder`).
+pub fn refresh(md_root: &Path, only: &[String]) -> Result<(Vec<String>, usize), String> {
     let root = md_root
         .canonicalize()
         .map_err(|e| format!("Cannot open the store {}: {e}. Check --md and retry.", md_root.display()))?;
@@ -340,8 +348,7 @@ pub fn run(md_root: &Path, only: &[String]) -> Result<(), String> {
             fresh += 1;
         }
     }
-    println!("{}", json!({ "rebuilt": rebuilt, "fresh": fresh }));
-    Ok(())
+    Ok((rebuilt, fresh))
 }
 
 #[cfg(test)]

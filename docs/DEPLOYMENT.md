@@ -690,11 +690,13 @@ model.
 
 `writer = "rust"` (default `"python"`) makes `docrag ingest` and server uploads publish with `docrag writer-add`,
 the Rust port of `docrag-ingest add`: the same arguments, results and exit codes, the same locks and journal, and
-the same store byte for byte (`tests/test_writer_publish_rust.py`). Both writers can take turns on one store. It
+the same store byte for byte (`tests/test_writer_publish_rust.py`), archives included. Both writers can take
+turns on one store. The OneDrive, SharePoint and GitHub syncs publish through it too, in the same process. It
 converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling, archives, GitHub imports, figure captions, Markdown that links images, and PDFs whose figures
-carry text (pdfium's text layer is Python-only). It does not refresh the search index; run
-`docrag-ingest index` afterwards when `search = true`.
+yet: Docling, figure captions, Markdown that links images, and PDFs whose figures carry text (pdfium's text
+layer is Python-only). With `search = true` it refreshes each touched version folder's index after the add:
+in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by
+running `docrag-ingest index`. A failed refresh is a warning on the result; the documents stay stored.
 
 Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
 turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages

@@ -462,3 +462,49 @@ def test_rust_sync_waits_for_the_python_writer_lock(tmp_path, env):
     assert run.returncode == 0 and json.loads(out)["unchanged"] == 1, err
     with store.Lock(tmp_path / "md" / ".ingest.lock", wait_s=0):
         pass
+
+
+def test_rust_writer_syncs_match_the_python_writer(tmp_path, env, graph):
+    """writer = "rust": the syncs publish in process (ingest_command is `false`, so any hand-off to docrag-ingest
+    fails) and leave the store the Python writer leaves, byte for byte, for OneDrive, SharePoint and GitHub."""
+    from test_writer_publish_rust import tree
+
+    remote, _ = git_fixture(tmp_path, env, GIT_HISTORY)
+    base = f'github_base_url="{remote.parents[1].as_uri()}"'
+    roots = {w: tmp_path / w for w in ("py", "rs")}
+    for root in roots.values():
+        root.mkdir()  # init never creates a store's parent folder
+    cfgs = {"py": write_cfg(tmp_path / "cfg-py", md=roots["py"] / "md", extra=base),
+            "rs": write_cfg(tmp_path / "cfg-rs", md=roots["rs"] / "md", ingest_command=["false"],
+                            extra=base + '\nwriter = "rust"')}
+    sync = tmp_path / "OneDrive"
+    (sync / "specs").mkdir(parents=True)
+    (sync / "specs" / "pmic_v2.1.md").write_text("# PMIC\nfsw 2 MHz\n", encoding="utf-8")
+    (sync / "plain doc.txt").write_text("plain\n", encoding="utf-8")
+    old = time.time() - 3600
+    for name in ("specs/pmic_v2.1.md", "plain doc.txt"):
+        os.utime(sync / name, (old, old))
+    github = ["--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--path", "docs", "--ref", "2.0"]
+
+    def outputs(w):
+        cfg = cfgs[w]
+        got = [onedrive(cfg, env, sync), sp(cfg, env, graph)]
+        got.append(rust(["writer-import-github", *github], cfg, env))
+        # `docrag writer-add --from-github` (what `docrag ingest --from-github` runs with writer = "rust") too.
+        got.append(rust(["writer-add" if w == "rs" else "writer-import-github", *github, "--version", "again"], cfg, env))
+        for r in got:
+            assert r.returncode == 0, r.stderr
+        return [r.stdout.replace(str(roots[w]), "STORE") for r in got]
+
+    assert outputs("py") == outputs("rs")
+    trees = []
+    for root in roots.values():
+        quoted = json.dumps(str(root))[1:-1].encode()
+        trees.append({k: ("lock owner" if k.endswith(".lock") else
+                          v[0].replace(quoted, b"STORE") if isinstance(v[0], bytes) else v[0], v[1])
+                      for k, v in tree(root).items()})
+    assert trees[0].keys() == trees[1].keys()
+    for key in trees[0]:
+        assert trees[0][key] == trees[1][key], key
+    assert any(k.endswith(".sharepoint_items.json") for k in trees[0])
+    assert any("/docs/v/t/v2.0/" in k for k in trees[0])

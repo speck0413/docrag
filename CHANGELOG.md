@@ -23,7 +23,7 @@ default writer and the store format is unchanged; everything below is opt-in.
   other builder is rebuilt, so switching `indexer` rebuilds the store's indexes once and the two builders'
   vectors never mix. Chunks are identical; with the test `hash` model the vectors are too.
   `scripts/index_parity.py` compares the two builders on copies of a store.
-- **Archive unpacking in Rust, not yet wired in.** The hidden `docrag writer-unpack` unpacks `.zip`, `.tar.gz`
+- **Archive unpacking in Rust**, used by the Rust add. The hidden `docrag writer-unpack` unpacks `.zip`, `.tar.gz`
   and `.tar.zst` with the writer's limits and checks and lists the same members, warnings and errors as
   docrag-ingest (`tests/test_unpack_rust.py` compares them on hostile archives). Fixed in docrag-ingest: with
   current Python 3.13 the strict TAR header check never ran, so a damaged later header followed by zero blocks
@@ -31,8 +31,9 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling, archives, GitHub imports, captions, Markdown with image links and PDFs with
-  figure text are refused with a plain message.
+  docmill conversions only; Docling, captions, Markdown with image links and PDFs with figure text are refused
+  with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
+  process with `indexer = "rust"`), and the OneDrive, SharePoint and GitHub syncs publish through it in process.
 
 ## 0.4.2
 

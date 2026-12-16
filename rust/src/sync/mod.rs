@@ -1,10 +1,11 @@
 //! Document sources that feed the writer: a OneDrive-synced folder, SharePoint through Microsoft Graph, and a
 //! GitHub repository at one commit (ports of `sharepoint.py` and `github.py`).
 //!
-//! Every file reaches the store through [`ingest`], the one place that publishes. For now it hands the file to
-//! `docrag-ingest add` (the same contract as `handoff.rs`); the Rust writer replaces that body, and [`prepare`]
-//! and [`refresh_index`], without touching the syncs. The syncs' own files keep the Python layout, so either
-//! program can continue a sync the other started:
+//! Every file reaches the store through [`ingest`], the one place that publishes. With `writer = "python"` it
+//! hands the file to `docrag-ingest add` (the same contract as `handoff.rs`); with `writer = "rust"` (and always
+//! for `docrag writer-add --from-github`) it publishes in this process with `writer::publish`, and [`prepare`]
+//! and [`refresh_index`] use `writer::init` and the index refresh of the Rust add. The syncs' own files keep the
+//! Python layout, so either program can continue a sync the other started:
 //! - `md/.sharepoint_delta.json`: `{scope: deltaLink}`, scope = JSON of [url, md, category, vendor, tool, backfill]
 //! - `md/.sharepoint_items.json`: `{"category\tvendor\ttool\tname": [drive, item]}`, written under `.ingest.lock`
 //! - `md/.sharepoint_tokens-<sha256>`: the refresh token (0600), rotated under `.sharepoint_tokens.lock`
@@ -15,6 +16,7 @@ pub mod sharepoint;
 
 use crate::store::{self, Meta};
 use crate::writer::lock::{Lock, WRITER_WAIT};
+use crate::writer::{self, publish};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -118,6 +120,15 @@ pub struct SyncOpts {
     converter: Option<String>,
     ocr: bool,
     caption: Option<(String, String)>,
+    /// `writer = "rust"`: publish in this process instead of handing files to docrag-ingest.
+    rust: Option<RustWriter>,
+}
+
+/// The Rust writer's settings for a sync.
+struct RustWriter {
+    converter: String,
+    docmill: String,
+    indexer: publish::Indexer,
 }
 
 /// One file for the writer, with the name and provenance the sync chose.
@@ -174,6 +185,30 @@ impl IngestError {
 
 /// Publish one file and return its result row (`status`, `path`, `raw_sha256`, ...).
 pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
+    if let Some(w) = &o.rust {
+        let handed = publish::Handed {
+            path: file.path,
+            rel: file.rel,
+            category: &o.category,
+            vendor: &o.vendor,
+            tool: &o.tool,
+            version: file.version,
+            is_latest: file.is_latest,
+            replace: file.replace,
+            reconvert: file.reconvert,
+            compress: o.compress,
+            markdown_name: file.markdown_name,
+            source_url: file.source_url,
+            source_version: file.source_version,
+            graph_identity: file.graph_identity,
+            converter: &w.converter,
+            docmill: &w.docmill,
+        };
+        let roots = o.roots().map_err(IngestError::Failed)?;
+        return publish::add_handed(&roots, &handed).map_err(|(exists, message)| {
+            if exists { IngestError::Exists(message) } else { IngestError::Failed(message) }
+        });
+    }
     let mut c = o.writer_command();
     c.arg("add").arg(file.path);
     c.arg(format!("--name={}", file.rel)).arg(format!("--version={}", file.version));
@@ -233,6 +268,9 @@ pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
 
 /// Validate the roots, replay an interrupted publication and claim the store (create it when new).
 pub fn prepare(o: &SyncOpts) -> Result<(), String> {
+    if o.rust.is_some() {
+        return writer::init::init_store(&o.md, &o.raw, &o.archive).map(|_| ()).map_err(|e| writer::init::message(&e));
+    }
     let mut c = o.writer_command();
     c.arg("init");
     o.scope_args(&mut c);
@@ -247,6 +285,12 @@ pub fn refresh_index(o: &SyncOpts, touched: &[Value]) -> Result<Vec<String>, Str
     if !o.index {
         return Ok(Vec::new());
     }
+    if let Some(w) = &o.rust {
+        // As sharepoint.py `finish_index`: each touched folder once, a failure a warning on its last row.
+        let mut rows = touched.to_vec();
+        publish::refresh_indexes(&o.roots()?, &mut rows, &w.indexer);
+        return Ok(rows.iter().filter_map(|row| row["warning"].as_str().map(String::from)).collect());
+    }
     let mut c = o.writer_command();
     c.arg("index");
     o.scope_args(&mut c);
@@ -258,6 +302,10 @@ pub fn refresh_index(o: &SyncOpts, touched: &[Value]) -> Result<Vec<String>, Str
 }
 
 impl SyncOpts {
+    fn roots(&self) -> Result<writer::Roots, String> {
+        writer::Roots::resolve(&self.md, &self.raw, &self.archive).map_err(|e| e.to_string())
+    }
+
     fn writer_command(&self) -> Command {
         let mut c = Command::new(&self.writer[0]);
         c.args(&self.writer[1..]).env("PYTHONIOENCODING", "utf-8");
@@ -317,13 +365,58 @@ pub fn run(cmd: SyncCmd, config: Option<&Path>) -> i32 {
     }
 }
 
+/// `docrag writer-add --from-github`: the GitHub import with the Rust writer. Returns the exit code, reporting
+/// a failure as `docrag-ingest add` does.
+pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
+    let outcome = (|| -> Result<(), IngestError> {
+        let fail = IngestError::Failed;
+        if !a.paths.is_empty() || a.name.is_some() {
+            return Err(fail("Omit local files and --name when using --from-github.".into()));
+        }
+        let cfg = crate::engine::load_config(config).map_err(fail)?;
+        let common = Common {
+            md: a.md.clone(),
+            raw: a.raw.clone(),
+            archive: a.archive.clone(),
+            category: a.category.clone(),
+            vendor: a.vendor.clone(),
+            tool: a.tool.clone(),
+            no_compress: a.no_compress,
+            converter: a.converter.clone(),
+            ocr: a.ocr,
+            caption_url: a.caption_url.clone(),
+            caption_model: a.caption_model.clone(),
+            index: a.index,
+            no_index: a.no_index,
+        };
+        let o = options(&cfg, config, &common, true).map_err(fail)?;
+        let args = github::Args {
+            repo: a.from_github.clone().unwrap_or_default(),
+            git_ref: a.git_ref.clone(),
+            paths: a.path.clone(),
+            version: a.doc_version.clone(),
+            is_latest: !a.not_latest,
+            replace: a.replace,
+            reconvert: a.reconvert,
+        };
+        github::import(&args, &cfg, &o)
+    })();
+    match outcome {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("docrag-ingest error: {}", e.message());
+            if matches!(e, IngestError::Exists(_)) { store::EXIT_EXISTS } else { 1 }
+        }
+    }
+}
+
 fn execute(cmd: SyncCmd, config: Option<&Path>) -> Result<i32, IngestError> {
     let fail = IngestError::Failed;
     let cfg = crate::engine::load_config(config).map_err(fail)?;
     let common = match &cmd {
         SyncCmd::Onedrive { common, .. } | SyncCmd::Sharepoint { common, .. } | SyncCmd::Github { common, .. } => common,
     };
-    let o = options(&cfg, config, common).map_err(fail)?;
+    let o = options(&cfg, config, common, false).map_err(fail)?;
     let report = match cmd {
         SyncCmd::Onedrive { folder, debounce_minutes, source_url_base, .. } => {
             sharepoint::sync_onedrive_folder(&folder, &o, debounce_minutes, &source_url_base, None).map_err(fail)?
@@ -348,7 +441,8 @@ fn execute(cmd: SyncCmd, config: Option<&Path>) -> Result<i32, IngestError> {
     Ok(0)
 }
 
-fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common) -> Result<SyncOpts, String> {
+/// The sync's settings. `rust`: publish with the Rust writer even under `writer = "python"` (`docrag writer-add`).
+fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common, rust: bool) -> Result<SyncOpts, String> {
     let target = crate::engine::destination(cfg, c.md.as_deref(), c.raw.as_deref(), c.archive.as_deref())?;
     let crate::engine::Source::Local { md_dir, originals, .. } = target else {
         return Err("Run syncs on the writer host with a local store. Pass --md, --raw and --archive.".into());
@@ -373,7 +467,20 @@ fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common) -> Re
         }
     }
     let writer = if cfg.ingest_command.is_empty() { vec!["docrag-ingest".to_string()] } else { cfg.ingest_command.clone() };
+    let rust = if rust || cfg.writer.as_deref() == Some("rust") {
+        if !c.caption_url.is_empty() {
+            return Err("Figure captions need writer = \"python\". Drop --caption-url or the writer setting.".into());
+        }
+        Some(RustWriter {
+            converter: converter.unwrap_or_else(|| "docling".into()),
+            docmill: publish::docmill_path(cfg),
+            indexer: publish::Indexer::of(cfg, config),
+        })
+    } else {
+        None
+    };
     Ok(SyncOpts {
+        rust,
         md: md_dir,
         raw: originals.raw,
         archive: originals.archive,

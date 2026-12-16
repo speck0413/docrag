@@ -175,3 +175,40 @@ def test_rust_index_writes_a_missing_format_marker_like_python(tmp_path, env, mo
     assert not list(md.glob(".stage-*")) and not list((md / FOLDER / search.INDEX_DIR).glob(".stage-*"))
     owner = (md / ".ingest.lock").read_text()
     assert owner.startswith(" host=") and " pid=" in owner  # the Python writer's owner note
+
+
+def test_rust_add_refreshes_the_index(tmp_path, env):
+    """writer = "rust": an add with search on refreshes each touched version folder, in process with indexer =
+    "rust" or through `docrag-ingest index` with indexer = "python". A failed refresh leaves the documents stored
+    and becomes a warning on the folder's last result, as ingest.py `refresh_indexes` reports it."""
+    from conftest import INGEST
+
+    docs = tmp_path / "in"
+    docs.mkdir()
+    (docs / "pump.md").write_text(DOCS["pump.md"], encoding="utf-8")
+    (docs / "notes.txt").write_text(DOCS["notes ü.txt"], encoding="utf-8")
+    args = ["--vendor", "acme", "--tool", "widget", "--version", "1.0"]
+    for indexer in ("rust", "python"):
+        md = tmp_path / indexer / "md"
+        cfg = write_cfg(tmp_path / indexer, md=md, search=True, ingest_command=["false"] if indexer == "rust" else INGEST,
+                        extra=f'writer = "rust"\nindexer = "{indexer}"')
+        r = docrag(["writer-add", str(docs), *args], cfg, env)
+        assert r.returncode == 0 and "warning" not in r.stdout, r.stdout + r.stderr
+        assert meta(md)["indexer"] == indexer
+        hits = docrag(["search", "pump station flow"], cfg, env)
+        assert hits.returncode == 0 and "pump.md" in hits.stdout, hits.stderr
+    # The Rust indexer fails on a damaged index folder; the Python one when docrag-ingest cannot run.
+    rust_md = tmp_path / "rust" / "md"
+    shutil.rmtree(rust_md / FOLDER / search.INDEX_DIR)
+    (rust_md / FOLDER / search.INDEX_DIR).write_text("not a folder")
+    write_cfg(tmp_path / "python", md=tmp_path / "python" / "md", search=True, ingest_command=["false"],
+              extra='writer = "rust"\nindexer = "python"')
+    for indexer, detail in (("rust", "is not a folder. Remove it and retry."), ("python", "false index failed")):
+        (docs / "more.txt").write_text(f"more for {indexer}\n", encoding="utf-8")
+        (docs / "zz.txt").write_text(f"last for {indexer}\n", encoding="utf-8")
+        r = docrag(["writer-add", str(docs / "more.txt"), str(docs / "zz.txt"), *args], tmp_path / indexer, env)
+        assert r.returncode == 0, r.stderr
+        first, last = json.loads(r.stdout)["results"]
+        assert first["status"] == last["status"] == "ingested" and "warning" not in first
+        assert last["warning"].startswith("Document stored. Run docrag-ingest index to refresh search.")
+        assert detail in last["warning"], last["warning"]

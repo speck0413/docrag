@@ -7,8 +7,10 @@
 //! Documents publish one at a time (Python's fallback when a batch snapshot goes stale): the store comes out the
 //! same as from Python's batches, with one journal per document.
 //!
+//! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
+//!
 //! Not yet here (each refused with a plain sentence): Docling conversion (docmill only), figure captions,
-//! GitHub imports, Markdown with image links, PDFs whose figures carry text, and the search index refresh.
+//! Markdown with image links, and PDFs whose figures carry text.
 
 use super::journal::{self, Plan, StageRegistration};
 use super::lock::{Lock, WRITER_WAIT};
@@ -86,6 +88,11 @@ struct Opts {
     reconvert: bool,
     markdown_name: String,
     docmill: String,
+    /// Provenance a sync hands over with one file (empty for a local add).
+    source_url: String,
+    source_version: String,
+    /// The SharePoint drive and item that reserved `markdown_name`.
+    graph_identity: Option<(String, String)>,
 }
 
 impl Opts {
@@ -262,10 +269,16 @@ impl Doc<'_> {
         !m.raw_path.is_empty() && m.raw_sha256 == self.sha && plan::source_name(m) == self.rel
     }
 
-    /// `select_name` in `_ingest_once` (no batch, no SharePoint identity).
+    /// `select_name` in `_ingest_once` (no batch).
     fn select_name(&self, o: &Opts, rows: &[Row], ver: &str, allow_replace: bool) -> Result<String> {
         let prefix = format!("{}\t{}\t{}\t", o.category, o.vendor, o.tool);
         let owners = graph_owners(&self.roots.md)?;
+        if let Some((drive, item)) = &o.graph_identity {
+            if owners.get(&format!("{prefix}{}", o.markdown_name)) != Some(&vec![drive.clone(), item.clone()]) {
+                return invalid("SharePoint identity changed. Check the reservations and retry.");
+            }
+            return Ok(o.markdown_name.clone());
+        }
         let mut selected = plan::markdown_names(&[self.rel.to_owned()], rows, ver, allow_replace)
             .map_err(Error::Invalid)?
             .remove(self.rel)
@@ -479,8 +492,8 @@ impl Doc<'_> {
             is_latest: o.is_latest,
             priority: rows::priority_of(&o.category),
             docling_version: docling_version.clone(),
-            source_url: String::new(),
-            source_version: String::new(),
+            source_url: o.source_url.clone(),
+            source_version: o.source_version.clone(),
             title: staged.title,
             headings: staged.headings,
             md_sha256: staged.md_sha256,
@@ -868,19 +881,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     if !a.caption_url.is_empty() {
         return Err(fail("Figure captions need writer = \"python\". Drop --caption-url or the writer setting.".into()));
     }
-    let docmill = match &cfg.docmill_binary {
-        Some(b) => {
-            let base = cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()).map(|p| wfs::parent(&p));
-            base.map(|d| d.join(b)).unwrap_or_else(|| b.into()).to_string_lossy().into_owned()
-        }
-        None => "docmill".into(),
-    };
-    if a.from_github.is_some() {
-        if !a.paths.is_empty() || a.name.is_some() {
-            return Err(fail("Omit local files and --name when using --from-github.".into()));
-        }
-        return Err(fail("The Rust writer cannot import from GitHub yet. Use writer = \"python\" in docrag.toml.".into()));
-    }
+    let docmill = docmill_path(&cfg);
     let Some(version) = a.doc_version.clone().filter(|_| a.git_ref.is_none() && a.path.is_empty() && !a.paths.is_empty()) else {
         return Err(fail("Supply input paths and --version, or use --from-github with optional --ref and --path.".into()));
     };
@@ -895,6 +896,9 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         reconvert: a.reconvert,
         markdown_name: String::new(),
         docmill,
+        source_url: String::new(),
+        source_version: String::new(),
+        graph_identity: None,
     };
     *started = true;
     let mut files: Vec<(String, PathBuf)> = Vec::new();
@@ -911,11 +915,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");
         }
-        let any_converted = files.iter().any(|(rel, _)| !store::TEXT_EXTS.contains(&plan::ext_lower(rel).as_str()));
-        if any_converted && converter != "docmill" {
-            return invalid("The Rust writer converts with docmill. Set converter = \"docmill\" in docrag.toml or pass \
-                            --converter docmill, or use writer = \"python\" for Docling.");
-        }
+        check_converter(&files, &converter)?;
         let inputs = if a.name.is_some() && !o.replace { naming_inputs(&files) } else { files.iter().map(|(r, _)| r.clone()).collect() };
         if !files.is_empty() {
             recover::recover_add(&roots)?;
@@ -940,23 +940,8 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         }
         Ok(())
     })();
-    if index && !results.is_empty() {
-        // One warning per affected version folder, on its last result, as Python reports a failed refresh.
-        let mut last: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, r) in results.iter().enumerate() {
-            let path = r["path"].as_str().unwrap_or_default();
-            last.insert(path.split('/').take(4).collect::<Vec<_>>().join("/"), i);
-        }
-        for i in last.into_values() {
-            let note = "Document stored. Run docrag-ingest index to refresh search. The Rust writer does not refresh \
-                        the search index yet.";
-            let row = results[i].as_object_mut().unwrap();
-            let joined = match row.get("warning").and_then(Value::as_str) {
-                Some(w) => format!("{w} {note}"),
-                None => note.to_owned(),
-            };
-            row.insert("warning".into(), joined.into());
-        }
+    if index {
+        refresh_indexes(&roots, results, &Indexer::of(&cfg, config));
     }
     match outcome {
         Ok(()) => Ok(()),
@@ -975,8 +960,162 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     }
 }
 
+/// The docmill program docrag.toml names (relative to the config file), or `docmill` on PATH.
+pub fn docmill_path(cfg: &crate::engine::Config) -> String {
+    match &cfg.docmill_binary {
+        Some(b) => {
+            let base = cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()).map(|p| wfs::parent(&p));
+            base.map(|d| d.join(b)).unwrap_or_else(|| b.into()).to_string_lossy().into_owned()
+        }
+        None => "docmill".into(),
+    }
+}
+
+/// The Rust writer converts with docmill only.
+fn check_converter(files: &[(String, PathBuf)], converter: &str) -> Result<()> {
+    let any_converted = files.iter().any(|(rel, _)| !store::TEXT_EXTS.contains(&plan::ext_lower(rel).as_str()));
+    if any_converted && converter != "docmill" {
+        return invalid("The Rust writer converts with docmill. Set converter = \"docmill\" in docrag.toml or pass \
+                        --converter docmill, or use writer = \"python\" for Docling.");
+    }
+    Ok(())
+}
+
+/// Who refreshes the search index after an add: `docrag index-build`'s code in this process (`indexer = "rust"`),
+/// or `docrag-ingest index` (the Python indexer).
+pub enum Indexer {
+    Rust,
+    Python { command: Vec<String>, config: Option<PathBuf> },
+}
+
+impl Indexer {
+    pub fn of(cfg: &crate::engine::Config, config: Option<&Path>) -> Indexer {
+        if cfg.indexer.as_deref() == Some("rust") {
+            return Indexer::Rust;
+        }
+        let command = if cfg.ingest_command.is_empty() { vec!["docrag-ingest".to_owned()] } else { cfg.ingest_command.clone() };
+        let config = config.map(Path::to_path_buf).or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));
+        Indexer::Python { command, config }
+    }
+
+    /// Refresh the index of each version folder. The Python indexer refreshes every stale folder of the store.
+    fn refresh(&self, roots: &Roots, folders: &[String]) -> std::result::Result<(), String> {
+        match self {
+            Indexer::Rust => crate::indexer::refresh(&roots.md, folders).map(|_| ()),
+            Indexer::Python { command, config } => {
+                let mut c = std::process::Command::new(&command[0]);
+                c.args(&command[1..]).arg("index").arg("--md").arg(&roots.md).arg("--raw").arg(&roots.raw);
+                c.env("PYTHONIOENCODING", "utf-8").stdin(std::process::Stdio::null());
+                if let Some(config) = config {
+                    c.env("DOCRAG_CONFIG", config);
+                }
+                let out = c.output().map_err(|e| format!("Cannot run {} for the search index. Install docrag-ingest or set \
+                                                           indexer = \"rust\". {e}", command[0]))?;
+                if out.status.success() {
+                    return Ok(());
+                }
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                Err(stderr.lines().rev().find_map(|l| l.strip_prefix("docrag-ingest error: ")).map(str::to_owned)
+                    .unwrap_or_else(|| format!("{} index failed ({}).", command[0], out.status)))
+            }
+        }
+    }
+}
+
+/// ingest.py `refresh_indexes`: refresh each affected version folder once, after the add. A stored document
+/// survives an index failure: the failure becomes a warning on the folder's last result.
+pub fn refresh_indexes(roots: &Roots, results: &mut [Value], indexer: &Indexer) {
+    let mut last: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, r) in results.iter().enumerate() {
+        if let Some(path) = r["path"].as_str() {
+            last.insert(path.split('/').take(4).collect::<Vec<_>>().join("/"), i);
+        }
+    }
+    let failed: Vec<(usize, String)> = match indexer {
+        Indexer::Rust => last
+            .iter()
+            .filter_map(|(folder, &i)| indexer.refresh(roots, std::slice::from_ref(folder)).err().map(|e| (i, e)))
+            .collect(),
+        Indexer::Python { .. } if last.is_empty() => Vec::new(),
+        Indexer::Python { .. } => match indexer.refresh(roots, &[]) {
+            Ok(()) => Vec::new(),
+            Err(e) => last.values().map(|&i| (i, e.clone())).collect(),
+        },
+    };
+    for (i, error) in failed {
+        let note = format!("Document stored. Run docrag-ingest index to refresh search. {error}");
+        let row = results[i].as_object_mut().unwrap();
+        let joined = match row.get("warning").and_then(Value::as_str) {
+            Some(w) => format!("{w} {note}"),
+            None => note,
+        };
+        row.insert("warning".into(), joined.into());
+    }
+}
+
+/// One file a sync hands to the writer in this process, as `docrag-ingest add FILE --name REL` gets it.
+pub struct Handed<'a> {
+    pub path: &'a Path,
+    pub rel: &'a str,
+    pub category: &'a str,
+    pub vendor: &'a str,
+    pub tool: &'a str,
+    pub version: &'a str,
+    pub is_latest: bool,
+    pub replace: bool,
+    pub reconvert: bool,
+    pub compress: bool,
+    /// Empty: the writer names it.
+    pub markdown_name: &'a str,
+    pub source_url: &'a str,
+    pub source_version: &'a str,
+    pub graph_identity: Option<(&'a str, &'a str)>,
+    pub converter: &'a str,
+    pub docmill: &'a str,
+}
+
+/// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
+/// 3) and the sentence `docrag-ingest add` reports.
+pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool, String)> {
+    let o = Opts {
+        category: h.category.to_owned(),
+        vendor: h.vendor.to_owned(),
+        tool: h.tool.to_owned(),
+        version: h.version.to_owned(),
+        is_latest: h.is_latest,
+        replace: h.replace,
+        compress: h.compress,
+        reconvert: h.reconvert,
+        markdown_name: String::new(),
+        docmill: h.docmill.to_owned(),
+        source_url: h.source_url.to_owned(),
+        source_version: h.source_version.to_owned(),
+        graph_identity: h.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),
+    };
+    plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
+    let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
+    let mut current = "the input batch";
+    let outcome = (|| -> Result<Value> {
+        check_converter(&files, h.converter)?;
+        let inputs = if o.replace { vec![h.rel.to_owned()] } else { naming_inputs(&files) };
+        recover::recover_add(roots)?;
+        let rows = history(roots, &o)?;
+        let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
+        current = h.rel;
+        let name = if h.markdown_name.is_empty() { names[h.rel].clone() } else { h.markdown_name.to_owned() };
+        ingest_path(roots, h.rel, h.path, &Opts { markdown_name: name, ..o.clone() })
+    })();
+    outcome.map_err(|e| {
+        let message = format!("Could not finish {current}. {}.", describe(&e).trim_end_matches('.'));
+        (matches!(e, Error::Exists(_)), message.split_whitespace().collect::<Vec<_>>().join(" "))
+    })
+}
+
 /// `docrag writer-add`: returns the exit code.
 pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
+    if a.from_github.is_some() {
+        return crate::sync::github_add(a, config);
+    }
     let mut results = Vec::new();
     let mut warnings = Vec::new();
     let mut started = false;
