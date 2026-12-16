@@ -20,9 +20,10 @@ default writer and the store format is unchanged; everything below is opt-in.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
-  the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and an index from the
-  other builder is rebuilt, so switching `indexer` rebuilds the store's indexes once and the two builders'
-  vectors never mix. Chunks are identical; with the test `hash` model the vectors are too.
+  the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full
+  `docrag index-build` or `docrag-ingest index` rebuilds every index the other builder made, so the two builders'
+  vectors never mix within an index. An `add` refreshes only the version folders it touches (see Known limits).
+  Chunks are identical; with the test `hash` model the vectors are too.
   `scripts/index_parity.py` compares the two builders on copies of a store.
 - **Archive unpacking in Rust**, used by the Rust add. The hidden `docrag writer-unpack` unpacks `.zip`, `.tar.gz`
   and `.tar.zst` with the writer's limits and checks and lists the same members, warnings and errors as
@@ -35,7 +36,9 @@ default writer and the store format is unchanged; everything below is opt-in.
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
   docmill conversions only; Docling, captions, Markdown with image links and PDFs that keep any figure are refused
   with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
-  process with `indexer = "rust"`), and the OneDrive, SharePoint and GitHub syncs publish through it in process.
+  process with `indexer = "rust"`), and `docrag ingest --from-github` publishes through it in process.
+  `docrag-ingest onedrive` and `sharepoint` keep the Python writer; their Rust ports are the hidden, experimental
+  `docrag writer-sync-onedrive` and `writer-sync-sharepoint`.
   SIGTERM or Ctrl+C stops it as it stops Python: docmill is killed, a publication already begun finishes, and it
   exits 1 with "Add interrupted. Published N of M files." The Rust syncs and `--from-github` stop the same way at
   their next file and remove their temporary folders, and a signal during the final index refresh is reported.
@@ -43,8 +46,39 @@ default writer and the store format is unchanged; everything below is opt-in.
   resolve (a child, parent, caption, footnote or table cell), an inconsistent tree, a table over 1,000,000 cells
   or tables over 5,000,000 cells in all. Nesting deeper than 256 levels is refused instead of cut off. Before,
   such a document could be published empty or with a table missing.
+- **The Rust writer checks docmill's output against docling-core's model** (`rust/src/export/schema.rs`, driven by
+  docling-core's JSON schema in `rust/src/export/docling_core.json`): every item type's required fields, types,
+  unknown fields, labels, patterns and bounds, and the checks docling-core makes in code (MIME types, table cell
+  offsets, track times, key-value links, custom meta names, field items). Values pydantic converts (`"3"` or `3.0`
+  for 3, `"yes"` for true) are converted the same way. A text item without `text`, for example, was published
+  before; now both writers refuse it. `tests/test_export_rust.py` checks over 2,700 changed documents against
+  `DoclingDocument.model_validate`.
+- **Rust exporter parity fixes:** an item with no page location is left out of paged Markdown as Python leaves it
+  out, and item `meta` (summary, description, keywords, topics, classification, molecule, custom fields) is
+  written as docling-core writes it.
+- **Rust writer fixes:** a text, Markdown or CSV file streams into the store instead of being read whole; only the
+  last 64 KiB of docmill's error output is kept; and an image link inside inline code or a code block is left
+  alone with Python's warning instead of refusing the file.
 - **TAR metadata is bounded** in both writers: a GNU long name or PAX header over 1 MiB, more than 32 of them
   before one member, or global PAX data over 1 MiB in all is refused before it is read into memory.
+
+### Known limits and upgrading
+
+- **The Rust paths are experimental.** `writer`, `exporter` and `indexer = "rust"` are checked by parity only:
+  the tests and `scripts/export_parity.py` and `index_parity.py` compare them with Python on the same input.
+  There are no answer-quality benchmark numbers for them, and the defaults stay `python` and Docling.
+- **After switching `indexer`, run a full `docrag-ingest index` (or `docrag index-build`).** An `add` refreshes
+  only the version folders it touches, so until then a store holds indexes from both builders.
+- The Rust writer refuses, with a plain message, documents docling-core quietly rewrites as it reads them: a list
+  item outside a list, picture or table `annotations`, and schema versions before 1.11. Add those with
+  `writer = "python"`.
+- The Rust exporter refuses item `meta` it does not write yet (`language`, `entities`, `tabular_chart`, `code`, more
+  than one custom field, and meta inside lists, inline groups, table cells or on groups in paged Markdown).
+- The MIME types the Rust check accepts are Python 3.13's built-in table; Python also reads the system's MIME
+  files, so on some machines it accepts a few more. Error reasons name the first failure only, where pydantic
+  lists all of them.
+- The Rust syncs have no per-file timeout, as the Python syncs have none.
+- Tested with docmill 0.3.4 (commit f9218fd, default build).
 
 ## 0.4.2
 
