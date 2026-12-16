@@ -227,3 +227,23 @@ def test_rust_add_with_explicit_roots_refreshes_through_python(tmp_path, env):
                 "--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive")], cfg, env)
     assert r.returncode == 0 and "warning" not in r.stdout, r.stdout + r.stderr
     assert meta(store / "md")["indexer"] == "python"
+
+
+def test_switching_the_indexer_rebuilds_only_what_is_refreshed(tmp_path, env, monkeypatch):
+    """Switching `indexer` rebuilds nothing by itself. An add refreshes only the version folders it touches, so the
+    store holds indexes from both builders until a full `docrag-ingest index` rebuilds the rest (DEPLOYMENT.md)."""
+    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
+    (tmp_path / "pump.md").write_text(DOCS["pump.md"], encoding="utf-8")
+    for version in ("1.0", "2.0"):
+        assert add(tmp_path, [tmp_path / "pump.md"], tmp_path, env, version=version).returncode == 0
+    md = tmp_path / "md"
+    assert sorted(search.index_store(md)[0]) == ["docs/acme/widget/v1.0", "docs/acme/widget/v2.0"]
+    builder = lambda v: json.loads((md / f"docs/acme/widget/v{v}" / search.INDEX_DIR / "meta.json").read_text())["indexer"]
+    (tmp_path / "notes.txt").write_text("notes\n", encoding="utf-8")
+    r = add(tmp_path, [tmp_path / "notes.txt"], tmp_path, dict(env, DOCRAG_BIN=str(RUST)), version="2.0")
+    assert r.returncode == 0, r.stderr
+    from docrag_ingest.ingest import refresh_indexes
+    refresh_indexes(md, json.loads(r.stdout)["results"], "rust")  # the refresh after an add with indexer = "rust"
+    assert (builder("1.0"), builder("2.0")) == ("python", "rust")
+    assert search.index_store(md, "rust") == (["docs/acme/widget/v1.0"], 1)
+    assert (builder("1.0"), builder("2.0")) == ("rust", "rust")

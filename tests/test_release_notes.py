@@ -1,6 +1,7 @@
 """Operational promises accompanying the 0.4.0 fixes."""
 import configparser
 import json
+import re
 import subprocess
 import sys
 from datetime import date
@@ -49,11 +50,27 @@ def test_example_store_and_missing_path(tmp_path, env):
     assert good["path"] in readme and good["path"].removesuffix(".md.zst") + "_assets/" in readme
 
 
+@pytest.mark.parametrize("document", ["README.md", "docs/DEPLOYMENT.md"])
+def test_copyable_commands_name_this_release(document):
+    """Commands people copy (a tag to check out, a bundle to unpack or verify) name the version being released."""
+    text = (REPO / document).read_text(encoding="utf-8")
+    blocks = "\n".join(re.findall(r"^```[a-z]*\n(.*?)^```", text, flags=re.S | re.M))
+    named = set(re.findall(r"(?:docrag-|checkout v|/v)(\d+\.\d+\.\d+\S*?)(?=[-/'\s]|\.tar|\.zip)", blocks))
+    assert named <= {__version__.removesuffix("-dev")}, named
+
+
+def test_sync_commands_say_which_writer_they_use():
+    text = " ".join((REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8").split())
+    assert "`docrag-ingest onedrive` and `docrag-ingest sharepoint` always use the Python writer" in text
+    assert "`docrag writer-sync-onedrive`" in text and "`docrag writer-sync-sharepoint`" in text
+    assert "until you run a full `docrag-ingest index`" in text
+
+
 def test_local_outputs_ignored(tmp_path):
     # Use an isolated repository so global exclusions and the working tree cannot mask a regression.
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / ".gitignore").write_bytes((REPO / ".gitignore").read_bytes())
-    paths = ["council-context/a", "wheel/a.whl", "ort-notices/a", "smoke-linux/a", "corpus-example/a"]
+    paths = ["council-context/a", "wheel/a.whl", "ort-notices/a", "smoke-linux/a", "smoke-test.log", "corpus-example/a"]
     result = subprocess.check_output(["git", "-c", "core.excludesFile=", "check-ignore", *paths, "README.md"],
                                      cwd=tmp_path, text=True)
     assert result.splitlines() == paths

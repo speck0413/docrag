@@ -29,7 +29,7 @@ toolchain, build the reader with the default features and the writer with the se
 libssl-dev`), and the server needs OpenSSL 3 at runtime (`libssl3`):
 
 ```bash
-git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.4.2
+git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.5.0
 cargo build --release --locked        # target/release/docrag, search included; downloads ONNX Runtime once
 uv sync --locked --extra search       # docrag-ingest with the embedding model, for docrag-ingest index
 sudo install -m 0755 target/release/docrag /usr/local/bin/docrag
@@ -66,7 +66,7 @@ For optional features, quote the exact wheel path with `[search]` or `[captions]
 The Linux bundles hold `install.sh`, which installs the server into a folder you own. Everything lives there
 and runs as you: the programs, the Python writer, the store, models, temporary files and the start script.
 Whatever needs root goes in `IT-REQUEST.txt` in that folder, ready to send to IT.
-`install.sh` is new in 0.4.1, and some upgrade edge cases are still open in 0.4.2 (see the changelog). Rehearse an
+`install.sh` is new in 0.4.1, and some upgrade edge cases are still open (see Known limits in the changelog). Rehearse an
 upgrade on a pilot host (stop, re-run, start, add a document) before upgrading a production server with it.
 
 ```bash
@@ -150,7 +150,7 @@ Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 
 
 ```bash
 sudo dnf install -y python3.12
-tar -xzf docrag-0.4.2-linux-x86_64-glibc.tar.gz && cd docrag-0.4.2-linux-x86_64-glibc
+tar -xzf docrag-0.5.0-linux-x86_64-glibc.tar.gz && cd docrag-0.5.0-linux-x86_64-glibc
 sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
 sudo python3.12 -m venv /opt/venv
@@ -169,7 +169,7 @@ proxy in front of it. With SELinux enforcing, let the proxy connect to it with
 ### Linux GPU installation
 
 Linux installs from the wheel or source require CPU builds of torch and torchvision, including on aarch64 where matching wheels may be unavailable. To use a GPU,
-start from the 0.4.2 source in a separate virtual environment. In a local copy of
+start from the 0.5.0 source in a separate virtual environment. In a local copy of
 `pyproject.toml`, remove the two Linux `+cpu` dependency lines and the PyTorch
 `[tool.uv.sources]` and `[[tool.uv.index]]` sections. Set `TORCH_INDEX` to the
 PyTorch wheel index for your GPU and driver, then install a matching pair.
@@ -349,6 +349,7 @@ docrag serve --host 0.0.0.0 --port 8321
 - `docrag-ingest sharepoint URL --tenant-id TENANT --client-id CLIENT --vendor acme --tool widget` uses Microsoft Graph. Folder pulls save a delta checkpoint. When Graph supplies no revision ID, unchanged bytes reuse the current version.
 
 Large OneDrive and SharePoint syncs publish in batches to limit open files, and Graph advances its checkpoint only after all batches and any requested indexing succeed.
+Both commands publish with the Python writer even with `writer = "rust"` (see [Experimental Rust exporter](#experimental-rust-exporter), which also covers the Rust writer).
 
 ### Set up scheduled Graph pulls
 
@@ -565,7 +566,7 @@ On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` 
 On Windows run the following in PowerShell with the downloaded filename.
 
 ```powershell
-$file = 'docrag-0.4.2-windows-x86_64.zip'
+$file = 'docrag-0.5.0-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
@@ -659,7 +660,8 @@ docmill_binary = "/opt/docmill/bin/docmill"
 
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
-DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0). Allow temporary space for JSON and
+DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0); docrag 0.5.0 was tested with docmill 0.3.4
+(commit f9218fd, default build, schema 1.13.0). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`
@@ -684,14 +686,19 @@ the two exporters on any set of documents.
 `indexer = "rust"` (default `"python"`) moves the search index to Rust: `docrag-ingest index` and the refresh
 after `add` run `docrag index-build`, which checks, builds, signs and publishes each version folder's index
 under the writer's locks. The chunks are identical; vectors from the `bge-small-en-v1.5` model agree only to
-within rounding, so each index records its builder and switching `indexer` rebuilds every index once (plan
-the time on a large store). Use a build with the ONNX model (not the static `linux-x86_64` bundle) for that
+within rounding, so each index records its builder and the other builder treats it as stale. Switching
+`indexer` rebuilds nothing by itself: an `add` rebuilds only the version folders it touches, so the store keeps
+indexes from both builders until you run a full `docrag-ingest index` (or `docrag index-build`), which rebuilds
+every index once. Run it right after switching, and plan the time on a large store. Use a build with the ONNX model (not the static `linux-x86_64` bundle) for that
 model.
 
 `writer = "rust"` (default `"python"`) makes `docrag ingest` and server uploads publish with `docrag writer-add`,
 the Rust port of `docrag-ingest add`: the same arguments, results and exit codes, the same locks and journal, and
 the same store byte for byte (`tests/test_writer_publish_rust.py`), archives included. Both writers can take
-turns on one store. The OneDrive, SharePoint and GitHub syncs publish through it too, in the same process. It
+turns on one store. `docrag ingest --from-github` publishes through it too. `docrag-ingest onedrive` and
+`docrag-ingest sharepoint` always use the Python writer, whatever `writer` says; their Rust ports are reachable only
+through the hidden, experimental `docrag writer-sync-onedrive` and `docrag writer-sync-sharepoint`, which take the
+same arguments and publish in the same process. It
 converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
 yet: Docling, figure captions, Markdown that links images, and any PDF that keeps a figure (96 px or more),
 whether or not the figure holds text, because the Python writer reads the words a PDF prints inside each figure
