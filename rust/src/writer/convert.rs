@@ -37,9 +37,9 @@ fn schema_version(doc: &Value) -> Result<&'static str, String> {
     }
 }
 
-/// Wait for docmill, collecting its stderr. A termination signal to the writer kills docmill (Python's
+/// Wait for docmill or `docrag-ingest index`, collecting its stderr. A termination signal to the writer kills it (Python's
 /// `subprocess.run` does that when the writer unwinds) and reports `Interrupted`.
-fn wait_unless_stopped(mut child: std::process::Child) -> std::io::Result<std::process::Output> {
+pub(super) fn wait_unless_stopped(mut child: std::process::Child) -> std::io::Result<std::process::Output> {
     let mut stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
         let mut text = Vec::new();

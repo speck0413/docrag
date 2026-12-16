@@ -412,7 +412,7 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
         }
         Ok(())
     })();
-    let index = super::refresh_index(o, &results);
+    let index = super::refresh_index(o, &mut results);
     if !warnings.is_empty() {
         match results.first_mut() {
             Some(first) => {

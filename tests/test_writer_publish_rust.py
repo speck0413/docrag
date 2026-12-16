@@ -420,6 +420,28 @@ def no_leftovers(root: Path) -> bool:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
+def test_a_signal_during_the_index_refresh_is_reported(tmp_path, env):
+    """As docrag-ingest, whose signal raises KeyboardInterrupt inside the refresh: the documents stay stored, the
+    refresh (`docrag-ingest index` here) is stopped, no results are printed and the add exits 1 with the message."""
+    import time
+
+    indexer = tmp_path / "fake-index.py"
+    indexer.write_text(f"#!{sys.executable}\nimport os, signal, sys, time\nfrom pathlib import Path\n"
+                       "Path(os.environ['TMPDIR'], 'docmill.pid').write_text(str(os.getpid()))\n"
+                       "os.kill(os.getppid(), signal.SIGTERM)\ntime.sleep(60)\n")
+    indexer.chmod(0o700)
+    cfg = write_cfg(tmp_path, md=tmp_path / "store/md", search=True, ingest_command=[str(indexer)],
+                    extra='writer = "rust"\nindexer = "python"')
+    docs = write(tmp_path / "in", {"a.txt": "text\n"})
+    start = time.monotonic()
+    r = docrag(["writer-add", str(docs), *ARGS, "--version", "1"], cfg, env)
+    assert time.monotonic() - start < 30 and docmill_gone(env)
+    assert r.returncode == 1 and r.stdout == "", r.stdout + r.stderr
+    assert "Add interrupted. Rerun the command to skip published files." in r.stderr.splitlines()
+    assert (tmp_path / "store/md/docs/acme/widget/v1/a.txt.zst").is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
 @pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT"])
 def test_a_signal_stops_the_add_as_python_does(setup, signal_name):
     """A signal during a conversion kills docmill, discards that document, keeps the ones published before it and

@@ -212,3 +212,18 @@ def test_rust_add_refreshes_the_index(tmp_path, env):
         assert first["status"] == last["status"] == "ingested" and "warning" not in first
         assert last["warning"].startswith("Document stored. Run docrag-ingest index to refresh search.")
         assert detail in last["warning"], last["warning"]
+
+
+def test_rust_add_with_explicit_roots_refreshes_through_python(tmp_path, env):
+    """Roots passed on the command line, none in docrag.toml: `docrag-ingest index` gets all three, --archive too."""
+    from conftest import INGEST
+
+    docs = tmp_path / "in"
+    docs.mkdir()
+    (docs / "pump.md").write_text(DOCS["pump.md"], encoding="utf-8")
+    cfg = write_cfg(tmp_path, search=True, ingest_command=INGEST, extra='writer = "rust"\nindexer = "python"')
+    store = tmp_path / "store"
+    r = docrag(["writer-add", str(docs), "--vendor", "acme", "--tool", "widget", "--version", "1.0",
+                "--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive")], cfg, env)
+    assert r.returncode == 0 and "warning" not in r.stdout, r.stdout + r.stderr
+    assert meta(store / "md")["indexer"] == "python"

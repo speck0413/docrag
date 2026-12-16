@@ -951,7 +951,15 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         Ok(())
     })();
     if index {
+        let before = stop::stopping();
         refresh_indexes(&roots, results, &Indexer::of(&cfg, config));
+        if !before && stop::stopping() {
+            // cli.py: the signal raises KeyboardInterrupt inside the refresh, which skips printing the results, and
+            // `main` reports it.
+            *started = false;
+            return Err(Failure { exists: false, interrupted: true,
+                                 message: "Add interrupted. Rerun the command to skip published files.".into() });
+        }
     }
     match outcome {
         Ok(()) => Ok(()),
@@ -1024,12 +1032,19 @@ impl Indexer {
             Indexer::Python { command, config } => {
                 let mut c = std::process::Command::new(&command[0]);
                 c.args(&command[1..]).arg("index").arg("--md").arg(&roots.md).arg("--raw").arg(&roots.raw);
+                c.arg("--archive").arg(&roots.archive);
                 c.env("PYTHONIOENCODING", "utf-8").stdin(std::process::Stdio::null());
                 if let Some(config) = config {
                     c.env("DOCRAG_CONFIG", config);
                 }
-                let out = c.output().map_err(|e| format!("Cannot run {} for the search index. Install docrag-ingest or set \
-                                                           indexer = \"rust\". {e}", command[0]))?;
+                // A signal stops the refresh, as it stops the Python writer's in-process one; the add reports it.
+                c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+                let out = c.spawn().and_then(super::convert::wait_unless_stopped);
+                if stop::stopping() {
+                    return Ok(());
+                }
+                let out = out.map_err(|e| format!("Cannot run {} for the search index. Install docrag-ingest or set \
+                                                   indexer = \"rust\". {e}", command[0]))?;
                 if out.status.success() {
                     return Ok(());
                 }

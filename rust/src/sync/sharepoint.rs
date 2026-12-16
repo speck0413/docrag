@@ -295,7 +295,7 @@ fn push(out: &mut Value, key: &str, v: Value) {
 }
 
 fn finish(out: &mut Value, o: &SyncOpts, touched: &[Value]) -> Result<(), String> {
-    let warnings = super::refresh_index(o, touched)?;
+    let warnings = super::refresh_index(o, &mut touched.to_vec())?;
     if !warnings.is_empty() {
         out["warnings"] = json!(warnings);
     }

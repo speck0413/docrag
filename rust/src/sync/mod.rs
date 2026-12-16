@@ -280,16 +280,16 @@ pub fn prepare(o: &SyncOpts) -> Result<(), String> {
     }
 }
 
-/// Bring the search index up to date after a sync; returns the touched rows' warnings, as Python's `finish_index`.
-pub fn refresh_index(o: &SyncOpts, touched: &[Value]) -> Result<Vec<String>, String> {
+/// Bring the search index up to date after a sync, as Python's `finish_index`: a failed refresh is a warning on the
+/// folder's last touched row. Returns the touched rows' warnings.
+pub fn refresh_index(o: &SyncOpts, touched: &mut [Value]) -> Result<Vec<String>, String> {
     if !o.index {
         return Ok(Vec::new());
     }
     if let Some(w) = &o.rust {
         // As sharepoint.py `finish_index`: each touched folder once, a failure a warning on its last row.
-        let mut rows = touched.to_vec();
-        publish::refresh_indexes(&o.roots()?, &mut rows, &w.indexer);
-        return Ok(rows.iter().filter_map(|row| row["warning"].as_str().map(String::from)).collect());
+        publish::refresh_indexes(&o.roots()?, touched, &w.indexer);
+        return Ok(touched.iter().filter_map(|row| row["warning"].as_str().map(String::from)).collect());
     }
     let mut c = o.writer_command();
     c.arg("index");

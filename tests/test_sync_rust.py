@@ -420,6 +420,41 @@ def test_rust_github_images_and_replace(tmp_path, env):
             assert image.getpixel((0, 0))[0] == red
 
 
+def test_rust_github_import_reports_a_failed_index_refresh(tmp_path, env):
+    """As Python's add: the documents stay stored and the refresh failure is a warning on the folder's last row."""
+    repo = tmp_path / "host/org/manual"
+    repo.mkdir(parents=True)
+    clean = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
+
+    def commit(name: str):
+        (repo / name).write_text(f"# {name}\nflow text\n")
+        for args in (["add", "."], ["commit", "-qm", name]):
+            subprocess.check_call(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+                                  cwd=repo, env=clean)
+
+    subprocess.check_call(["git", "init", "-q", "-b", "main"], cwd=repo, env=clean)
+    commit("a.md")
+    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md", search=True,
+                    extra=f'github_base_url="{repo.parents[1].as_uri()}"\nwriter = "rust"\nindexer = "rust"')
+    args = ["writer-import-github", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
+    proc = rust(args, cfg, env)
+    assert proc.returncode == 0 and "warning" not in proc.stdout, proc.stdout + proc.stderr
+    index = tmp_path / "md/docs/v/t/v1/.docrag-index"
+    assert index.is_dir()
+    for f in index.iterdir():
+        f.unlink()
+    index.rmdir()
+    index.write_text("not a folder")
+    commit("b.md")
+    proc = rust(args, cfg, env)
+    assert proc.returncode == 0, proc.stderr
+    rows = json.loads(proc.stdout)["results"]
+    assert [r["status"] for r in rows] == ["already_ingested", "ingested"]
+    assert rows[-1]["warning"].startswith("Document stored. Run docrag-ingest index to refresh search.")
+    assert "is not a folder" in rows[-1]["warning"]
+
+
 def test_rust_github_limits_before_download(tmp_path, env):
     files = "".join(f"M 100644 inline docs/{i}.md\ndata 6\nfile{i}\n" for i in range(5))
     big = "x" * (2 << 20)
