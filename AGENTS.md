@@ -106,7 +106,10 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
     library beside the binary (glibc 2.34 or later).
   - Windows uses `.zip`. CI tests both Rust feature sets. Build before pytest so it exercises that binary.
 - **Before a release, run the review council:** `scripts/council.py --base <last tag>`.
-  - **Members:** four independent reviewers, Claude on code, ops and release, plus GPT-6.3-Astra in Codex. Each works on its own snapshot of the working tree.
+  - **Members:** three independent reviewers, all Claude Opus, on code, ops and release. Each works on its own
+    snapshot of the working tree, and Claude Opus chairs.
+  - **Severity by risk:** likelihood in real use times harm. Cases that need forced faults, injected errors or
+    planted files are nits, never blockers.
   - **Output:** a merged `council/<time>/verdict.md` (gitignored).
   - **Rule:** don't tag a release that the verdict calls NOT READY for production.
 
