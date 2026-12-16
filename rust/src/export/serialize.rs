@@ -16,7 +16,9 @@
 //!   (docling-core skips them where they sit in the body tree).
 //! - Fix: blocks inside a list item (code, a table, a paragraph, a sub-list next to them) are written after the
 //!   item's text, indented to its content column with blank lines around them, as docling-core's
-//!   `_serialize_list_continuations` does, instead of flush left.
+//!   `_serialize_list_continuations` does, instead of flush left. At any depth, a block that sits directly in a
+//!   list is indented to the list's level, and a sub-list that follows a block of its list is not hung on an
+//!   empty item (docling-core's list serializer).
 //! - Fix: a table inside a table cell is flattened to its cells' text, joined with spaces and without its
 //!   caption, as docling-core does for a table nested in a rich cell (`_collect_subtree_text`).
 use serde_json::Value as V;
@@ -501,14 +503,28 @@ impl<'a> Writer<'a> {
                 self.gap = true;
                 return;
             }
+            // docling-core hangs a sub-list on an empty item only when nothing of the outer list came before it
+            // (`_sublist_child_of_part` before any `item_seen`); after a table or an item it is indented as is.
             let empty_parent = owner.is_some_and(|p| {
-                p["children"][0]["$ref"] == n["self_ref"] && self.resolve(&p["parent"]).is_some_and(|g| g["label"] == "list")
+                p["children"][0]["$ref"] == n["self_ref"]
+                    && self.resolve(&p["parent"]).is_some_and(|g| {
+                        g["label"] == "list"
+                            && array(&g["children"])
+                                .iter()
+                                .take_while(|r| r["$ref"] != p["self_ref"])
+                                .filter_map(|r| self.resolve(r))
+                                .all(|s| s["content_layer"] == "furniture")
+                    })
             });
             let first = if empty_parent && level > 0 { format!("{}-   ", "    ".repeat(level - 1)) } else { pad.clone() };
             value = format!("{first}{m} {}", value.replace('\n', &format!("\n{pad}")))
-        } else if !value.is_empty() && owner.is_some_and(|p| p["label"] == "list") {
-            let pad = " ".repeat(level * 4);
-            value = format!("{pad}{}", value.replace('\n', &format!("\n{pad}")))
+        } else if !value.is_empty()
+            && !value.starts_with(' ')
+            && owner.or_else(|| self.resolve(&n["parent"])).is_some_and(|p| p["label"] == "list")
+        {
+            // docling-core's list serializer indents every other child of a list (a code block, a table, a
+            // paragraph) to the list's level, as `textwrap.indent` does.
+            value = indent(&value, &" ".repeat(level * 4))
         }
         if !value.is_empty() {
             out.emit(sep(out), &value, page);

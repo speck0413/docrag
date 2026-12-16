@@ -40,7 +40,7 @@ def both(tmp_path: Path, name: str, ocr_words: bool, md_name: str = "sub/a b.md.
 
 
 @pytest.mark.parametrize("ocr_words", [False, True])
-@pytest.mark.parametrize("name", ["paged", "flat", "lists", "stations"])
+@pytest.mark.parametrize("name", ["paged", "flat", "lists", "nested", "stations"])
 def test_rust_export_matches_python(tmp_path, monkeypatch, name, ocr_words):
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
     py, rs, py_stage, rs_stage = both(tmp_path, name, ocr_words)
@@ -75,6 +75,12 @@ def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     assert "10. Tenth\n\n    ```\n    ten\n    ```\n\n- b) Lettered\n\n  Lettered body.\n\n3. \n   ```\n" in lists
     # A table in a table cell is flattened to its cells' text, unescaped and without its caption.
     assert "| range    | Index options:  min max both_required both_required |" in lists and "Range options" not in lists
+    # Blocks directly in a nested list are indented to its level; a sub-list after a table is no empty item.
+    nested, _, _, _ = both(tmp_path / "nested", "nested", False)
+    assert "- options\n    Encryption options\n\n    | Option " in nested
+    assert "| algorithm | string |\n        - AEAD\\_DETERMINISTIC\n        - AEAD\\_RANDOM\n    ```\n    aws: {\n" in nested
+    assert "1. Build it with one of:\n    - generic\n        ```\n        ./configure --with-pdo-odbc=generic\n\n" \
+           "        # done\n        ```" in nested
 
 
 def test_rust_zst_matches_the_store(tmp_path):

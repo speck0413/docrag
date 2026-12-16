@@ -15,7 +15,8 @@ default writer and the store format is unchanged; everything below is opt-in.
   docmill's, with four fixes, each as docling-core does it: an unmarked item in a numbered list is numbered;
   captions and footnotes are written only with their table or picture, without their own formatting, link or
   line breaks; blocks inside a list item (code, tables, paragraphs, a sub-list next to them) are indented
-  under the item instead of flush left; and a table inside a table cell is flattened to its cells' text.
+  under the item instead of flush left, at any depth (a block directly in a nested list too); and a table inside
+  a table cell is flattened to its cells' text.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under

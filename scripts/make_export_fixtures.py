@@ -123,6 +123,33 @@ def lists() -> DoclingDocument:
     return doc
 
 
+def nested() -> DoclingDocument:
+    """Blocks that sit directly in a nested list (PHP manual pages, as docmill reads them): a table with its caption,
+    then a sub-list and a code block, and a code block in a list two levels down inside an item with blocks."""
+    doc = DoclingDocument(name="nested")
+    params = doc.add_group(label=GroupLabel.LIST)
+    doc.add_list_item("value", enumerated=False, marker="", parent=params)
+    options = doc.add_list_item("options", enumerated=False, marker="", parent=params)
+    inner = doc.add_group(label=GroupLabel.LIST, parent=options)
+    cells = [TableCell(text=t, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                       end_col_offset_idx=c + 1, column_header=r == 0)
+             for r, row in enumerate([["Option", "Type"], ["algorithm", "string"]]) for c, t in enumerate(row)]
+    caption = doc.add_text(DocItemLabel.CAPTION, "Encryption options", parent=inner)
+    doc.add_table(data=TableData(num_rows=2, num_cols=2, table_cells=cells), caption=caption, parent=inner)
+    constants = doc.add_group(label=GroupLabel.LIST, parent=inner)
+    doc.add_list_item("AEAD_DETERMINISTIC", enumerated=False, marker="", parent=constants)
+    doc.add_list_item("AEAD_RANDOM", enumerated=False, marker="", parent=constants)
+    doc.add_code("aws: {\n    key: <string>\n}", parent=inner)
+    doc.add_text(DocItemLabel.TEXT, "Installation")
+    steps = doc.add_group(label=GroupLabel.LIST)
+    build = doc.add_list_item("Build it with one of:", enumerated=True, marker="1.", parent=steps)
+    flavours = doc.add_group(label=GroupLabel.LIST, parent=build)
+    generic = doc.add_list_item("generic", enumerated=False, marker="", parent=flavours)
+    how = doc.add_group(label=GroupLabel.LIST, parent=generic)
+    doc.add_code("./configure --with-pdo-odbc=generic\n\n# done", parent=how)
+    return doc
+
+
 def stations() -> DoclingDocument:
     sys.path.insert(0, str(OUT.parents[2] / "src"))
     from docrag_ingest import ingest
@@ -132,7 +159,7 @@ def stations() -> DoclingDocument:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    docs = {"paged": paged, "flat": flat, "lists": lists}
+    docs = {"paged": paged, "flat": flat, "lists": lists, "nested": nested}
     if "--stations" in sys.argv:
         docs["stations"] = stations
     for name, make in docs.items():
