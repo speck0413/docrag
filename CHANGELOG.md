@@ -28,7 +28,8 @@ default writer and the store format is unchanged; everything below is opt-in.
   and `.tar.zst` with the writer's limits and checks and lists the same members, warnings and errors as
   docrag-ingest (`tests/test_unpack_rust.py` compares them on hostile archives). Fixed in docrag-ingest: with
   current Python 3.13 the strict TAR header check never ran, so a damaged later header followed by zero blocks
-  ended the archive early instead of failing.
+  ended the archive early instead of failing; and on Python 3.11 a damaged LZMA member in a ZIP now gives the
+  "Cannot unpack archive" message instead of a bare "Invalid data stream".
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).

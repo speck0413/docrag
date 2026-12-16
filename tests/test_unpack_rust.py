@@ -13,6 +13,7 @@ import json
 import lzma
 import struct
 import subprocess
+import sys
 import tarfile
 import zipfile
 import zlib
@@ -264,6 +265,10 @@ def test_zip_name_encodings(tmp_path, monkeypatch):
     assert "'utf-8' codec can't decode byte 0xff" in same(tmp_path, monkeypatch, bad)["error"]
 
 
+def files_of(result: dict) -> list[str]:
+    return [path for _, path in result["members"]]
+
+
 def test_zip_unicode_path_extra_field(tmp_path, monkeypatch):
     archive = tmp_path / "upath.zip"
     raw_name = b"plain.md"
@@ -273,7 +278,10 @@ def test_zip_unicode_path_extra_field(tmp_path, monkeypatch):
         info = zipfile.ZipInfo("plain.md")
         info.extra = extra
         z.writestr(info, b"x")
-    assert same(tmp_path, monkeypatch, archive)["files"] == ["\u00fcber.md"]
+    if sys.version_info >= (3, 12):
+        assert same(tmp_path, monkeypatch, archive)["files"] == ["\u00fcber.md"]
+    else:  # zipfile reads the Unicode path field from Python 3.12 on; Rust follows 3.12+
+        assert files_of(rust(archive, tmp_path / "rs", "", (cli.MAX_MEMBERS, cli.MAX_GB), (), None, None)) == ["\u00fcber.md"]
 
 
 def test_zip_duplicates_and_file_folder_clash(tmp_path, monkeypatch):

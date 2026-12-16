@@ -389,6 +389,11 @@ def _unpack(apath: Path, prefix: str, into: Path, limits=None, roots=(), reserve
             raise ValueError(f"Duplicate archive member {rel} in {apath.name}. Rename or remove it and retry.") from None
         except RuntimeError as exc:
             raise ValueError(f"Cannot unpack {apath.name}. Check the archive and retry. {exc}") from None
+        except OSError as exc:
+            if exc.errno is not None:
+                raise
+            # Python 3.11's zipfile reports damaged LZMA data as a bare OSError ("Invalid data stream").
+            raise zipfile.BadZipFile(str(exc)) from exc
         if store.ext_lower(rel) in store.INGEST_EXTS:
             out.append((rel, dest))
     return sorted(out)
