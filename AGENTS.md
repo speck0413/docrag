@@ -10,8 +10,8 @@ them with citations back to the original page. They also get figures as PNGs, ve
 ## Architecture (one diagram: docs/architecture.png)
 | part | owns | never |
 |---|---|---|
-| `docrag` (Rust, `rust/src/`) | every read: CLI, MCP (`docrag mcp`), HTTP server (`docrag serve`), federation of several stores, the query side of search; `docrag ingest` only *hands files over* | writes `md/` (except timeout cleanup below), `raw/`, `archive/` or the index |
-| `docrag-ingest` (Python, `src/docrag_ingest/`) | every write: Docling conversion, originals, manifests, versions and latest, replace and archive, archive unpacking, search index, SharePoint/OneDrive | serves readers, or speaks HTTP or MCP |
+| `docrag` (Rust, `rust/src/`) | every read: CLI, MCP (`docrag mcp`), HTTP server (`docrag serve`), federation of several stores, the query side of search; `docrag ingest` *hands files over*, and with `writer = "rust"` (0.5.0, experimental) publishes them itself (below) | writes `md/` (except timeout cleanup and the Rust writer below), `raw/`, `archive/` or the index |
+| `docrag-ingest` (Python, `src/docrag_ingest/`) | the default writer: Docling conversion, originals, manifests, versions and latest, replace and archive, archive unpacking, search index, SharePoint/OneDrive | serves readers, or speaks HTTP or MCP |
 | the store on disk | the contract, in `docs/STORE_FORMAT.md` | n/a |
 
 - **Timeout cleanup exception.** After the timed-out writer exits, Rust may delete only the
@@ -29,6 +29,12 @@ them with citations back to the original page. They also get figures as PNGs, ve
     publication under the Python writer's lock files (`md/.ingest.lock`, `<folder>/.docrag-index.lock`).
     Chunks are identical; `meta.json` `indexer` records the builder, and the other builder rebuilds, so bge
     vectors from the two never mix.
+- **Rust writer (0.5.0, experimental, opt-in).** With `writer = "rust"`, `docrag ingest`, uploads and the Rust
+  syncs publish with `docrag writer-add` instead of `docrag-ingest add` (docmill conversions only). During 0.5.0
+  either writer may write a store: both take the same lock files with the same lock kind, so they exclude each
+  other, and each replays and finishes the other's journals (`.pending.json`, `.claim.json`) and stages. The store
+  either writes is byte-identical (`tests/test_writer_publish_rust.py`, `tests/test_contract.py`). Python stays the
+  default until the switch to one program (Roadmap).
 - **Modes** are chosen by external config (`docrag.toml`), never by separate builds or code forks:
   - **standalone** (default): a local or shared store.
   - **client:** `mode = "remote"`.

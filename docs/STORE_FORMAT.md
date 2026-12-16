@@ -1,7 +1,22 @@
 # docrag store format
 
-The Python `docrag-ingest` is the only writer. Rust reads the store and may remove only a timed-out job’s registered, unpublished stage. With `exporter = "rust"` the writer asks `docrag export-md` to fill its private stage with the Markdown and figures, and with `indexer = "rust"` `docrag index-build` refreshes the search index itself: it decides freshness, builds, signs and publishes `.docrag-index/` under the same lock files as the Python writer.
-This file is the contract between them; `tests/test_contract.py` checks it.
+There are two writers, and this file is the contract both follow. The Python `docrag-ingest` is the default writer.
+During 0.5.0 the Rust `docrag` may write a store too, when `docrag.toml` sets `writer = "rust"` (experimental,
+docmill conversions only): `docrag ingest`, server uploads and the OneDrive, SharePoint and GitHub syncs then
+publish to `md/`, `raw/` and `archive/` themselves (`docrag writer-add`). The two writers follow every rule below:
+
+- They take the same persistent OS lock files (`md/.ingest.lock`, stage `.lock`, `.owner.lock`,
+  `<folder>/.docrag-index.lock`) with the same lock kind (`flock` on Unix, `LockFileEx`/`msvcrt.locking` on Windows),
+  so they exclude each other, on one host or across hosts that share the store.
+- Each replays the other's `md/.pending.json` and `md/.claim.json` before it writes, removes the other's abandoned
+  stages, and continues the other's versions, latest rows, archives and ownership markers. A store may be written by
+  either, in any order; the result is the store Python alone would write, byte for byte.
+
+Without `writer = "rust"`, `docrag` writes nothing except that it may remove a timed-out job's registered, unpublished
+stage. With `exporter = "rust"` the Python writer asks `docrag export-md` to fill its private stage with the Markdown
+and figures, and with `indexer = "rust"` `docrag index-build` refreshes the search index itself: it decides
+freshness, builds, signs and publishes `.docrag-index/` under the same lock files as the Python writer.
+`tests/test_contract.py` checks this contract on stores written by each writer.
 
 ## Before upgrading to 0.4.0
 

@@ -11,9 +11,14 @@ It comes as two programs:
 | `docrag` | Rust, one file (the Linux glibc build adds `libonnxruntime.so.1` beside it) | reads the store: CLI, MCP server, HTTP server |
 | `docrag-ingest` | Python (Docling) | writes the store: converts documents, keeps originals and versions, builds the search index |
 
-`docrag` never writes the store. Its `ingest` command hands each file to `docrag-ingest`, either on the same
-machine or on the server. The two programs share only the on-disk format ([docs/STORE_FORMAT.md](docs/STORE_FORMAT.md))
+By default `docrag` never writes the store. Its `ingest` command hands each file to `docrag-ingest`, either on the
+same machine or on the server. The two programs share only the on-disk format ([docs/STORE_FORMAT.md](docs/STORE_FORMAT.md))
 and the command-line contract of `docrag-ingest add`.
+
+During 0.5.0 `docrag` can also write the store itself, as an experiment: with `writer = "rust"` in `docrag.toml`,
+`docrag ingest`, uploads and the syncs publish without Python (docmill conversions only). Either writer may write a
+store: they take the same locks, so they exclude each other, and each finishes the other's interrupted work.
+Try it on stores you can rebuild.
 
 ## Two ways to run it
 

@@ -55,6 +55,41 @@ def test_latest_is_per_document(corpus: Path, env: dict) -> None:
     assert {l.split("] ", 1)[1] for l in out[1:]} == {f"{W}/v2.0/ds.md.zst", f"{W}/v1.0/my notes.txt.zst", f"{W}/v1.0/sub/deep.md.zst"}
 
 
+def test_store_written_by_the_rust_writer(tmp_path: Path, env: dict) -> None:
+    """writer = "rust" (`docrag writer-add`) writes the contract: the reader finds its manifests, versions, latest rows
+    and read-only originals, and the Python writer continues the store."""
+    src = tmp_path / "src"
+    for v, volts in (("v1", "3.3 V"), ("v2", "5 V")):
+        (src / v / "sub").mkdir(parents=True)
+        (src / v / "ds.md").write_text(f"# Widget Datasheet\nVcc {volts}\n", encoding="utf-8")
+    (src / "v1" / "my notes.txt").write_bytes(b"note one\r\nline two\n")
+    (src / "v1" / "sub" / "deep.md").write_text("# Deep\nVcc 1.8 V in deep\n", encoding="utf-8")
+    store = tmp_path / "store"
+    roots = ["--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive")]
+    for v in ("v1", "v2"):
+        r = docrag(["writer-add", str(src / v), "--vendor", "acme", "--tool", "widget", "--version", v[1:] + ".0",
+                    *roots, "--no-index"], tmp_path, env)
+        assert r.returncode == 0, r.stderr
+    header = (store / "md" / W / "v1.0/manifest.tsv").read_text(encoding="utf-8").split("\n")[0]
+    assert header.split("\t")[:3] == ["md_path", "raw_path", "raw_sha256"]
+    c = write_cfg(tmp_path, md=store / "md", extra=f'allow_originals=["{W}"]')
+    st = json.loads(docrag(["stat", f"{W}/v1.0/my notes.txt.zst"], c, env).stdout)[0]
+    assert st["is_latest"] is True and st["version"] == "v1.0"
+    raw = store / st["raw_path"]
+    assert raw.read_bytes() == b"note one\r\nline two\n"
+    if os.name != "nt":
+        assert not raw.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+    out = docrag(["grep", "-l", "Vcc|note"], c, env).stdout.splitlines()
+    assert {l.split("] ", 1)[1] for l in out[1:]} == {f"{W}/v2.0/ds.md.zst", f"{W}/v1.0/my notes.txt.zst",
+                                                     f"{W}/v1.0/sub/deep.md.zst"}
+    # The Python writer adds v3.0 to the store Rust wrote; the reader sees its latest row.
+    (src / "v3").mkdir()
+    (src / "v3" / "ds.md").write_text("# Widget Datasheet\nVcc 12 V\n", encoding="utf-8")
+    assert add(store, [src / "v3" / "ds.md"], tmp_path, env, version="3.0").returncode == 0
+    st = json.loads(docrag(["stat", f"{W}/v3.0/ds.md.zst"], c, env).stdout)[0]
+    assert st["is_latest"] and [v["version"] for v in st["versions"]] == ["v1.0", "v2.0", "v3.0"]
+
+
 def test_version_flags(corpus: Path, env: dict) -> None:
     c = cfg(corpus)
     assert "3.3 V" in docrag(["grep", "Vcc", "-V", "1.0"], c, env).stdout  # "1.0" matches v1.0
