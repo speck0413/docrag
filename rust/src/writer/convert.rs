@@ -134,14 +134,18 @@ pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str) ->
         return Err("docmill returned no PDF pages. Check for encryption or damage and retry.".into());
     }
     let ph = export::placeholder();
-    let none = HashMap::new();
-    let text = export::export(&doc, stage, md_name, &export::Options { placeholder: &ph, figure_text: &none, ocr_words: true })?;
-    if pdf && stage.join(format!("{}_assets", export::assets_stem(md_name))).exists() {
-        // The Python writer adds the words a PDF prints inside each figure (pdfium's text layer); Rust cannot
-        // read them yet, and leaving them out would change the Markdown.
-        return Err("The Rust writer cannot yet add a PDF with figures, because it cannot read the text a PDF prints \
-                    inside them. Add this PDF with writer = \"python\" in docrag.toml."
-            .into());
+    // The words a PDF prints inside each figure (`_figure_text`). Without pdfium they cannot be read, and leaving
+    // them out would change the Markdown, so a PDF that keeps a figure is then refused.
+    let (figure_text, no_pdfium) = match pdf.then(|| super::figtext::read(src, &doc)) {
+        Some(Ok(words)) => (words, None),
+        Some(Err(e)) => (HashMap::new(), Some(e)),
+        None => (HashMap::new(), None),
+    };
+    let text = export::export(&doc, stage, md_name, &export::Options { placeholder: &ph, figure_text: &figure_text, ocr_words: true })?;
+    if let Some(e) = no_pdfium {
+        if stage.join(format!("{}_assets", export::assets_stem(md_name))).exists() {
+            return Err(e);
+        }
     }
     Ok((text, format!("docmill/schema-{version}")))
 }

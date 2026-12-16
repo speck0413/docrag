@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, RUST, add, free_port
+from conftest import PDFIUM, REPO, RUST, add, free_port
 
 pytestmark = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0,
                                 reason="install.sh is for Linux bundles and refuses root; CI's Rocky smoke step runs it as a user")
@@ -22,6 +22,7 @@ def bundle(tmp_path: Path) -> Path:
     shutil.copy(RUST, b / "docrag")
     if (RUST.parent / "libonnxruntime.so.1").is_file():  # the glibc build loads it from beside the binary
         shutil.copy(RUST.parent / "libonnxruntime.so.1", b / "libonnxruntime.so.1")
+        shutil.copy(PDFIUM, b / "libpdfium.so")  # and pdfium, as the glibc bundle holds it
     shutil.copytree(REPO / "templates", b / "templates")
     (b / "python").mkdir()
     (b / "python" / "docrag_ingest-0-py3-none-any.whl").write_bytes(b"placeholder: these tests never pip install")

@@ -18,6 +18,11 @@ Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
 on RHEL-family systems (installed by default) and `libssl3` on Debian 12 or Ubuntu 22.04 (`sudo apt install libssl3`;
 slim container images lack it).
+The glibc and Windows bundles also hold pdfium (`libpdfium.so`, `pdfium.dll`), which only `writer = "rust"` uses,
+to read the words a PDF prints inside its figures. It is the library from the pypdfium2 wheel the Python writer
+installs (5.15.2, pinned in `uv.lock`), so both writers read the same words; keep it beside `docrag` as well.
+`DOCRAG_PDFIUM` names another copy, for example in a source build
+`.venv/lib/python3.*/site-packages/pypdfium2_raw/libpdfium.so`. The static bundle cannot load it.
 ONNX Runtime, which runs search embeddings in both programs (and OCR in the writer), sends usage telemetry to
 Microsoft unless `ORT_DISABLE_TELEMETRY` is set. docrag and docrag-ingest set it to `1` at startup unless it is
 already set, so no telemetry leaves the host. Use the glibc bundle for a Linux server with search. The static bundle cannot run
@@ -151,7 +156,7 @@ Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 
 ```bash
 sudo dnf install -y python3.12
 tar -xzf docrag-0.5.0-linux-x86_64-glibc.tar.gz && cd docrag-0.5.0-linux-x86_64-glibc
-sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
+sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 libpdfium.so /opt/docrag/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
 sudo python3.12 -m venv /opt/venv
 sudo /opt/venv/bin/python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
@@ -300,7 +305,7 @@ docrag serve --host 0.0.0.0 --port 8321
   `/srv/docrag/docrag.toml`. Give the service account access to its store and use the absolute
   path `ingest_command = ["/opt/venv/bin/docrag-ingest"]` above `[paths]`.
   From the extracted Linux bundle, install the service binaries at the paths used below. From the glibc bundle,
-  install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
+  install `docrag`, `libonnxruntime.so.1` and `libpdfium.so` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
   and skip the first command below: copying `docrag` alone over the link leaves it without ONNX Runtime.
   Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount first. The
   `init` command creates the empty store as the service account and works with a nologin shell; the service then
@@ -700,9 +705,9 @@ turns on one store. `docrag ingest --from-github` publishes through it too. `doc
 through the hidden, experimental `docrag writer-sync-onedrive` and `docrag writer-sync-sharepoint`, which take the
 same arguments and publish in the same process. It
 converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling, figure captions, Markdown that links images, and any PDF that keeps a figure (96 px or more),
-whether or not the figure holds text, because the Python writer reads the words a PDF prints inside each figure
-with pdfium's text layer. With `search = true` it refreshes each touched version folder's index after the add:
+yet: Docling, figure captions and Markdown that links images. It reads the words a PDF prints inside each figure
+with the pdfium library beside `docrag` (see [Getting it](#getting-it)); without it, and always in the static
+bundle, a PDF that keeps a figure (96 px or more) is refused. With `search = true` it refreshes each touched version folder's index after the add:
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by
 running `docrag-ingest index`. A failed refresh is a warning on the result; the documents stay stored. SIGTERM
 or Ctrl+C stops an add as with Python: the running docmill is killed, a publication already begun finishes, and

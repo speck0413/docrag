@@ -39,6 +39,20 @@ if data.startswith(b"signal "):  # stop the writer mid-conversion, then hang unt
 if data.startswith(b"{"):  # a DoclingDocument given as is, broken or not
     (Path(args[-1]) / (Path(src).stem + ".json")).write_bytes(data)
     sys.exit()
+if data.startswith(b"%PDF") and b"%fake-pictures " in data:  # a real PDF naming its figures in a comment
+    from docling_core.types.doc import CoordOrigin
+    from PIL import Image
+    spec = json.loads(data.split(b"%fake-pictures ", 1)[1].split(b"\n", 1)[0])
+    doc = DoclingDocument(name=Path(src).stem)
+    for page in range(1, spec["pages"] + 1):
+        doc.add_page(page_no=page, size=Size(width=200, height=200))
+    doc.add_heading(text="Figures", prov=ProvenanceItem(page_no=1, charspan=(0, 1), bbox=BoundingBox(l=0, t=10, r=50, b=0)))
+    for i, (page, l, t, r, b, origin) in enumerate(spec["pictures"]):
+        bbox = BoundingBox(l=l, t=t, r=r, b=b, coord_origin=CoordOrigin[origin])
+        doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (120, 100), (40 * i, 80, 160)), dpi=72),
+                        prov=ProvenanceItem(page_no=page, charspan=(0, 0), bbox=bbox))
+    (Path(args[-1]) / (Path(src).stem + ".json")).write_text(json.dumps(doc.export_to_dict()))
+    sys.exit()
 text = data.decode("utf-8", "replace")
 lines = [line.strip() for line in text.splitlines() if line.strip()]
 doc = DoclingDocument(name=Path(src).stem)
@@ -348,7 +362,6 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
     files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "f.pdf": "PDF with a figure\n"})
     for args, message in [
         ([str(files / "pics.md")], "links images"),
-        ([str(files / "f.pdf")], "cannot yet add a PDF with figures"),
         ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
         ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
     ]:

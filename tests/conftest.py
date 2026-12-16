@@ -3,6 +3,7 @@ ports; search uses the offline `hash` embedder; no user config, no network, no m
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import os
@@ -27,6 +28,10 @@ def png_bytes(red=0):
 REPO = Path(__file__).resolve().parents[1]
 RUST = REPO / "target" / "release" / ("docrag.exe" if os.name == "nt" else "docrag")
 INGEST = [sys.executable, "-m", "docrag_ingest"]
+# The pdfium library pypdfium2 ships, which the Rust writer loads to read the text inside PDF figures (the bundles
+# carry the same file beside docrag).
+PDFIUM = Path(importlib.util.find_spec("pypdfium2_raw").origin).with_name(
+    "pdfium.dll" if os.name == "nt" else "libpdfium.dylib" if sys.platform == "darwin" else "libpdfium.so")
 
 
 @pytest.fixture
@@ -34,7 +39,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     e = {k: v for k, v in os.environ.items() if not k.startswith(("DOCRAG_", "FASTEMBED_"))}
     e.update({"DOCRAG_EMBED_MODEL": "hash", "FASTEMBED_CACHE_PATH": str(tmp_path / "models"),
               "TMPDIR": str(tmp_path / "tmp"), "TEMP": str(tmp_path / "tmp"), "TMP": str(tmp_path / "tmp"),
-              "PYTHONPATH": str(REPO / "src"), "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+              "PYTHONPATH": str(REPO / "src"), "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+              "DOCRAG_PDFIUM": str(PDFIUM)})
     (tmp_path / "tmp").mkdir()
     monkeypatch.setenv("DOCRAG_EMBED_MODEL", "hash")  # for in-process Python calls
     return e

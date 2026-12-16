@@ -74,6 +74,10 @@ jobs:
             features: ""
             bin: docrag.exe
             platform: windows-x86_64
+            # pdfium for the Rust writer's text inside PDF figures: the library of the pypdfium2 wheel uv.lock pins.
+            pdfium: https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl
+            pdfium_sha256: 74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd
+            pdfium_lib: pdfium.dll
           # glibc 2.34 or later (RHEL, Rocky and Alma 9, Ubuntu 22.04, Debian 12) with local search. Built on Rocky Linux 9
           # against Microsoft's ONNX Runtime shared library, which ships beside the binary: the static library that
           # ort-sys downloads needs glibc 2.38.
@@ -83,6 +87,9 @@ jobs:
             features: ""
             bin: docrag
             platform: linux-x86_64-glibc
+            pdfium: https://files.pythonhosted.org/packages/c8/e5/2e668bc1bc6fe22f9006694b5571a2dd2c9b874d6a21d16ee839c8f7f6ea/pypdfium2-5.15.2-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+            pdfium_sha256: dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37
+            pdfium_lib: libpdfium.so
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
@@ -114,6 +121,17 @@ jobs:
           echo "ORT_LIB_LOCATION=$RUNNER_TEMP/onnxruntime-linux-x64-1.31.0/lib" >> "$GITHUB_ENV"
           echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
           echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
+      - name: Fetch pdfium from the pinned pypdfium2 wheel (the static MUSL build cannot load it)
+        if: matrix.pdfium
+        shell: bash
+        run: |
+          mkdir -p pdfium-wheel
+          wheel="pdfium-wheel/$(basename "${{ matrix.pdfium }}")"
+          curl -sSfL -o "$wheel" "${{ matrix.pdfium }}"
+          echo "${{ matrix.pdfium_sha256 }}  $wheel" | sha256sum -c -
+          python -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("pypdfium2_raw/" + sys.argv[3]))' \
+            "$wheel" "pdfium-wheel/${{ matrix.pdfium_lib }}" "${{ matrix.pdfium_lib }}"
+          echo "PDFIUM_LIB=$PWD/pdfium-wheel/${{ matrix.pdfium_lib }}" >> "$GITHUB_ENV"
       - run: cargo build --locked --release --target ${{ matrix.target }} ${{ matrix.features }}
       - name: Run integration tests against the target binary
         shell: bash
@@ -123,6 +141,7 @@ jobs:
           mkdir -p target/release
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" target/release/
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" target/release/; fi
+          if [ -n "${PDFIUM_LIB:-}" ]; then cp "$PDFIUM_LIB" target/release/; fi
           uv sync --locked --extra dev --extra search --python 3.12
           cargo fetch --locked
           uv run --frozen --offline pytest tests -q
@@ -140,6 +159,7 @@ jobs:
           mkdir -p "$d/python"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$d/"
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" "$d/"; fi
+          if [ -n "${PDFIUM_LIB:-}" ]; then cp "$PDFIUM_LIB" "$d/"; fi
           cp wheel/*.whl "$d/python/"
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin templates "$d/"
