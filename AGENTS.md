@@ -58,7 +58,8 @@ them with citations back to the original page. They also get figures as PNGs, ve
 - **Authentication, authorisation, TLS, users and roles.** Put a proxy or network rules in front of the server.
 - **A database server.** The store is plain files on disk or a share.
 - **Answer generation or an LLM inside docrag.** Agents do the reasoning; docrag gives them sources.
-- **Editing documents in the store.** Change the original and ingest it again.
+- **Editing documents in place.** Change the original and ingest it again. The one planned exception is the
+  admin correction in the roadmap, which publishes a new version and never rewrites an existing one.
 - **A web UI.**
 - **Vision-language conversion by default.** granite-docling was evaluated and tabled; captions stay opt-in.
 
@@ -124,4 +125,8 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
     citations do not move.
   - The port keeps `docrag-ingest init`'s behaviour (`store.init_store`): claim only empty roots, recheck
     them under the `md/` lock, and never create missing parent folders.
+- **Admin corrections (0.5.1, after the port):** an admin corrects a document's Markdown with a CLI command
+  (`docrag correct`), published as a new version marked as a correction (who, when, why), keeping the original
+  conversion and its page citations. A later new original warns that the previous version had corrections.
+  Designed format-first in `docs/STORE_FORMAT.md`, Rust only. A browser editor comes later with the web UI.
 - Tabled for later: granite-docling v2 on extracted figures, and captions by default.
