@@ -33,7 +33,7 @@ jobs:
           components: clippy
       - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
       - run: shellcheck -S warning install.sh
-      - run: uv sync --locked --extra dev --extra search --python ${{ matrix.python }}
+      - run: uv sync --locked --extra dev --extra search --extra captions --python ${{ matrix.python }}
       - run: cargo build --locked --release ${{ matrix.static && '--no-default-features' || '' }}
       - run: cargo clippy --all-targets --locked --offline ${{ matrix.static && '--no-default-features' || '' }} -- -D warnings
       - run: cargo test --release --locked --offline ${{ matrix.static && '--no-default-features' || '' }}
@@ -123,7 +123,7 @@ jobs:
           mkdir -p target/release
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" target/release/
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" target/release/; fi
-          uv sync --locked --extra dev --extra search --python 3.12
+          uv sync --locked --extra dev --extra search --extra captions --python 3.12
           cargo fetch --locked
           uv run --frozen --offline pytest tests -q
       - run: uv build --wheel --out-dir wheel

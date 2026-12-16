@@ -88,6 +88,8 @@ struct Opts {
     reconvert: bool,
     markdown_name: String,
     docmill: String,
+    /// `--caption-url` and `--caption-model`, when captions are on.
+    caption: Option<(String, String)>,
     /// Provenance a sync hands over with one file (empty for a local add).
     source_url: String,
     source_version: String,
@@ -466,7 +468,8 @@ impl Doc<'_> {
         let mut from_file;
         let body: &mut dyn io::BufRead = if convert_body {
             stop::check()?;
-            let (text, version) = convert::convert(self.snapshot, &stage, &md_name, &o.docmill)
+            let captioner = o.caption.as_ref().map(|(url, model)| crate::export::caption::Captioner { url, model });
+            let (text, version) = convert::convert(self.snapshot, &stage, &md_name, &o.docmill, captioner.as_ref())
                 .map_err(|reason| {
                     if stop::stopping() {
                         return stop::interrupted();
@@ -998,9 +1001,6 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     if converter == "docmill" && a.ocr {
         return Err(fail("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.".into()));
     }
-    if !a.caption_url.is_empty() {
-        return Err(fail("Figure captions need writer = \"python\". Drop --caption-url or the writer setting.".into()));
-    }
     let docmill = docmill_path(&cfg);
     let Some(version) = a.doc_version.clone().filter(|_| a.git_ref.is_none() && a.path.is_empty() && !a.paths.is_empty()) else {
         return Err(fail("Supply input paths and --version, or use --from-github with optional --ref and --path.".into()));
@@ -1016,6 +1016,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         reconvert: a.reconvert,
         markdown_name: String::new(),
         docmill,
+        caption: (!a.caption_url.is_empty()).then(|| (a.caption_url.clone(), a.caption_model.clone())),
         source_url: String::new(),
         source_version: String::new(),
         graph_identity: None,
@@ -1217,6 +1218,8 @@ pub struct Handed<'a> {
     pub graph_identity: Option<(&'a str, &'a str)>,
     pub converter: &'a str,
     pub docmill: &'a str,
+    /// `--caption-url` and `--caption-model`, when captions are on.
+    pub caption: Option<(&'a str, &'a str)>,
 }
 
 /// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
@@ -1233,6 +1236,7 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
         reconvert: h.reconvert,
         markdown_name: String::new(),
         docmill: h.docmill.to_owned(),
+        caption: h.caption.map(|(u, m)| (u.to_owned(), m.to_owned())),
         source_url: h.source_url.to_owned(),
         source_version: h.source_version.to_owned(),
         graph_identity: h.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),

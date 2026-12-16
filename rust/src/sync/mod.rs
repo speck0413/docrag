@@ -217,6 +217,7 @@ pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
             graph_identity: file.graph_identity,
             converter: &w.converter,
             docmill: &w.docmill,
+            caption: o.caption.as_ref().map(|(u, m)| (u.as_str(), m.as_str())),
         };
         let roots = o.roots().map_err(IngestError::Failed)?;
         return publish::add_handed(&roots, &handed).map_err(|(exists, message)| {
@@ -494,9 +495,6 @@ fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common, rust:
     if converter.as_deref() == Some("docmill") && c.ocr {
         return Err("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.".into());
     }
-    if cfg.exporter.as_deref() == Some("rust") && !c.caption_url.is_empty() {
-        return Err("Figure captions need exporter = \"python\". Drop --caption-url or the exporter setting.".into());
-    }
     for (what, value) in [("category", &c.category), ("vendor", &c.vendor), ("tool", &c.tool)] {
         if !store::component(value) {
             return Err(format!("invalid {what}: {value}"));
@@ -504,9 +502,6 @@ fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common, rust:
     }
     let writer = if cfg.ingest_command.is_empty() { vec!["docrag-ingest".to_string()] } else { cfg.ingest_command.clone() };
     let rust = if rust || cfg.writer.as_deref() == Some("rust") {
-        if !c.caption_url.is_empty() {
-            return Err("Figure captions need writer = \"python\". Drop --caption-url or the writer setting.".into());
-        }
         Some(RustWriter {
             converter: converter.unwrap_or_else(|| "docling".into()),
             docmill: publish::docmill_path(cfg),

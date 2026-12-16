@@ -121,8 +121,9 @@ fn docmill(src: &Path, binary: &str) -> Result<Value, String> {
 }
 
 /// `ingest.convert_document` with `converter = "docmill"`: Markdown text and the manifest's `docling_version`.
-/// Figures go to `stage/<stem>_assets/`.
-pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str) -> Result<(String, String), String> {
+/// Figures go to `stage/<stem>_assets/`, captioned by `caption` when given.
+pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str, caption: Option<&export::caption::Captioner>)
+    -> Result<(String, String), String> {
     let mut doc = docmill(src, docmill_binary)?;
     let version = schema_version(&doc)?;
     // docling-core validates the document as Python loads it, before the PDF check.
@@ -135,7 +136,7 @@ pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str) ->
     }
     let ph = export::placeholder();
     let none = HashMap::new();
-    let text = export::export(&doc, stage, md_name, &export::Options { placeholder: &ph, figure_text: &none, ocr_words: true })?;
+    let text = export::export(&doc, stage, md_name, &export::Options { placeholder: &ph, figure_text: &none, ocr_words: true, caption })?;
     if pdf && stage.join(format!("{}_assets", export::assets_stem(md_name))).exists() {
         // The Python writer adds the words a PDF prints inside each figure (pdfium's text layer); Rust cannot
         // read them yet, and leaving them out would change the Markdown.

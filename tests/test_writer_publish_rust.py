@@ -350,7 +350,6 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
         ([str(files / "pics.md")], "links images"),
         ([str(files / "f.pdf")], "cannot yet add a PDF with figures"),
         ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
-        ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
     ]:
         r = add(tmp_path, env, "rs", [*args, *ARGS, "--version", "1"])
         assert r.returncode == 1 and message in r.stderr, r.stderr

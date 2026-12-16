@@ -680,7 +680,8 @@ exporter = "rust"   # default "python"
 ```
 
 The writer runs `DOCRAG_BIN` if set, else `docrag` on PATH; `docrag ingest` and `docrag serve` pass their own
-path. Figure captions (`--caption-url`) still need `exporter = "python"`. `scripts/export_parity.py` compares
+path. Figure captions (`--caption-url`) work with either exporter; only the Python one needs the captions
+extra. `scripts/export_parity.py` compares
 the two exporters on any set of documents.
 
 `indexer = "rust"` (default `"python"`) moves the search index to Rust: `docrag-ingest index` and the refresh
@@ -700,7 +701,7 @@ turns on one store. `docrag ingest --from-github` publishes through it too. `doc
 through the hidden, experimental `docrag writer-sync-onedrive` and `docrag writer-sync-sharepoint`, which take the
 same arguments and publish in the same process. It
 converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling, figure captions, Markdown that links images, and any PDF that keeps a figure (96 px or more),
+yet: Docling, Markdown that links images, and any PDF that keeps a figure (96 px or more),
 whether or not the figure holds text, because the Python writer reads the words a PDF prints inside each figure
 with pdfium's text layer. With `search = true` it refreshes each touched version folder's index after the add:
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by

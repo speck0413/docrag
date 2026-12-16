@@ -195,7 +195,7 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
 - **Conversion time:** PDFs take about 2 s a page on CPU, so a 1,000-page datasheet takes about half an hour.
 
 - All categories require `--vendor` and `--tool`. Reserve `_assets` folders for figures.
-- For OCR, captions or plain Markdown, run the Python writer on the store host, for example
+- For OCR or plain Markdown, run the Python writer on the store host, for example
   `docrag-ingest add scan.pdf --vendor acme --tool widget --version 1 --ocr --no-compress`.
   Supply `--caption-url` and `--caption-model` together. Both sync commands also accept these conversion flags.
 - The server gives the writer one hour per upload by default (`conversion_timeout_secs = 3600`).
