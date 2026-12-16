@@ -698,7 +698,8 @@ layer is Python-only). With `search = true` it refreshes each touched version fo
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by
 running `docrag-ingest index`. A failed refresh is a warning on the result; the documents stay stored. SIGTERM
 or Ctrl+C stops an add as with Python: the running docmill is killed, a publication already begun finishes, and
-the add exits 1 with "Add interrupted. Published N of M files."; rerun the same command to add the rest.
+the add exits 1 with "Add interrupted. Published N of M files."; rerun the same command to add the rest. The
+syncs and `--from-github` stop the same way at their next file.
 
 Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
 turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages

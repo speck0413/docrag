@@ -173,18 +173,32 @@ pub enum IngestError {
     /// The version exists with different content (exit 3).
     Exists(String),
     Failed(String),
+    /// A termination signal stopped the sync (`writer::stop`); the message is printed as it is.
+    Interrupted(String),
 }
 
 impl IngestError {
     pub fn message(&self) -> &str {
         match self {
-            IngestError::Exists(m) | IngestError::Failed(m) => m,
+            IngestError::Exists(m) | IngestError::Failed(m) | IngestError::Interrupted(m) => m,
         }
     }
 }
 
+/// What docrag-ingest prints when a signal stops it outside an add's own report.
+pub const INTERRUPTED: &str = "Add interrupted. Rerun the command to skip published files.";
+
+/// A signal stops a sync before its next file, as it stops an add (`writer::stop`): a publication that has begun
+/// finishes, temporary folders are removed as the sync unwinds, and the store's journal covers the rest.
+pub fn interrupted() -> IngestError {
+    IngestError::Interrupted(INTERRUPTED.into())
+}
+
 /// Publish one file and return its result row (`status`, `path`, `raw_sha256`, ...).
 pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
+    if writer::stop::stopping() {
+        return Err(interrupted());
+    }
     if let Some(w) = &o.rust {
         let handed = publish::Handed {
             path: file.path,
@@ -206,7 +220,13 @@ pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
         };
         let roots = o.roots().map_err(IngestError::Failed)?;
         return publish::add_handed(&roots, &handed).map_err(|(exists, message)| {
-            if exists { IngestError::Exists(message) } else { IngestError::Failed(message) }
+            if writer::stop::stopping() {
+                interrupted()
+            } else if exists {
+                IngestError::Exists(message)
+            } else {
+                IngestError::Failed(message)
+            }
         });
     }
     let mut c = o.writer_command();
@@ -256,6 +276,9 @@ pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
     }
     c.arg("--no-index");
     let (code, stdout, error) = o.run(c).map_err(IngestError::Failed)?;
+    if code != Some(0) && writer::stop::stopping() {
+        return Err(interrupted()); // docrag-ingest add stopped for the same signal
+    }
     match code {
         Some(0) => serde_json::from_slice::<Value>(&stdout)
             .ok()
@@ -352,14 +375,21 @@ impl SyncOpts {
 
 /// Run a writer subcommand; returns the exit code.
 pub fn run(cmd: SyncCmd, config: Option<&Path>) -> i32 {
+    writer::stop::install();
     match execute(cmd, config) {
         Ok(code) => code,
+        // Any failure after a signal (git or a download cut short too) is the interruption.
+        Err(e) if writer::stop::stopping() || matches!(e, IngestError::Interrupted(_)) => {
+            let message = if let IngestError::Interrupted(m) = &e { m.as_str() } else { INTERRUPTED };
+            eprintln!("{message}");
+            1
+        }
         Err(IngestError::Exists(e)) => {
             eprintln!("docrag error: {e}");
             store::EXIT_EXISTS
         }
-        Err(IngestError::Failed(e)) => {
-            eprintln!("docrag error: {e}");
+        Err(e) => {
+            eprintln!("docrag error: {}", e.message());
             1
         }
     }
@@ -368,6 +398,7 @@ pub fn run(cmd: SyncCmd, config: Option<&Path>) -> i32 {
 /// `docrag writer-add --from-github`: the GitHub import with the Rust writer. Returns the exit code, reporting
 /// a failure as `docrag-ingest add` does.
 pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
+    writer::stop::install();
     let outcome = (|| -> Result<(), IngestError> {
         let fail = IngestError::Failed;
         if !a.paths.is_empty() || a.name.is_some() {
@@ -403,6 +434,11 @@ pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
     })();
     match outcome {
         Ok(()) => 0,
+        Err(e) if writer::stop::stopping() || matches!(e, IngestError::Interrupted(_)) => {
+            let message = if let IngestError::Interrupted(m) = &e { m.as_str() } else { INTERRUPTED };
+            eprintln!("{message}");
+            1
+        }
         Err(e) => {
             eprintln!("docrag-ingest error: {}", e.message());
             if matches!(e, IngestError::Exists(_)) { store::EXIT_EXISTS } else { 1 }

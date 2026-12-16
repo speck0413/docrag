@@ -295,7 +295,14 @@ fn push(out: &mut Value, key: &str, v: Value) {
 }
 
 fn finish(out: &mut Value, o: &SyncOpts, touched: &[Value]) -> Result<(), String> {
+    // A signal during the sync or its index refresh ends it without a report, as docrag-ingest's KeyboardInterrupt.
+    if crate::writer::stop::stopping() {
+        return Err(super::INTERRUPTED.into());
+    }
     let warnings = super::refresh_index(o, &mut touched.to_vec())?;
+    if crate::writer::stop::stopping() {
+        return Err(super::INTERRUPTED.into());
+    }
     if !warnings.is_empty() {
         out["warnings"] = json!(warnings);
     }
@@ -420,6 +427,7 @@ pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64
             Ok(None) => {}
             Err(IngestError::Exists(e)) => push(&mut out, "conflicts", json!(format!("{rel}: {e}"))),
             Err(IngestError::Failed(e)) => push(&mut out, "errors", json!(format!("{rel}: {e}"))),
+            Err(IngestError::Interrupted(e)) => return Err(e),
         }
     }
     finish(&mut out, o, &touched)?;
@@ -715,6 +723,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                 }
                 Err(IngestError::Exists(e)) => push(&mut out, "conflicts", json!(format!("{rel} {label}: {e}"))),
                 Err(IngestError::Failed(e)) => push(&mut out, "errors", json!(format!("{rel} {label}: {e}"))),
+                Err(IngestError::Interrupted(e)) => return Err(e),
             }
         }
     }

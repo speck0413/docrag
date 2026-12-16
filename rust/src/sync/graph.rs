@@ -140,6 +140,9 @@ fn interactive_login(base: &str, client_id: &str) -> Result<Value, String> {
     let device = dc["device_code"].as_str().ok_or("SharePoint sign-in failed. Check app permissions and retry.")?;
     loop {
         std::thread::sleep(Duration::from_secs(interval));
+        if crate::writer::stop::stopping() {
+            return Err(super::INTERRUPTED.into()); // a signal ends the wait for the sign-in
+        }
         let form = [
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("client_id", client_id),

@@ -369,6 +369,7 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
     let repo = td.path().join("repo");
     let mut warnings = Vec::new();
     let mut results: Vec<Value> = Vec::new();
+    let mut total = 0;
     let outcome = (|| -> Result<(), IngestError> {
         let co = checkout(&repo, args, cfg, &mut warnings).map_err(failed)?;
         let rows = locked(o, || super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool)).map_err(failed)?;
@@ -380,6 +381,7 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
             return Err(failed(format!("invalid version: {}", co.version)));
         }
         let names = super::markdown_names(co.files.iter().map(|(rel, _)| rel.as_str()), &rows, &co.version).map_err(failed)?;
+        total = co.files.len();
         for (rel, path) in &co.files {
             let source_url = format!("{}{}/{}", co.prefix, co.commit, quote(rel, "/"));
             let file = IngestFile {
@@ -394,13 +396,14 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
             };
             match ingest(&file, o) {
                 Ok(res) => results.push(res),
+                Err(e @ IngestError::Interrupted(_)) => return Err(e),
                 Err(e) if co.files.len() > 1 => {
                     let published = results.iter().filter(|r| r["status"] == "ingested").count();
                     let message = format!("{} Published {published} of {} files. Rerunning the same command skips files already in the store.",
                         e.message(), co.files.len());
                     return Err(match e {
                         IngestError::Exists(_) => IngestError::Exists(message),
-                        IngestError::Failed(_) => IngestError::Failed(message),
+                        _ => IngestError::Failed(message),
                     });
                 }
                 Err(e) => return Err(e),
@@ -412,7 +415,20 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
         }
         Ok(())
     })();
+    // As docrag-ingest add: a signal before the refresh reports what was published, with the results; one during
+    // the refresh ends the import without them (KeyboardInterrupt raised inside the refresh).
+    let stopped = crate::writer::stop::stopping();
+    let outcome = if stopped {
+        let published = results.iter().filter(|r| r["status"] == "ingested").count();
+        Err(IngestError::Interrupted(format!("Add interrupted. Published {published} of {total} files. Rerunning the \
+                                              same command skips files already in the store.")))
+    } else {
+        outcome
+    };
     let index = super::refresh_index(o, &mut results);
+    if !stopped && crate::writer::stop::stopping() {
+        return Err(super::interrupted());
+    }
     if !warnings.is_empty() {
         match results.first_mut() {
             Some(first) => {

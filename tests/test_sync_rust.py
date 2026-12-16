@@ -455,6 +455,73 @@ def test_rust_github_import_reports_a_failed_index_refresh(tmp_path, env):
     assert "is not a folder" in rows[-1]["warning"]
 
 
+def stopping_docmill(tmp_path, env) -> dict:
+    """The publish tests' fake docmill: a document reading `signal SIGTERM` sends it to the writer, then hangs."""
+    import sys
+
+    from test_writer_publish_rust import FAKE
+
+    program = tmp_path / "fake-docmill.py"
+    program.write_text(f"#!{sys.executable}\n" + FAKE)
+    program.chmod(0o700)
+    return dict(env, DOCRAG_DOCMILL=str(program))
+
+
+def stopped_cleanly(env, root: Path) -> bool:
+    """docmill was killed, and no stage, journal or temporary checkout was left behind."""
+    pid = int((Path(env["TMPDIR"]) / "docmill.pid").read_text())
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        pass
+    leftovers = [p for pat in (".ingest-stage.*", ".stage-*", ".pending.json") for p in root.rglob(pat)]
+    return not leftovers and not list(Path(env["TMPDIR"]).glob("docrag-*"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
+def test_a_signal_stops_the_rust_syncs(tmp_path, env):
+    """SIGTERM stops a Rust sync or GitHub import at its next file as it stops an add: docmill is killed, a
+    publication that began finishes, temporary folders are removed, and a rerun adds the rest."""
+    env = stopping_docmill(tmp_path, env)
+    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md", extra='writer = "rust"\nconverter = "docmill"')
+    sync = tmp_path / "OneDrive"
+    sync.mkdir()
+    old = time.time() - 3600
+    for name, text in (("a.md", "# A\n"), ("b.html", "signal SIGTERM\n"), ("c.md", "# C\n")):
+        (sync / name).write_text(text)
+        os.utime(sync / name, (old, old))
+    r = onedrive(cfg, env, sync)
+    assert r.returncode == 1 and r.stdout == "", r.stdout + r.stderr
+    assert "Add interrupted. Rerun the command to skip published files." in r.stderr.splitlines(), r.stderr
+    assert stopped_cleanly(env, tmp_path / "md")
+    (sync / "b.html").write_text("B\n")
+    os.utime(sync / "b.html", (old, old))
+    assert onedrive(cfg, env, sync).returncode == 0
+
+    repo = tmp_path / "host/org/manual"
+    repo.mkdir(parents=True)
+    clean = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
+    for name, text in (("a.md", "# A\n"), ("b.html", "signal SIGTERM\n"), ("c.md", "# C\n")):
+        (repo / name).write_text(text)
+    for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.check_call(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+                              cwd=repo, env=clean)
+    settings = cfg / "docrag.toml"
+    settings.write_text(f'github_base_url="{repo.parents[1].as_uri()}"\n' + settings.read_text())
+    args = ["--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
+    for command in (["writer-import-github"], ["writer-add"]):
+        (Path(env["TMPDIR"]) / "docmill.pid").unlink()
+        r = rust([*command, *args], cfg, env)
+        assert r.returncode == 1, r.stdout + r.stderr
+        message = [line for line in r.stderr.splitlines() if line.startswith("Add interrupted. Published ")]
+        assert message and message[0].endswith(" of 3 files. Rerunning the same command skips files already in the "
+                                               "store."), r.stderr
+        assert stopped_cleanly(env, tmp_path / "md")
+        assert all(row["status"] in ("ingested", "already_ingested") for row in json.loads(r.stdout)["results"])
+
+
 def test_rust_github_limits_before_download(tmp_path, env):
     files = "".join(f"M 100644 inline docs/{i}.md\ndata 6\nfile{i}\n" for i in range(5))
     big = "x" * (2 << 20)

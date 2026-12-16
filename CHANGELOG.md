@@ -37,8 +37,14 @@ default writer and the store format is unchanged; everything below is opt-in.
   with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and the OneDrive, SharePoint and GitHub syncs publish through it in process.
   SIGTERM or Ctrl+C stops it as it stops Python: docmill is killed, a publication already begun finishes, and it
-  exits 1 with "Add interrupted. Published N of M files." This covers `docrag ingest` and uploads; the Rust syncs
-  and `--from-github` do not catch signals yet.
+  exits 1 with "Add interrupted. Published N of M files." The Rust syncs and `--from-github` stop the same way at
+  their next file and remove their temporary folders, and a signal during the final index refresh is reported.
+- **The Rust exporter refuses what docling-core refuses**, with the same reason: a reference that does not
+  resolve (a child, parent, caption, footnote or table cell), an inconsistent tree, a table over 1,000,000 cells
+  or tables over 5,000,000 cells in all. Nesting deeper than 256 levels is refused instead of cut off. Before,
+  such a document could be published empty or with a table missing.
+- **TAR metadata is bounded** in both writers: a GNU long name or PAX header over 1 MiB, more than 32 of them
+  before one member, or global PAX data over 1 MiB in all is refused before it is read into memory.
 
 ## 0.4.2
 
