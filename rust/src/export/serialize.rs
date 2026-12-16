@@ -21,6 +21,10 @@
 //!   empty item (docling-core's list serializer).
 //! - Fix: a table inside a table cell is flattened to its cells' text, joined with spaces and without its
 //!   caption, as docling-core does for a table nested in a rich cell (`_collect_subtree_text`).
+//! - Fix: with pages, an item with no location of its own is left out of every page (its children and captions
+//!   are judged on their own), as docling-core's page filter does, instead of joining the page before it.
+//! - Added: item meta (summary, description, keywords, topics, classification, molecule, custom fields) after
+//!   the item, as docling-core's `MarkdownMetaSerializer` writes it; meta it places or formats otherwise is refused.
 use serde_json::Value as V;
 use std::collections::{BTreeMap, HashSet};
 
@@ -193,6 +197,141 @@ fn table(rows: &[Vec<String>]) -> String {
     lines.join("\n")
 }
 
+/// Python's `repr(float)`: the shortest digits that read back, fixed between 1e-4 and 1e16, else `1e-05` style.
+fn py_float(f: f64) -> String {
+    let sci = format!("{f:e}");
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let (sign, mantissa) = mantissa.strip_prefix('-').map_or(("", mantissa), |m| ("-", m));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    if !(-4..16).contains(&exp) {
+        let (first, rest) = mantissa.split_at(1);
+        let rest = rest.strip_prefix('.').map_or(String::new(), |r| format!(".{r}"));
+        let sign_e = if exp < 0 { "-" } else { "+" };
+        return format!("{sign}{first}{rest}e{sign_e}{:02}", exp.abs());
+    }
+    let point = exp + 1; // digits before the decimal point
+    if point <= 0 {
+        format!("{sign}0.{}{digits}", "0".repeat((-point) as usize))
+    } else if point as usize >= digits.len() {
+        format!("{sign}{digits}{}.0", "0".repeat(point as usize - digits.len()))
+    } else {
+        format!("{sign}{}.{}", &digits[..point as usize], &digits[point as usize..])
+    }
+}
+
+/// Python's `repr` of a JSON value, for the forms docmill and Docling write; None for one the Rust exporter does not
+/// reproduce (a string with characters Python may escape, or an object of more than one key, whose order the
+/// parsed JSON no longer holds).
+fn py_repr(v: &V) -> Option<String> {
+    Some(match v {
+        V::Null => "None".into(),
+        V::Bool(b) => if *b { "True" } else { "False" }.into(),
+        V::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => i.to_string(),
+            (_, Some(u)) => u.to_string(),
+            _ => py_float(n.as_f64()?),
+        },
+        V::String(s) => {
+            if s.chars().any(|c| !(' '..='~').contains(&c) && !"\n\r\t".contains(c)) {
+                return None;
+            }
+            let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+            let mut out = String::from(quote);
+            for c in s.chars() {
+                match c {
+                    '\\' => out += "\\\\",
+                    '\n' => out += "\\n",
+                    '\r' => out += "\\r",
+                    '\t' => out += "\\t",
+                    _ if c == quote => {
+                        out.push('\\');
+                        out.push(c)
+                    }
+                    _ => out.push(c),
+                }
+            }
+            out.push(quote);
+            out
+        }
+        V::Array(items) => format!("[{}]", items.iter().map(py_repr).collect::<Option<Vec<_>>>()?.join(", ")),
+        V::Object(map) if map.len() <= 1 => {
+            let pairs: Option<Vec<String>> =
+                map.iter().map(|(k, v)| Some(format!("{}: {}", py_repr(&V::from(k.as_str()))?, py_repr(v)?))).collect();
+            format!("{{{}}}", pairs?.join(", "))
+        }
+        V::Object(_) => return None,
+    })
+}
+
+/// The meta fields docling-core models, in its field order (`BaseMeta`, then `FloatingMeta`, then `PictureMeta`);
+/// a custom field (`namespace__name`) follows them.
+const META_FIELDS: [&str; 10] =
+    ["summary", "language", "entities", "keywords", "topics", "description", "classification", "molecule", "tabular_chart", "code"];
+
+/// docling-core `MarkdownMetaSerializer.serialize` without `mark_meta`: each field's text, blank lines between.
+fn meta_text(me: &str, meta: &V) -> Result<String, String> {
+    let cannot = |k: &str| {
+        format!("Item {me} has meta field {k}, which the Rust exporter cannot write yet. Export this document with \
+                 exporter = \"python\".")
+    };
+    let Some(map) = meta.as_object() else { return Ok(String::new()) };
+    let custom = map.keys().map(String::as_str).filter(|k| !META_FIELDS.contains(k));
+    let mut parts = Vec::new();
+    let mut custom_parts = 0;
+    for k in META_FIELDS.iter().copied().chain(custom) {
+        let v = &map.get(k).unwrap_or(&V::Null);
+        if v.is_null() {
+            continue;
+        }
+        let text = match k {
+            "summary" | "description" => string(&v["text"]).to_owned(),
+            "keywords" | "topics" => array(&v["values"]).iter().map(string).collect::<Vec<_>>().join(", "),
+            "molecule" => string(&v["smi"]).to_owned(),
+            "classification" => {
+                // `get_main_prediction`: the first of the highest confidence, else the first.
+                let predictions = array(&v["predictions"]);
+                let mut best: Option<(usize, f64)> = None;
+                for (i, p) in predictions.iter().enumerate() {
+                    if let Some(c) = p["confidence"].as_f64() {
+                        if best.is_none_or(|(_, b)| c > b) {
+                            best = Some((i, c));
+                        }
+                    }
+                }
+                let name = string(&predictions.get(best.map_or(0, |b| b.0)).unwrap_or(&V::Null)["class_name"]);
+                // `_humanize_text`: underscores to spaces, then `str.capitalize`.
+                let words = name.replace("__", "_").replace('_', " ");
+                let mut chars = words.chars();
+                chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect())
+            }
+            "language" | "entities" | "tabular_chart" | "code" => return Err(cannot(k)),
+            // `str(value or "")`: a string as it is, any other value as Python writes it, nothing for an empty one.
+            _ => {
+                let text = match v {
+                    V::String(s) => s.clone(),
+                    V::Bool(false) => String::new(),
+                    V::Number(n) if n.as_f64() == Some(0.0) => String::new(),
+                    V::Array(a) if a.is_empty() => String::new(),
+                    V::Object(o) if o.is_empty() => String::new(),
+                    _ => py_repr(v).ok_or_else(|| cannot(k))?,
+                };
+                custom_parts += usize::from(!text.is_empty());
+                text
+            }
+        };
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    // Python writes custom fields in the order the JSON gives them, which the parsed document no longer holds.
+    if custom_parts > 1 {
+        return Err(format!("Item {me} has more than one custom meta field, which the Rust exporter cannot write in \
+                            order yet. Export this document with exporter = \"python\"."));
+    }
+    Ok(parts.join("\n\n"))
+}
+
 // A nonempty fragment owns its leading separator. Emit it only when a
 // descendant actually writes text. Inline groups and table cells are
 // rendered off to the side, then recorded once at their final position.
@@ -224,6 +363,8 @@ struct Scope {
     level: usize,
     inline: bool,
     page: usize,
+    /// Inside a track that has a location: its items, which have none of their own, are on the track's page.
+    in_track: bool,
 }
 /// How an item is reached: through the tree, or as one of a floating item's captions or footnotes.
 #[derive(Clone, Copy, PartialEq)]
@@ -246,12 +387,49 @@ struct Writer<'a> {
     /// Writing page segments: a code item on no page is left out, so docling-core never resolves its footnotes
     /// (it does resolve those of a table or picture on no page).
     paged: bool,
+    /// Writing the items of a list (at any depth): docling-core places their meta in ways not copied here.
+    lists: usize,
     /// Why the document cannot be written as docling-core writes it; the first reason wins.
     error: Option<String>,
 }
 impl<'a> Writer<'a> {
     fn fail(&mut self, reason: String) {
         self.error.get_or_insert(reason);
+    }
+    /// docling-core's `MarkdownMetaSerializer` after an item's own part: its meta fields, each on its own
+    /// paragraph. A caption or footnote written with its item, or an item left out of the page, shows none.
+    /// Meta where docling-core places it differently (in a list, an inline group or a table cell, or a group's
+    /// meta, which docling-core repeats on each page it spans) is refused rather than misplaced.
+    fn meta(&mut self, n: &V, place: (Role, bool, bool), sep: &str, page: usize, out: &mut Render) {
+        let (role, excluded, inline) = place;
+        if role == Role::Attached || excluded || !n["meta"].is_object() {
+            return;
+        }
+        let me = string(&n["self_ref"]);
+        let text = match meta_text(me, &n["meta"]) {
+            Ok(text) => text,
+            Err(e) => return self.fail(e),
+        };
+        if text.is_empty() {
+            return;
+        }
+        let group = me.starts_with("#/groups/") || me == "#/body";
+        if self.lists > 0 || inline || self.in_cell > 0 || group && self.paged
+            || matches!(string(&n["label"]), "list" | "ordered_list" | "inline")
+        {
+            return self.fail(format!("Item {me} has meta where docling-core writes it in a way the Rust exporter \
+                                      does not copy yet. Export this document with exporter = \"python\"."));
+        }
+        out.emit(sep, &text, page);
+    }
+    /// docling-core's page filter (`get_excluded_refs` with `pages`): a document item with no location of its own,
+    /// outside a located track, is on no page and left out; its captions and children are judged on their own.
+    fn excluded(&self, n: &V, in_track: bool) -> bool {
+        let me = string(&n["self_ref"]);
+        self.paged
+            && !in_track
+            && array(&n["prov"]).is_empty()
+            && !(me.starts_with("#/groups/") || me == "#/body" || me == "#/furniture")
     }
     /// docling-core `_collect_subtree_text`: every text in the subtree joined with spaces (an inline group's runs
     /// as they are); a table gives its grid cells' text, a cell repeated in each slot it spans, rich cells once.
@@ -265,6 +443,9 @@ impl<'a> Writer<'a> {
         }
         let mut parts: Vec<String> = Vec::new();
         if n["label"] == "table" {
+            if self.excluded(n, false) {
+                return String::new();
+            }
             let data = &n["data"];
             let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
             // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
@@ -294,7 +475,7 @@ impl<'a> Writer<'a> {
             return parts.join(" ");
         }
         let text = string(&n["text"]);
-        if string(&n["self_ref"]).starts_with("#/texts/") && !text.is_empty() {
+        if string(&n["self_ref"]).starts_with("#/texts/") && !text.is_empty() && !self.excluded(n, false) {
             parts.push(text.to_owned())
         }
         for r in array(&n["children"]) {
@@ -375,7 +556,7 @@ impl<'a> Writer<'a> {
     }
     fn detached(&mut self, n: &'a V, depth: usize, inline: bool, level: usize) -> String {
         let mut render = Render::default();
-        self.node(n, Scope { depth, level, inline, page: 0 }, "", Role::Tree, &mut render);
+        self.node(n, Scope { depth, level, inline, page: 0, in_track: false }, "", Role::Tree, &mut render);
         render.text
     }
     /// docling-core numbers an item without a marker by its position when the list's first item is enumerated.
@@ -414,6 +595,8 @@ impl<'a> Writer<'a> {
                 page = self.part_number;
             }
         }
+        let in_track = scope.in_track || me.starts_with("#/tracks/") && !array(&n["prov"]).is_empty();
+        let excluded = self.excluded(n, scope.in_track);
         let owner = if matches!(label, "table" | "picture" | "caption" | "list_item") {
             let parent = self.resolve(&n["parent"]);
             if label == "caption" && parent.is_some_and(|p| matches!(string(&p["label"]), "table" | "picture")) {
@@ -444,7 +627,7 @@ impl<'a> Writer<'a> {
             }
             return;
         }
-        let inner = Scope { depth: depth + 1, level, inline: true, page };
+        let inner = Scope { depth: depth + 1, level, inline: true, page, in_track };
         if label != "code" {
             for cap in array(&n["captions"]) {
                 if let Some(v) = self.resolve(cap) {
@@ -455,55 +638,62 @@ impl<'a> Writer<'a> {
         let mut children = array(&n["children"]);
         let mut text = string(&n["text"]);
         let heading = matches!(label, "section_header" | "title");
-        let mut value = match label {
-            "table" | "document_index" => {
+        let mut value = if excluded {
+            if matches!(label, "table" | "document_index" | "picture") {
                 children = &[];
-                self.grid(&n["data"], depth)
             }
-            "picture" => {
-                children = &[];
-                self.placeholder.to_owned()
-            }
-            "code" => {
-                let block = code(text, string(&n["code_language"]), inline || n["hyperlink"].is_string());
-                if caption { block } else { decorate(block, n) }
-            }
-            "formula" if text.is_empty() && !string(&n["orig"]).is_empty() => "<!-- formula-not-decoded -->".to_owned(),
-            "formula" if !text.is_empty() => {
-                if inline {
-                    format!("${text}$")
-                } else {
-                    format!("$${text}$$")
+            String::new()
+        } else {
+            match label {
+                "table" | "document_index" => {
+                    children = &[];
+                    self.grid(&n["data"], depth)
                 }
-            }
-            _ if text.is_empty()
-                && (heading || label == "list_item")
-                && children.first().and_then(|r| self.resolve(r)).is_some_and(|v| v["label"] == "inline") =>
-            {
-                let group = self.resolve(&children[0]).unwrap();
-                children = &children[1..];
-                self.detached(group, depth + 1, true, level)
-            }
-            _ => {
-                let collapsed;
-                if heading {
-                    collapsed = text.replace('\n', " ");
-                    text = &collapsed
+                "picture" => {
+                    children = &[];
+                    self.placeholder.to_owned()
                 }
-                if caption {
-                    escape(text) // docling-core's `post_process` alone: no hard line breaks, no decoration
-                } else {
-                    let s = escape(text).split("\n\n").map(|s| s.replace('\n', "  \n")).collect::<Vec<_>>().join("\n\n");
-                    decorate(s, n)
+                "code" => {
+                    let block = code(text, string(&n["code_language"]), inline || n["hyperlink"].is_string());
+                    if caption { block } else { decorate(block, n) }
                 }
-            }
+                "formula" if text.is_empty() && !string(&n["orig"]).is_empty() => "<!-- formula-not-decoded -->".to_owned(),
+                "formula" if !text.is_empty() => {
+                    if inline {
+                        format!("${text}$")
+                    } else {
+                        format!("$${text}$$")
+                    }
+                }
+                _ if text.is_empty()
+                    && (heading || label == "list_item")
+                    && children.first().and_then(|r| self.resolve(r)).is_some_and(|v| v["label"] == "inline") =>
+                {
+                    let group = self.resolve(&children[0]).unwrap();
+                    children = &children[1..];
+                    self.detached(group, depth + 1, true, level)
+                }
+                _ => {
+                    let collapsed;
+                    if heading {
+                        collapsed = text.replace('\n', " ");
+                        text = &collapsed
+                    }
+                    if caption {
+                        escape(text) // docling-core's `post_process` alone: no hard line breaks, no decoration
+                    } else {
+                        let s = escape(text).split("\n\n").map(|s| s.replace('\n', "  \n")).collect::<Vec<_>>().join("\n\n");
+                        decorate(s, n)
+                    }
+                }
+        }
         };
-        if heading {
+        if heading && !excluded {
             let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
             value = format!("{} {}", "#".repeat(k), value.replace("  \n", " "))
         }
         let consumed = children.len() < array(&n["children"]).len();
-        if label == "list_item" {
+        if label == "list_item" && !excluded {
             let marker = string(&n["marker"]);
             let m = if matches!(marker, "-" | "+" | "*")
                 || marker.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
@@ -536,6 +726,7 @@ impl<'a> Writer<'a> {
                 let item = format!("{m} {value}{first_sep}{}", parts.join("\n\n"));
                 out.emit(sep(out), &indent(&item, &pad), page);
                 self.gap = true;
+                self.meta(n, (role, excluded, inline), "", page, out);
                 return;
             }
             // docling-core hangs a sub-list on an empty item only when nothing of the outer list came before it
@@ -579,14 +770,35 @@ impl<'a> Writer<'a> {
         attached.extend(trailing.iter().filter_map(|r| self.resolve(r)));
         let kids: Vec<&'a V> = children.iter().filter_map(|r| self.resolve(r)).collect();
         let list = matches!(label, "list" | "ordered_list");
-        for (child, role) in attached.into_iter().map(|c| (c, Role::Attached)).chain(kids.into_iter().map(|c| (c, Role::Tree))) {
+        // Meta follows an item's own text, a floating item's footnotes and captions too, and a group's children.
+        let place = (role, excluded, inline);
+        let group = me.starts_with("#/groups/") || me == "#/body";
+        if !group && !floating {
+            self.meta(n, place, sep(out), page, out);
+        }
+        let own = attached.len();
+        let steps: Vec<(&'a V, Role)> =
+            attached.into_iter().map(|c| (c, Role::Attached)).chain(kids.into_iter().map(|c| (c, Role::Tree))).collect();
+        let steps_len = steps.len();
+        self.lists += usize::from(list);
+        for (i, (child, role)) in steps.into_iter().enumerate() {
+            if floating && i == own {
+                self.meta(n, place, sep(out), page, out);
+            }
             let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
             let gap = std::mem::take(&mut self.gap) && list && out.text.len() != start;
             let before = if gap { "\n\n" } else { sep(out) };
             self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, before, role, out)
         }
+        if floating && steps_len == own {
+            self.meta(n, place, sep(out), page, out);
+        }
         if list {
+            self.lists -= 1;
             self.gap = false
+        }
+        if group {
+            self.meta(n, place, sep(out), page, out);
         }
     }
 }
@@ -597,7 +809,7 @@ pub fn markdown(doc: &V, placeholder: &str) -> Result<String, String> {
 }
 
 /// Each page's Markdown as docling-core's `export_to_markdown(page_no=p)` writes it, keyed by page number.
-/// Text before the first located item belongs to no page and is left out, as docling-core leaves it out.
+/// An item with no location of its own is on no page and left out, as docling-core leaves it out.
 pub fn pages(doc: &V, placeholder: &str) -> Result<BTreeMap<usize, String>, String> {
     let out = render(doc, placeholder, true)?;
     let mut pages: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
@@ -624,6 +836,7 @@ fn render(doc: &V, placeholder: &str, by_page: bool) -> Result<Render, String> {
         office: mime.contains("presentationml") || mime.contains("spreadsheetml"),
         part_number: 0,
         paged: by_page,
+        lists: 0,
         error: None,
     };
     writer.node(&doc["body"], Scope::default(), "", Role::Tree, &mut out);

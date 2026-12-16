@@ -233,3 +233,127 @@ def test_export_md_refuses_what_docling_core_refuses(tmp_path, env):
         parent = deep.add_group(label=GroupLabel.SECTION, parent=parent)
     deep.add_text(label=DocItemLabel.PARAGRAPH, text="deep", parent=parent)
     assert "nests items more than 256 levels deep" in run(deep.export_to_dict())
+
+
+def export_both(tmp_path: Path, doc: dict) -> tuple[str, str]:
+    """Python's `_export` and `docrag export-md` on one document; Rust's text is its error when it refuses."""
+    from docling_core.types.doc import DoclingDocument
+
+    graph = tmp_path / "graph.json"
+    graph.write_text(json.dumps(doc))
+    with ExitStack() as stack:
+        py = pipeline._export(DoclingDocument.model_validate(doc), tmp_path / "py", "x.md", None, stack, "", "")
+    out = tmp_path / "rs.md"
+    out.unlink(missing_ok=True)
+    r = subprocess.run([str(RUST), "export-md", str(graph), "--stage", str(tmp_path / "rs"), "--name", "x.md", "--out",
+                        str(out)], capture_output=True, text=True)
+    return py, out.read_text(encoding="utf-8") if r.returncode == 0 else r.stderr
+
+
+def located(page: int):
+    from docling_core.types.doc import BoundingBox, ProvenanceItem
+
+    return ProvenanceItem(page_no=page, charspan=(0, 1), bbox=BoundingBox(l=0, t=10, r=50, b=0))
+
+
+def test_items_with_no_page_are_left_out_as_in_python(tmp_path):
+    """With pages, docling-core leaves an item with no location of its own off every page (its children and
+    captions are judged on their own); Rust used to put it under the page before it."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, Size, TableCell, TableData
+
+    def cell(text):
+        return TableCell(text=text, start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0,
+                         end_col_offset_idx=1)
+
+    d = DoclingDocument(name="p")
+    for p in (1, 2):
+        d.add_page(page_no=p, size=Size(width=100, height=100))
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="unlocated first")
+    d.add_heading(text="Head one", prov=located(1))
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="unlocated after one")
+    items = d.add_group(label=GroupLabel.LIST)
+    parent = d.add_list_item(text="unlocated parent", parent=items)
+    d.add_list_item(text="located child", parent=d.add_group(label=GroupLabel.LIST, parent=parent), prov=located(1))
+    d.add_list_item(text="item located", parent=items, prov=located(1))
+    d.add_list_item(text="item unlocated", parent=items)
+    section = d.add_group(label=GroupLabel.SECTION)
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="in section unlocated", parent=section)
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="in section page two", parent=section, prov=located(2))
+    d.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[cell("located table")]), prov=located(2),
+                caption=d.add_text(label=DocItemLabel.CAPTION, text="caption unlocated"))
+    d.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[cell("unlocated table")]),
+                caption=d.add_text(label=DocItemLabel.CAPTION, text="caption located", prov=located(2)))
+    d.add_code(text="unlocated code")
+    d.add_picture()
+    run = d.add_group(label=GroupLabel.INLINE)
+    d.add_text(label=DocItemLabel.TEXT, text="run a ", parent=run, prov=located(2))
+    d.add_text(label=DocItemLabel.TEXT, text="run b", parent=run)
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="unlocated last")
+    py, rs = export_both(tmp_path, d.export_to_dict())
+    assert rs == py
+    assert "unlocated" not in py.replace("caption unlocated", "").replace("unlocated parent", "")
+    assert "located child" in py and "caption located" in py and "run a" in py and "run b" not in py
+
+
+def test_item_meta_is_written_as_python_writes_it(tmp_path):
+    """docling-core writes an item's meta after it (a floating item's after its footnotes and captions, a group's
+    after its children). Rust writes the same, and refuses meta it cannot place or format as Python does."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, TableCell, TableData
+
+    d = DoclingDocument(name="m")
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="Para one")
+    parent = d.add_text(label=DocItemLabel.PARAGRAPH, text="parent para")
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="child para", parent=parent)
+    d.add_heading(text="Head")
+    note = d.add_text(label=DocItemLabel.FOOTNOTE, text="a note")
+    table = d.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[TableCell(
+        text="c", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=1)]),
+        caption=d.add_text(label=DocItemLabel.CAPTION, text="Table 1"))
+    table.footnotes.append(note.get_ref())
+    d.add_code(text="x=1", caption=d.add_text(label=DocItemLabel.CAPTION, text="Listing 1"))
+    d.add_picture()
+    section = d.add_group(label=GroupLabel.SECTION)
+    d.add_text(label=DocItemLabel.PARAGRAPH, text="in section", parent=section)
+    doc = d.export_to_dict()
+    texts = {t["text"]: t for t in doc["texts"]}
+    texts["Para one"]["meta"] = {"summary": {"text": "A summary"}, "keywords": {"values": ["k1", "k2"]},
+                                 "acme__rows": [2, 1.5e-05, 1e16, 0.25, True, None, "it's", {"k": "v"}]}
+    texts["parent para"]["meta"] = {"topics": {"values": ["t"]}, "acme__empty": "", "acme__n": 0}
+    texts["Head"]["meta"] = {"acme__level": 3}
+    texts["Table 1"]["meta"] = {"summary": {"text": "never written: a caption's meta"}}
+    texts["a note"]["meta"] = {"summary": {"text": "never written: a footnote's meta"}}
+    doc["tables"][0]["meta"] = {"description": {"text": "table desc"}}
+    texts["x=1"]["meta"] = {"summary": {"text": "code summary"}}
+    doc["pictures"][0]["meta"] = {"description": {"text": "pic desc"}, "molecule": {"smi": "CCO"},
+                                  "classification": {"predictions": [{"class_name": "bar_chart", "confidence": 0.4},
+                                                                     {"class_name": "PIE__chart", "confidence": 0.9}]}}
+    doc["groups"][0]["meta"] = {"summary": {"text": "section summary"}}
+    doc["body"]["meta"] = {"summary": {"text": "body summary"}}
+    py, rs = export_both(tmp_path, doc)
+    assert rs == py and "Pie chart" in py and "[2, 1.5e-05, 1e+16, 0.25, True, None, \"it's\", {'k': 'v'}]" in py
+    assert "never written" not in py
+
+    def refused(change) -> str:
+        changed = json.loads(json.dumps(doc))
+        change(changed)
+        py, rs = export_both(tmp_path, changed)
+        assert rs != py and 'Export this document with exporter = "python".' in rs, rs
+        return rs
+
+    assert "meta field language" in refused(
+        lambda c: c["texts"][0]["meta"].update(language={"code": "en", "confidence": 0.5}))
+    assert "more than one custom meta field" in refused(lambda c: c["texts"][0]["meta"].update(acme__more=1))
+    lists = DoclingDocument(name="l")
+    lists.add_list_item(text="item", parent=lists.add_group(label=GroupLabel.LIST))
+    listed = lists.export_to_dict()
+    listed["texts"][0]["meta"] = {"summary": {"text": "item summary"}}
+    assert "in a way the Rust exporter does not copy yet" in export_both(tmp_path, listed)[1]
+    paged = json.loads(json.dumps(doc))
+    paged["pages"] = {"1": {"page_no": 1, "size": {"width": 100, "height": 100}}}
+    for collection in ("texts", "tables", "pictures"):
+        for it in paged[collection]:
+            it["prov"] = [json.loads(located(1).model_dump_json())]
+    assert "#/groups/0 has meta" in export_both(tmp_path, paged)[1]  # docling-core repeats it on each page
+    del paged["groups"][0]["meta"], paged["body"]["meta"]
+    py, rs = export_both(tmp_path, paged)
+    assert rs == py and "<!-- page: 1 -->" in py and "code summary" in py
