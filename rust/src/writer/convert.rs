@@ -37,6 +37,31 @@ fn schema_version(doc: &Value) -> Result<&'static str, String> {
     }
 }
 
+/// Wait for docmill, collecting its stderr. A termination signal to the writer kills docmill (Python's
+/// `subprocess.run` does that when the writer unwinds) and reports `Interrupted`.
+fn wait_unless_stopped(mut child: std::process::Child) -> std::io::Result<std::process::Output> {
+    let mut stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(s) = stderr.as_mut() {
+            let _ = std::io::Read::read_to_end(s, &mut text);
+        }
+        text
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if super::stop::stopping() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Add interrupted."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    Ok(std::process::Output { status, stdout: Vec::new(), stderr: reader.join().unwrap_or_default() })
+}
+
 /// `ingest._docmill`: the DoclingDocument JSON docmill writes for `src`.
 fn docmill(src: &Path, binary: &str) -> Result<Value, String> {
     let binary = std::env::var("DOCRAG_DOCMILL").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| binary.to_owned());
@@ -50,7 +75,8 @@ fn docmill(src: &Path, binary: &str) -> Result<Value, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .output();
+        .spawn()
+        .and_then(wait_unless_stopped);
     let run = match run {
         Ok(r) => r,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

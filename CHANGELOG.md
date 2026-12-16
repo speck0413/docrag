@@ -35,6 +35,9 @@ default writer and the store format is unchanged; everything below is opt-in.
   docmill conversions only; Docling, captions, Markdown with image links and PDFs with figure text are refused
   with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and the OneDrive, SharePoint and GitHub syncs publish through it in process.
+  SIGTERM or Ctrl+C stops it as it stops Python: docmill is killed, a publication already begun finishes, and it
+  exits 1 with "Add interrupted. Published N of M files." This covers `docrag ingest` and uploads; the Rust syncs
+  and `--from-github` do not catch signals yet.
 
 ## 0.4.2
 

@@ -17,7 +17,7 @@ use super::lock::{Lock, WRITER_WAIT};
 use super::ownership::ownership;
 use super::recover::{self, Recovery};
 use super::rows::{self, Row};
-use super::{check_format, convert, fs as wfs, plan, Error, Result, Roots};
+use super::{check_format, convert, fs as wfs, plan, stop, Error, Result, Roots};
 use crate::store;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -463,8 +463,12 @@ impl Doc<'_> {
         let mut docling_version = String::new();
         let converted;
         let body: &[u8] = if convert_body {
+            stop::check()?;
             let (text, version) = convert::convert(self.snapshot, &stage, &md_name, &o.docmill)
                 .map_err(|reason| {
+                    if stop::stopping() {
+                        return stop::interrupted();
+                    }
                     let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
                     Error::Invalid(format!("Cannot convert {}. Check the document and retry. {reason}", self.rel))
                 })?;
@@ -498,6 +502,7 @@ impl Doc<'_> {
             headings: staged.headings,
             md_sha256: staged.md_sha256,
         };
+        stop::check()?;
         {
             let _lock = Lock::writer(md)?;
             recover::recover(self.roots, Recovery::default())?;
@@ -510,6 +515,8 @@ impl Doc<'_> {
             Some(e) if !e.raw_path.is_empty() && e.raw_path != raw_rel => prepare_archive(self.roots, e, &mut cleanup)?,
             _ => None,
         };
+        // The last stop before publishing: from here a signal waits until the document is published.
+        stop::check()?;
         let _lock = Lock::writer(md)?;
         let Ok(old) = current()? else { return Ok(Once::NameChanged) };
         if intact(&old) {
@@ -840,6 +847,8 @@ fn ascii(json: &str) -> String {
 /// A failure of the whole add, as `main` reports it.
 struct Failure {
     exists: bool,
+    /// Stopped by a signal: the message is reported without the error prefix, as Python does.
+    interrupted: bool,
     message: String,
 }
 
@@ -855,7 +864,7 @@ fn describe(e: &Error) -> String {
 
 /// The add itself (cli.py `_execute`, the `add` branch), filling `results` and `warnings` as it goes.
 fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warnings: &mut Vec<String>, started: &mut bool) -> std::result::Result<(), Failure> {
-    let fail = |message: String| Failure { exists: false, message };
+    let fail = |message: String| Failure { exists: false, interrupted: false, message };
     let cfg = crate::engine::load_config(config).map_err(fail)?;
     let source = crate::engine::destination(&cfg, a.md.as_deref(), a.raw.as_deref(), a.archive.as_deref()).map_err(fail)?;
     let crate::engine::Source::Local { md_dir, originals, .. } = source else {
@@ -867,7 +876,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
     }
-    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), message: describe(&e) };
+    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: describe(&e) };
     let roots = Roots::resolve(&md_dir, &originals.raw, &originals.archive).map_err(wrap)?;
     super::validate_roots(&roots).map_err(wrap)?;
     let index = if a.index { true } else if a.no_index { false } else { cfg.search };
@@ -922,6 +931,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
             let rows = history(&roots, &o)?;
             let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
             for (rel, path) in &files {
+                stop::check()?;
                 current = rel.clone();
                 let opts = Opts { markdown_name: names[rel].clone(), ..o.clone() };
                 let res = ingest_path(&roots, rel, path, &opts)?;
@@ -945,6 +955,15 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     }
     match outcome {
         Ok(()) => Ok(()),
+        Err(e) if stop::is_interrupted(&e) => {
+            let published = results.iter().filter(|r| r["status"] == "ingested").count();
+            Err(Failure {
+                exists: false,
+                interrupted: true,
+                message: format!("Add interrupted. Published {published} of {} files. Rerunning the same command skips \
+                                  files already in the store.", files.len()),
+            })
+        }
         Err(e) if files.is_empty() => Err(wrap(e)),
         Err(e) => {
             let exists = matches!(e, Error::Exists(_));
@@ -955,7 +974,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
                 message += &format!(" Published {published} of {} files. Rerunning the same command skips files already \
                                      in the store.", files.len());
             }
-            Err(Failure { exists, message: message.split_whitespace().collect::<Vec<_>>().join(" ") })
+            Err(Failure { exists, interrupted: false, message: message.split_whitespace().collect::<Vec<_>>().join(" ") })
         }
     }
 }
@@ -1116,6 +1135,7 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
     if a.from_github.is_some() {
         return crate::sync::github_add(a, config);
     }
+    stop::install();
     let mut results = Vec::new();
     let mut warnings = Vec::new();
     let mut started = false;
@@ -1138,6 +1158,10 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
     }
     match outcome {
         Ok(()) => 0,
+        Err(f) if f.interrupted => {
+            eprintln!("{}", f.message.split_whitespace().collect::<Vec<_>>().join(" "));
+            1
+        }
         Err(f) => {
             eprintln!("docrag-ingest error: {}", f.message);
             if f.exists { store::EXIT_EXISTS } else { 1 }

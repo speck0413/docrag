@@ -15,6 +15,7 @@ pub mod plan;
 pub mod publish;
 pub mod recover;
 pub mod rows;
+pub mod stop;
 pub mod unpack;
 
 use std::fmt;

@@ -30,6 +30,11 @@ assert command == "convert" and args[:-1] == ["--to", "json", "--image-export-mo
 data = Path(src).read_bytes()
 if data.startswith(b"bad"):
     sys.exit("broken document")
+if data.startswith(b"signal "):  # stop the writer mid-conversion, then hang until it kills us
+    import os, signal, time
+    (Path(os.environ["TMPDIR"]) / "docmill.pid").write_text(str(os.getpid()))
+    os.kill(os.getppid(), getattr(signal, data.split()[1].decode()))
+    time.sleep(60)
 text = data.decode("utf-8", "replace")
 lines = [line.strip() for line in text.splitlines() if line.strip()]
 doc = DoclingDocument(name=Path(src).stem)
@@ -334,3 +339,98 @@ def test_archives_match(setup):
     assert r.returncode == 1 and "(limits: 2 entries, 64 GB)" in r.stderr, r.stderr
     store = same_stores(tmp_path)
     assert not any("/v4/" in k or "/v5/" in k for k in store)
+
+
+def docmill_gone(env) -> bool:
+    """The fake docmill that stopped the writer was killed (and reaped), not left running."""
+    pid = int((Path(env["TMPDIR"]) / "docmill.pid").read_text())
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def no_leftovers(root: Path) -> bool:
+    return not any(list(root.rglob(p)) for p in (".ingest-stage.*", ".stage-*", ".pending.json"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
+@pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT"])
+def test_a_signal_stops_the_add_as_python_does(setup, signal_name):
+    """A signal during a conversion kills docmill, discards that document, keeps the ones published before it and
+    reports them, then exits 1 with Python's message; a rerun skips what is stored."""
+    import time
+
+    tmp_path, env = setup
+    src = write(tmp_path / "src", {**{f"{i}.md": f"# Doc {i}\n" for i in range(3)}, "stop.html": f"signal {signal_name}\n"})
+    runs = {}
+    for w in ("py", "rs"):
+        start = time.monotonic()
+        runs[w] = add(tmp_path, env, w, [str(src), *ARGS, "--version", "1"])
+        assert time.monotonic() - start < 30 and docmill_gone(env), w
+        assert no_leftovers(tmp_path / w), w
+    py, rs = runs["py"], runs["rs"]
+    assert (py.returncode, py.stdout) == (rs.returncode, rs.stdout) and rs.returncode == 1
+    assert len(json.loads(rs.stdout)["results"]) == 3
+    message = "Add interrupted. Published 3 of 4 files. Rerunning the same command skips files already in the store."
+    assert message in py.stderr.splitlines() and message in rs.stderr.splitlines(), (py.stderr, rs.stderr)
+    same_stores(tmp_path)
+    (src / "stop.html").unlink()
+    r = both(tmp_path, env, str(src), *ARGS, "--version", "1")
+    assert [x["status"] for x in json.loads(r.stdout)["results"]] == ["already_ingested"] * 3
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
+def test_a_signal_removes_the_registered_stage(setup):
+    """As docrag-ingest: the stage registered for docrag's timeout cleanup is removed by the writer itself."""
+    import io
+    import zipfile
+
+    tmp_path, env = setup
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("slow.html", "signal SIGTERM\n")
+    (tmp_path / "upload.zip").write_bytes(buffer.getvalue())
+    job = tmp_path / "job"
+    job.mkdir()
+    r = add(tmp_path, dict(env, DOCRAG_WRITER_TMP=str(job)), "rs", [str(tmp_path / "upload.zip"), *ARGS, "--version", "1"])
+    assert r.returncode == 1 and "Add interrupted. Published 0 of 1 files." in r.stderr, r.stderr
+    assert json.loads(r.stdout) == {"results": []}
+    assert not (job / "stage").exists() and docmill_gone(env) and no_leftovers(tmp_path / "rs")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
+def test_a_signal_waits_for_the_publication_in_progress(setup):
+    """Signals sent over and over while documents publish: a publication that began always finishes, so the
+    store, the results and the message agree, nothing is left half-written, and a rerun adds the rest."""
+    import signal
+    import subprocess
+    import time
+
+    from conftest import RUST
+
+    tmp_path, env = setup
+    src = write(tmp_path / "src", {f"{i:03}.txt": f"text {i}\n" for i in range(300)})
+    store = tmp_path / "rs"
+    roots = ["--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive"), "--no-index"]
+    run = subprocess.Popen([str(RUST), "writer-add", str(src), *ARGS, "--version", "1", *roots], cwd=tmp_path, env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    manifest = store / "md/docs/acme/widget/v1/manifest.tsv"
+    deadline = time.monotonic() + 60
+    while not manifest.exists() and run.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.001)
+    while run.poll() is None:
+        run.send_signal(signal.SIGTERM)
+        time.sleep(0.0005)
+    out, err = run.communicate()
+    assert run.returncode == 1, err
+    results = json.loads(out)["results"]
+    published = len(results)
+    assert 0 < published < 300 and f"Add interrupted. Published {published} of 300 files." in err, err
+    rows = manifest.read_text().splitlines()[1:]
+    assert len(rows) == published and no_leftovers(store)
+    assert {r["path"] for r in results} == {row.split("\t")[0] for row in rows}
+    rerun = add(tmp_path, env, "rs", [str(src), *ARGS, "--version", "1"])
+    statuses = [x["status"] for x in json.loads(rerun.stdout)["results"]]
+    assert rerun.returncode == 0 and statuses.count("already_ingested") == published and len(statuses) == 300
