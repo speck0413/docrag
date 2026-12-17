@@ -230,20 +230,18 @@ def test_archives_bring_their_images(setup):
 def test_github_import_brings_images(tmp_path, env):
     """`--from-github` with images: the Rust writer's GitHub import stores what Python's stores."""
     images = kinds()
-    repo = tmp_path / "host/org/manual"
+    repo = tmp_path / "host/org/manual.git"
     repo.mkdir(parents=True)
     clean = {k: v for k, v in env.items() if not k.startswith("GIT_")}
     clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
-
-    def git(*args):
-        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-                                        *args], cwd=repo, env=clean)
-
-    git("init", "-q", "-b", "main")
-    write(repo, {"docs/a.md": "# A\n![plot](img/plot.png) ![photo](../photo.jpg) ![none](gone.png)\n",
-                 "docs/img/plot.png": images["png_P_alphas.png"], "photo.jpg": images["jpeg_sub1.jpg"]})
-    git("add", ".")
-    git("commit", "-qm", "one")
+    files = {"docs/a.md": b"# A\n![plot](img/plot.png) ![photo](../photo.jpg) ![none](gone.png)\n",
+             "docs/img/plot.png": images["png_P_alphas.png"], "photo.jpg": images["jpeg_sub1.jpg"]}
+    script = b"commit refs/heads/main\ncommitter Fixture <test@example.invalid> 1000000000 +0000\ndata 3\none\n"
+    for name, data in files.items():
+        script += f"M 100644 inline {name}\ndata {len(data)}\n".encode() + data + b"\n"
+    for args, given in ((["init", "--bare", "-q", "-b", "main"], None), (["fast-import", "--quiet"], script)):
+        subprocess.run(["git", *args], cwd=repo, env=clean, check=True, input=given, timeout=120,
+                       stdin=None if given is not None else subprocess.DEVNULL)
     base = f'github_base_url="{repo.parents[1].as_uri()}"'
     out = {}
     for w in ("py", "rs"):
