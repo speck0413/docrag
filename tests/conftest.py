@@ -221,6 +221,12 @@ class Golden:
         assert mine == theirs, _first_difference(mine, theirs)
         return want
 
+    def stop_here(self) -> None:
+        """The test ends early on this platform (say, a check root or Windows cannot make): the checks after this
+        point are not run, so they count as done. Recording must run every check."""
+        assert not RECORD, "Record the goldens where every check runs (Linux, not as root)."
+        self.values = list(self.expected)
+
     def done(self) -> None:
         if RECORD:
             _recorded.setdefault(self.module, {})[self.key] = self.values

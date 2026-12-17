@@ -183,6 +183,7 @@ def test_failures_are_worded_as_docrag_ingest_words_them(setup, golden):
     golden.check(rs.stderr, lambda: py_ingest(args, tmp_path / "empty", env).stderr)
 
     if os.name == "nt" or os.geteuid() == 0:
+        golden.stop_here()
         return  # a folder cannot be made unreadable to its owner there
 
     def warnings(w):
