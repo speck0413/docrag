@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import GOLDENS, RECORD, RUST, add, docrag, empty_store, ingest, png_bytes, py_ingest, write_cfg
+from conftest import GOLDENS, RECORD, RUST, add, needs_pdfium, docrag, empty_store, ingest, png_bytes, py_ingest, write_cfg
 from contract_helpers import FAKE_DOCMILL, fake_docmill, put, recorded_state, restore, roots
 
 W = "docs/acme/widget"
@@ -565,6 +565,7 @@ def test_archive_failure_precedes_publication(tmp_path, env, fault):
     assert put(tmp_path, env, "other.md", b"fine", replace=True, compress=False).code == 0
 
 
+@needs_pdfium
 def test_retire_figures_on_text_replacement(tmp_path, env, golden, monkeypatch):
     """docrag 0.4 stopped while a text file replaced a converted one in its slot (journalled, manifest not yet
     written). docrag finishes it: the converted document's figures are retired; converting again brings them
@@ -1377,6 +1378,7 @@ def test_version_spelling_and_alias_reuse(tmp_path, env):
     assert len(list((tmp_path / "md").rglob("manifest.tsv"))) == 1
 
 
+@needs_pdfium
 @pytest.mark.parametrize("compress", [False, True])
 def test_repair_missing_conversion_figure(tmp_path, env, compress):
     """A missing or damaged figure of a converted document is converted again by the next add of the same file."""
@@ -3474,7 +3476,8 @@ def test_pending_figure_scope_and_sibling_versions(tmp_path, env, golden, monkey
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX pathconf")
-@pytest.mark.parametrize("kind", ["checksum", "raw-temp", "sibling-manifest-temp", "figure"])
+@pytest.mark.parametrize("kind", ["checksum", "raw-temp", "sibling-manifest-temp",
+                                  pytest.param("figure", marks=needs_pdfium)])
 def test_preflight_checks_generated_siblings(tmp_path, env, kind):
     """Before journalling, the writer checks against the filesystem's path limit every file it makes beside a
     destination, not only the destination: the checksum beside plain Markdown, the original's temporary copy, the

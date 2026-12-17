@@ -39,6 +39,10 @@ def png_bytes(red=0):
 
 REPO = Path(__file__).resolve().parents[1]
 RUST = REPO / "target" / "release" / ("docrag.exe" if os.name == "nt" else "docrag")
+# The static MUSL build cannot load pdfium, so it refuses a PDF that keeps a figure (a documented limit); the
+# behaviour of such PDFs is tested on every other build. A static Linux program names no ELF interpreter.
+STATIC_BUILD = os.name != "nt" and RUST.is_file() and b"ld-linux" not in RUST.read_bytes()[:8192]
+needs_pdfium = pytest.mark.skipif(STATIC_BUILD, reason="the static build refuses PDFs that keep a figure")
 # The pdfium library pypdfium2 ships, which the writer loads to read the text inside PDF figures (the bundles carry
 # the same file beside docrag).
 PDFIUM = Path(importlib.util.find_spec("pypdfium2_raw").origin).with_name(
