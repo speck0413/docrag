@@ -207,3 +207,34 @@ def test_captions_and_figure_text_together_match_python(setup):
     assert "> [text in figure, from the PDF: VIN 3.3 V · GND · ± 5 % 25 °C µA]" in text
     assert "> [text in figure, from the PDF: PIN 7 TP3 · R12 4k7]" in text
     assert len(model.requests) == 2 * len(figures)  # every figure asked once by each writer
+
+
+@pytest.mark.skipif(STATIC, reason="the static build refuses; see test_static_build_refuses_plainly")
+@pytest.mark.skipif(__import__("importlib").util.find_spec("openai") is None,
+                    reason="install the captions extra (uv sync --extra captions)")
+def test_one_add_of_several_documents_captions_and_reads_figure_text_in_its_group(setup):
+    """Several documents in one add are published as one group (one journal, one manifest rewrite); captions and
+    figure text still go into each document, and the Rust writer's store is byte-identical to Python's."""
+    from test_captions import FakeModel
+
+    tmp_path, env = setup
+    model = FakeModel()
+    try:
+        docs = write(tmp_path / "docs", {"board.pdf": figure_pdf(), "sub/second.pdf": figure_pdf(PAGES[::-1]),
+                                         "third.pdf": figure_pdf(), "notes.txt": "plain notes\n"})
+        r = both(tmp_path, env, str(docs), *ARGS, "--version", "1",
+                 "--caption-url", model.url, "--caption-model", "vision-7b")
+        assert r.returncode == 0, r.stderr
+        store = same_stores(tmp_path)
+    finally:
+        model.server.shutdown()
+    assert len(json.loads(r.stdout)["results"]) == 4
+    manifests = [k for k in store if k.endswith("manifest.tsv")]
+    assert len(manifests) == 1, manifests
+    for name in ("board", "second", "third"):
+        md, = (tmp_path / "rs").rglob(f"{name}.md*")
+        text = markdown(md)
+        figures = [k for k in store if f"{name}_assets/" in k and k.endswith(".png")]
+        assert text.count("> [figure caption — vision-7b, unverified, p.") == len(figures) > 0, (name, text)
+        assert "> [text in figure, from the PDF: VIN 3.3 V · GND · ± 5 % 25 °C µA]" in text, (name, text)
+        assert "> [text in figure, from the PDF: PIN 7 TP3 · R12 4k7]" in text, (name, text)
