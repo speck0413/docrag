@@ -33,6 +33,19 @@ default writer and the store format is unchanged; everything below is opt-in.
   full bundles do (`install.sh --no-python` installs `libpdfium.so` too). Release CI smoke-tests each one (add, grep, search
   where the build has it, serve) and on Linux installs, serves, adds and upgrades it with every Python, pip and
   uv on `PATH` replaced by a stand-in that fails.
+- **docmill in the bundles, converting as Docling.** The glibc and Windows `-no-python` bundles carry docmill,
+  built from one pinned commit (`DOCMILL_COMMIT` in the release workflow) with Docling's own pipeline: the heron
+  layout and TableFormer models as ONNX, and docling-parse, whose resources and licences (with docmill's crates and
+  the C libraries it links) ship beside it in `docling-parse-resources/` and `DOCMILL_NOTICES.txt`. The models
+  (about 410 MB) are exported in release CI from the original Hugging Face weights, checked against
+  `docling-models.sums`, and published beside the bundles as `docrag-<ver>-docling-models.tar.gz`;
+  `install.sh --no-python` downloads and verifies them (`DOCRAG_DOCLING_MODELS_URL` for an offline copy) and
+  `--docmill` may be left out. Both exporters write docmill's documents with Docling's settings, so words docmill's
+  OCR reads in a figure are no longer listed. The Rust exporter now also writes links, checkboxes, headings in
+  table cells, chart tables, hidden sheets, link paths and table column alignment as docling-core
+  does. Measured end to end against Docling on the 0.5.0 corpus: HTML, PPTX and XLSX all identical, DOCX 99.94%,
+  PDF 299 of 301 (the two RP2040 and RP2350 datasheets differ, accepted). The static `linux-x86_64` bundle is
+  unchanged: no docmill.
 - **Every docrag-ingest command in docrag**, done by the Rust writer: `docrag add` (also `writer-add`), `init`,
   `clean-stages`, `index`, `onedrive` and `sharepoint` take the same arguments and answer with the same output and
   exit codes (hidden while experimental). With `ingest_command = ["docrag"]`, `docrag ingest` needs no Python. The

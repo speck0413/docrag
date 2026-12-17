@@ -161,16 +161,34 @@ upgrades (all or nothing, refused while docrag runs) and failure reports, and IT
 
 ```bash
 tar -xzf docrag-<ver>-linux-x86_64-glibc-no-python.tar.gz && cd docrag-<ver>-linux-x86_64-glibc-no-python
-./install.sh --check --no-python --docmill /opt/docmill/bin/docmill /data/docrag
-./install.sh --no-python --docmill /opt/docmill/bin/docmill /data/docrag
+./install.sh --check --no-python /data/docrag
+./install.sh --no-python /data/docrag
 ```
+
+The glibc and Windows `-no-python` bundles carry docmill (built from the docmill commit pinned in the release
+workflow, `DOCMILL_COMMIT`, with Docling's pipeline and docling-parse), its `docling-parse-resources/`, its
+notices (`DOCMILL_NOTICES.txt`) and `docling-models.sums`. docmill needs Docling's layout and table models
+(heron and TableFormer as ONNX, about 410 MB, Apache-2.0 and CDLA-Permissive-2.0): they are not in the bundle
+but published beside it, as `docrag-<ver>-docling-models.tar.gz` (in `SHA256SUMS`), exported in release CI from
+the original Hugging Face weights. `install.sh --no-python` downloads that archive once with curl, checks every
+file against `docling-models.sums`, and installs it as `bin/docling-models/`; an upgrade reuses models that still
+match and downloads only when the pins change. Without internet access on the server, download the archive
+elsewhere and point the installer at the copy:
+
+```bash
+DOCRAG_DOCLING_MODELS_URL=file:///srv/media/docrag-<ver>-docling-models.tar.gz ./install.sh --no-python /data/docrag
+```
+
+`--check` says when it would download. The static `linux-x86_64` bundle carries no docmill, as before: pass
+your own with `--docmill PATH`.
 
 - **What it writes.** `docrag.toml` gets `writer = "rust"`, `exporter = "rust"`, `indexer = "rust"`,
   `converter = "docmill"` and `docmill_binary`, and no `ingest_command`. The first run creates the empty store
   with `docrag init`, so the service starts before the first document. Later runs never create a
   store; if `store/md` is empty (an unmounted disk, or a first run that stopped early) they print the command.
-- **Converting.** The Rust writer converts with docmill only. Pass your executable with `--docmill`; a bundle
-  that carries `docmill` beside `docrag` installs it as `bin/docmill`, and `--docmill` may then be left out.
+- **Converting.** The Rust writer converts with docmill only. A bundle that carries `docmill` beside `docrag`
+  (glibc and Windows) installs it as `bin/docmill` with its models; otherwise pass your executable with
+  `--docmill`.
   If docmill moves, re-run with `--docmill` and the new path and set `docmill_binary` to match, as above.
   On glibc, `libpdfium.so` from the bundle is installed beside `docrag`, so PDFs whose figures carry text are
   added as by the Python writer; the static bundle refuses a PDF that keeps a figure.
@@ -685,10 +703,18 @@ command needs allow_upload. Run it on the writer host for GitHub imports.
 
 ## Experimental docmill converter
 
-Docling remains the default. docmill is a separate project and docrag does not ship it.
-docmill has no public release yet, so there is no upstream link: get a build from its maintainers.
-Operators must build or obtain the **full** binary from the docmill project.
+Docling remains the default. docmill is a separate project. From 0.5.0 the glibc and Windows `-no-python`
+bundles carry a docmill built with Docling's own pipeline (layout and table models, docling-parse), which
+converts as Docling does; see [Without Python](#without-python-the-rust-writer-experimental). Elsewhere, and for
+the Python writer, operators build or obtain the **full** binary from the docmill project.
 The docmill converter is experimental and not yet supported for production.
+
+On Windows, unpack the `-no-python` zip, then keep `docmill.exe`, `docling-parse-resources\` and a
+`docling-models\` folder beside `docrag.exe`: download `docrag-<ver>-docling-models.tar.gz` from the release,
+check it against `SHA256SUMS`, and unpack it with `tar -xzf docrag-<ver>-docling-models.tar.gz -C docling-models`.
+Set `docmill_binary = "docmill.exe"` (relative to `docrag.toml`, so keep the config in the same folder).
+The bundled docmill uses the Microsoft Visual C++ runtime (the "Visual C++ Redistributable", present on most
+machines).
 Use a trusted full build with drawing support and embedded DoclingDocument JSON output on the writer host.
 The geometry-only build can miss drawings. A writer installed with `install.sh --docmill` has no Docling or
 torch; any other writer keeps the normal Python dependencies.
@@ -701,8 +727,8 @@ docmill_binary = "/opt/docmill/bin/docmill"
 
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
-DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0); docrag 0.5.0 was tested with docmill 0.3.4
-(commit f9218fd, default build, schema 1.13.0). Allow temporary space for JSON and
+DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0); docrag 0.5.0 was tested with the
+docmill it ships (commit ed16885, `docling` feature). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`
@@ -756,9 +782,7 @@ or Ctrl+C stops an add as with Python: the running docmill is killed, a publicat
 the add exits 1 with "Add interrupted. Published N of M files."; rerun the same command to add the rest. The
 syncs and `--from-github` stop the same way at their next file.
 
-Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
-turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages
-without a text layer: the full build embeds the models, and the default build reads them
-from `DOCMILL_MODELS/ppocr/` (set it in the writer's environment). Words its OCR reads in a
-figure are listed under it as `> [text in figure, read by OCR: …]`. `--ocr` is for Docling,
-which stays the tested path for scans.
+Both exporters write docmill's documents as Docling's: words docmill's OCR reads inside a figure are no
+longer listed under it (stores written before 0.5.0 may hold `> [text in figure, read by OCR: …]` lines).
+Measured against Docling on the 0.5.0 corpus, the bundled docmill matches on every HTML, PPTX and XLSX file,
+99.94% of DOCX files and 299 of 301 PDFs. `--ocr` is for Docling, which stays the tested path for scans.

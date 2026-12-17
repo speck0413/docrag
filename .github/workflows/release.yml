@@ -11,7 +11,7 @@ env:
   PYTHONUTF8: "1"
   # The docmill the glibc and Windows no-python bundles carry, and the models export script: speck0413/docmill,
   # branch docrag-0.5.0.
-  DOCMILL_COMMIT: aee415a4c07bd373866794df7d67d2de8dcdaa1f
+  DOCMILL_COMMIT: ed1688577e75084ea6ab9e71793df624f7df26ba
 
 jobs:
   tests:
@@ -160,6 +160,8 @@ jobs:
           cp -r "$DOCLING_PARSE_BUILD/src/docling_parse/pdf_resources" "$d/docling-parse-resources"
           python scripts/bundle_notices.py --docmill docmill-src "$DOCLING_PARSE_BUILD" "$d/DOCMILL_NOTICES.txt" \
             ${{ matrix.target }} -p docmill-cli --features docmill/docling
+          # ONNX Runtime comes from the bundle on Linux (beside docrag); here from the build.
+          export LD_LIBRARY_PATH="${ORT_LIB_LOCATION:-}"
           "$d/${{ matrix.exe }}" --version | grep -q '^docmill '
           printf '<h1>Rainfall</h1><p>Wet</p>\n' > note.html
           "$d/${{ matrix.exe }}" convert note.html --to md -o out

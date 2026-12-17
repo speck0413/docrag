@@ -6,8 +6,7 @@
 # categories = ["docs", "src", "internal", "feedback", "firmware"]
 # warn_unscoped_docs = 50000  # 0 disables the large-search note
 # converter = "docling"       # or "docmill" (experimental)
-# Supply docmill yourself. The full build supports drawings and embedded DoclingDocument JSON.
-# docrag does not ship the executable.
+# The glibc and Windows no-python bundles carry docmill; elsewhere supply the full build yourself.
 # docmill_binary = "bin/docmill"  # relative to this file, overridden by DOCRAG_DOCMILL
 # exporter = "python"         # or "rust" (experimental): `docrag export-md` writes the Markdown and figures
 # indexer = "python"          # or "rust" (experimental): `docrag index-build` refreshes the search index
