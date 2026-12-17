@@ -312,6 +312,47 @@ def test_containment_holds_while_another_writer_replaces_the_file(tmp_path: Path
         writer.join()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the race is in Windows' ntpath.realpath")
+def test_containment_holds_while_other_writers_create_and_claim_the_store(tmp_path: Path) -> None:
+    """test_concurrent_ingests_do_not_lose_rows's "Invalid destination ...\\md\\.docrag-owner" as a race: four
+    threads act as first adds of a new store (create the folders, write and replace .claim.json and
+    .docrag-owner, remove the claim) and then remove the store to start again, while the main thread checks the
+    paths a first add checks, for four seconds."""
+    import shutil
+    import threading
+
+    folder = tmp_path / "store"
+    md = folder / "md"
+    stop = threading.Event()
+
+    def first_add():
+        while not stop.is_set():
+            try:
+                md.mkdir(parents=True, exist_ok=True)
+                for name in (".claim.json", ".docrag-owner", ".docrag-owner"):
+                    store.atomic_write(md / name, os.urandom(8))
+                (md / ".claim.json").unlink(missing_ok=True)
+            except OSError:
+                pass  # another thread removed the store meanwhile, or holds the file for a moment
+            shutil.rmtree(folder, ignore_errors=True)
+
+    writers = [threading.Thread(target=first_add) for _ in range(4)]
+    for w in writers:
+        w.start()
+    checks = 0
+    try:
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            for name in (".docrag-owner", ".claim.json", ".ingest.lock"):
+                store.contained(md, name)
+            checks += 1
+    finally:
+        stop.set()
+        for w in writers:
+            w.join()
+    assert checks
+
+
 def test_rejects_unsupported_and_unsafe_names(tmp_path: Path, env: dict) -> None:
     f = tmp_path / "x.exe"
     f.write_bytes(b"MZ")
