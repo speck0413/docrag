@@ -42,9 +42,10 @@ default writer and the store format is unchanged; everything below is opt-in.
   `install.sh --no-python` downloads and verifies them (`DOCRAG_DOCLING_MODELS_URL` for an offline copy) and
   `--docmill` may be left out. Both exporters write docmill's documents with Docling's settings, so words docmill's
   OCR reads in a figure are no longer listed. The Rust exporter now also writes links, checkboxes, headings in
-  table cells, chart tables, hidden sheets, link paths and table column alignment as docling-core
-  does. Measured end to end against Docling on the 0.5.0 corpus: HTML, PPTX and XLSX all identical, DOCX 99.94%,
-  PDF 299 of 301 (the two RP2040 and RP2350 datasheets differ, accepted). The static `linux-x86_64` bundle is
+  table cells, chart tables, hidden sheets, link paths, table column alignment, and inline groups and heading
+  children in lists as docling-core does. Measured end to end against Docling on the 0.5.0 corpus: HTML, DOCX,
+  PPTX and XLSX all identical, PDF 299 of 301 (the two RP2040 and RP2350 datasheets differ, accepted). The models
+  are exported without constant folding, so any x86-64 machine makes the same bytes. The static `linux-x86_64` bundle is
   unchanged: no docmill.
 - **Every docrag-ingest command in docrag**, done by the Rust writer: `docrag add` (also `writer-add`), `init`,
   `clean-stages`, `index`, `onedrive` and `sharepoint` take the same arguments and answer with the same output and
