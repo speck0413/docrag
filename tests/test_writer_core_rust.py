@@ -369,6 +369,14 @@ def test_rust_refuses_foreign_and_damaged_stores(tmp_path: Path, env: dict) -> N
     kept = rust("clean-stages", two, env)
     assert kept.returncode == 1 and "remains journalled" in kept.stderr and "clean-stages again" in kept.stderr
     assert json.loads(kept.stdout) == {"removed": 0} and (two / "md/.pending.json").exists()
+    # The public command and docrag-ingest's say the same.
+    public, python = (subprocess.run([*program, "clean-stages", *roots(two)], env=env, capture_output=True, text=True,
+                                     timeout=120, stdin=subprocess.DEVNULL)
+                      for program in ([str(RUST)], [sys.executable, "-m", "docrag_ingest"]))
+    assert public.returncode == python.returncode == 1 and public.stdout == python.stdout
+    assert public.stderr.splitlines()[-1] == python.stderr.splitlines()[-1] == (
+        "A publication remains journalled, so readers still refuse the store. Fix the problems reported above and "
+        "run docrag-ingest clean-stages again.")
 
 
 def test_stage_cleanup_matches_python(tmp_path: Path, env: dict) -> None:

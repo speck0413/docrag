@@ -115,7 +115,7 @@ fn maintain(action: Action, s: &Scope, config: Option<&Path>) -> Result<i32, Str
             let pending = roots.md.join(".pending.json");
             if pending.exists() || super::fs::maybe_present(&pending) {
                 eprintln!("A publication remains journalled, so readers still refuse the store. Fix the problems \
-                           reported above and run docrag clean-stages again.");
+                           reported above and run docrag-ingest clean-stages again.");
                 return Ok(1);
             }
         }
