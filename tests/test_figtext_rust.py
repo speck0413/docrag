@@ -131,9 +131,8 @@ def test_pdfium_beside_the_program(setup, tmp_path):
     assert r.returncode == 1 and "Cannot load pdfium from" in r.stderr and "DOCRAG_PDFIUM" in r.stderr, r.stderr
     assert not list((tmp_path / "rs").rglob("manifest.tsv"))
     plain = write(tmp_path / "plain", {"text.pdf": figure_pdf(pictures=[])})
-    r = run(str(plain / "text.pdf"), *ARGS, "--version", "1", *roots("rs"))
+    r = run(str(plain / "text.pdf"), *ARGS, "--version", "1", *roots("plain-store"))
     assert r.returncode == 0, r.stderr
-    shutil.rmtree(tmp_path / "rs")
     shutil.copy2(PDFIUM, bundle / PDFIUM.name)
     r = run(str(docs / "board.pdf"), *ARGS, "--version", "1", *roots("rs"))
     assert r.returncode == 0, r.stderr
