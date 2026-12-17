@@ -31,19 +31,18 @@ def pixels(path: Path) -> tuple:
         return img.size, img.mode, img.tobytes()
 
 
-def both(tmp_path: Path, name: str, ocr_words: bool, md_name: str = "sub/a b.md.zst") -> tuple[str, str, Path, Path]:
+def both(tmp_path: Path, name: str, md_name: str = "sub/a b.md.zst") -> tuple[str, str, Path, Path]:
     py_stage, rs_stage = tmp_path / "py", tmp_path / "rs"
     with ExitStack() as stack:
-        py = pipeline._export(load(name), py_stage, md_name, None, stack, "", "", ocr_words=ocr_words)
-        rs = pipeline._export_rust(load(name), rs_stage, md_name, None, stack, ocr_words=ocr_words)
+        py = pipeline._export(load(name), py_stage, md_name, None, stack, "", "")
+        rs = pipeline._export_rust(load(name), rs_stage, md_name, None, stack)
     return py, rs, py_stage, rs_stage
 
 
-@pytest.mark.parametrize("ocr_words", [False, True])
 @pytest.mark.parametrize("name", ["paged", "flat", "lists", "nested", "stations"])
-def test_rust_export_matches_python(tmp_path, monkeypatch, name, ocr_words):
+def test_rust_export_matches_python(tmp_path, monkeypatch, name):
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    py, rs, py_stage, rs_stage = both(tmp_path, name, ocr_words)
+    py, rs, py_stage, rs_stage = both(tmp_path, name)
     assert rs == py
     figures = sorted(p.relative_to(py_stage) for p in py_stage.rglob("*.png"))
     assert figures == sorted(p.relative_to(rs_stage) for p in rs_stage.rglob("*.png"))
@@ -63,8 +62,8 @@ def test_table_digits_beyond_ascii_align_as_in_python(tmp_path, monkeypatch):
     doc = DoclingDocument(name="digits")
     doc.add_table(data=TableData(num_rows=len(rows), num_cols=3, table_cells=cells))
     with ExitStack() as stack:
-        py = pipeline._export(doc, tmp_path / "py", "a.md", None, stack, "", "", ocr_words=False)
-        rs = pipeline._export_rust(doc, tmp_path / "rs", "a.md", None, stack, ocr_words=False)
+        py = pipeline._export(doc, tmp_path / "py", "a.md", None, stack, "", "")
+        rs = pipeline._export_rust(doc, tmp_path / "rs", "a.md", None, stack)
     assert rs == py
     assert "|     ١٢٣ |" in py  # right-aligned as a number
 
@@ -72,29 +71,30 @@ def test_table_digits_beyond_ascii_align_as_in_python(tmp_path, monkeypatch):
 def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     """The cases the fixtures exist for, so a regenerated fixture cannot quietly drop one."""
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    paged, _, stage, _ = both(tmp_path, "paged", True)
+    paged, _, stage, _ = both(tmp_path, "paged")
     assert paged.startswith("## Figures\n\n![fig_005](<a%20b_assets/fig_005.png>)\n\n<!-- page: 1 -->\n\n")
     assert "\n\n<!-- page: 2 -->\n\n\n\n<!-- page: 3 -->\n\n" in paged  # an empty page keeps its marker
     assert "\n\nFigure 1 [pump] curve\n\n![fig_002 (p.1): Figure 1 \\[pump\\] curve](<a%20b_assets/fig_002.png>)\n" \
-           "> [text in figure, read by OCR: P1 · flow m3/h]\n" in paged  # the caption without bold or hyperlink
+           "\n" in paged  # the caption without bold or hyperlink
+    assert "P1" not in paged and "flow m3/h" not in paged  # a picture's text children are not listed, as in Docling
     assert "1. First step\n2. Second step\n3. A plain note\n- A bullet" in paged  # mixed enumeration
     # A footnote sits in the body before its table, but is written after it, plain and with its line break.
     assert "| GND   |       0 |\n\nNote\\_1: at 25 °C\nmeasured\n\n" in paged and paged.count("Note\\_1") == 1
     assert "echo '<!-- page: 2 -->'" in paged and paged.count("<!-- page: 2 -->") == 2
     assert "## Figures\n\n![fig_001 (p.1)](<a%20b_assets/fig_001.png>)\n\n\n<!-- page: 2 -->" in paged  # furniture
     assert "fig_003" not in paged and not (stage / "a b_assets" / "fig_003.png").exists()  # 40 px: skipped
-    flat, _, _, _ = both(tmp_path / "flat", "flat", False)
+    flat, _, _, _ = both(tmp_path / "flat", "flat")
     assert "\n\nDiagram one\nwith\\_two lines\n\n" in flat and "- a) a) lettered\n2. unmarked\n" in flat
     assert flat.endswith("\n\n## Figures\n\n![fig_002](<a%20b_assets/fig_002.png>)\n")
     # Blocks inside a list item: indented to the item's content column, with a blank line before the next item.
-    lists, _, _, _ = both(tmp_path / "lists", "lists", False)
+    lists, _, _, _ = both(tmp_path / "lists", "lists")
     assert "- Start the pool:\n\n  ```\n  SQL> execute start_pool;\n    indented\n  ```\n\n- A plain item\n" in lists
     assert "\n  - sub one\n  - sub two\n\n    ```\n    deep code\n    ```\n\n  A closing paragraph  \n" in lists
     assert "10. Tenth\n\n    ```\n    ten\n    ```\n\n- b) Lettered\n\n  Lettered body.\n\n3. \n   ```\n" in lists
     # A table in a table cell is flattened to its cells' text, unescaped and without its caption.
     assert "| range    | Index options:  min max both_required both_required |" in lists and "Range options" not in lists
     # Blocks directly in a nested list are indented to its level; a sub-list after a table is no empty item.
-    nested, _, _, _ = both(tmp_path / "nested", "nested", False)
+    nested, _, _, _ = both(tmp_path / "nested", "nested")
     assert "- options\n    Encryption options\n\n    | Option " in nested
     assert "| algorithm | string |\n        - AEAD\\_DETERMINISTIC\n        - AEAD\\_RANDOM\n    ```\n    aws: {\n" in nested
     assert "1. Build it with one of:\n    - generic\n        ```\n        ./configure --with-pdo-odbc=generic\n\n" \
@@ -116,9 +116,8 @@ def test_rust_zst_matches_the_store(tmp_path):
 def test_figure_text_from_the_pdf_is_passed_in(tmp_path, monkeypatch):
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
     monkeypatch.setattr(pipeline, "_figure_text", lambda pdf, pic, cache, stack: "VIN · GND" if pic.prov else "")
-    py, rs, _, _ = both(tmp_path, "paged", True)
+    py, rs, _, _ = both(tmp_path, "paged")
     assert rs == py and "> [text in figure, from the PDF: VIN · GND]" in rs
-    assert "read by OCR" not in rs  # the PDF's own words win over OCR
 
 
 def fake_docmill(tmp_path: Path, graph: Path) -> Path:
@@ -168,15 +167,10 @@ def test_exporter_rejections(tmp_path, env, monkeypatch):
     write_cfg(tmp_path, md=tmp_path / "md", extra='exporter = "perl"')
     r = docrag(["ls"], tmp_path, env)
     assert r.returncode == 1 and "Set exporter to python or rust." in r.stderr
-    write_cfg(tmp_path, md=tmp_path / "md", extra='exporter = "rust"')
-    (tmp_path / "a.html").write_text("<p>x</p>")
-    r = ingest(["add", "a.html", "--vendor", "v", "--tool", "t", "--version", "1", "--caption-url", "http://127.0.0.1:9",
-                "--caption-model", "m"], tmp_path, env)
-    assert r.returncode == 1 and 'Figure captions need exporter = "python"' in r.stderr
     monkeypatch.setenv("DOCRAG_BIN", str(tmp_path / "missing-docrag"))
     # A missing program is not the document's fault: ConverterMissing is reported without "Check the document".
     with ExitStack() as stack, pytest.raises(pipeline.ConverterMissing, match="Set DOCRAG_BIN to the docrag program"):
-        pipeline._export_rust(load("flat"), tmp_path / "s", "x.md", None, stack, ocr_words=False)
+        pipeline._export_rust(load("flat"), tmp_path / "s", "x.md", None, stack)
 
 
 def test_export_md_refuses_bad_input(tmp_path, env):
@@ -357,6 +351,95 @@ def test_item_meta_is_written_as_python_writes_it(tmp_path):
     del paged["groups"][0]["meta"], paged["body"]["meta"]
     py, rs = export_both(tmp_path, paged)
     assert rs == py and "<!-- page: 1 -->" in py and "code summary" in py
+
+
+def test_office_charts_cells_and_hidden_layers_as_in_python(tmp_path):
+    """What docmill's Office documents hold: a chart's data as `tabular_chart` meta (a table of its own), a picture
+    with a description in a table cell, a hidden sheet's table (`invisible`), and cells of spaces, which make a
+    column text in docling-core while a header keeps its spaces. Rust writes them as Python does."""
+    from docling_core.types.doc import ContentLayer, DoclingDocument, RichTableCell, TableCell, TableData
+
+    def grid(rows, header=True):
+        return TableData(num_rows=len(rows), num_cols=len(rows[0]), table_cells=[TableCell(
+            text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+            end_col_offset_idx=c + 1, column_header=header and r == 0)
+            for r, row in enumerate(rows) for c, text in enumerate(row)])
+
+    d = DoclingDocument(name="office")
+    d.add_table(data=grid([["Day ", "Total "], ["30", "30"], [" ", ""]]))
+    d.add_table(data=grid([["hidden sheet"]]), content_layer=ContentLayer.INVISIBLE)
+    d.add_picture()
+    cells = grid([["name", "photo"], ["apple", ""]])
+    table = d.add_table(data=cells)
+    photo = d.add_picture(parent=table)
+    cells.table_cells[3] = RichTableCell(**cells.table_cells[3].model_dump(), ref=photo.get_ref())
+    doc = d.export_to_dict()
+    data = json.loads(grid([["first ", "second"], ["1", "5"], ["2", "x"]]).model_dump_json())
+    doc["pictures"][0]["meta"] = {"tabular_chart": {"title": "Sales", "chart_data": data}}
+    doc["pictures"][1]["meta"] = {"description": {"text": "A red square"}}
+    py, rs = export_both(tmp_path, doc)
+    assert rs == py
+    assert "|   first  | second   |" in py and "A red square" in py and "hidden sheet" not in py
+    assert "| Day    |   Total  |" in py and "| 30     |       30 |" in py
+    big = json.loads(json.dumps(doc))
+    big["pictures"][0]["meta"]["tabular_chart"]["chart_data"]["num_rows"] = 2_000_000
+    graph = tmp_path / "big.json"
+    graph.write_text(json.dumps(big))
+    r = subprocess.run([str(RUST), "export-md", str(graph), "--stage", str(tmp_path / "big"), "--name", "x.md",
+                        "--out", str(tmp_path / "big.md")], capture_output=True, text=True)
+    assert r.returncode != 0 and "Table of 2000000x2 cells exceeds the limit of 1000000 cells" in r.stderr
+
+
+def test_links_checkboxes_cells_and_lists_as_in_python(tmp_path):
+    """Found converting the docx and HTML corpora with docmill: hyperlinks as pydantic and `Path` normalise them,
+    checkboxes, headings in table cells (plain text there), columns of `1,500`, `True` or `1e999`, Unicode-digit
+    list markers, sub-lists that open several lists at once, and a picture's meta in a list."""
+    from docling_core.types.doc import (DocItemLabel, DoclingDocument, GroupLabel, RichTableCell, TableCell,
+                                        TableData)
+
+    d = DoclingDocument(name="mix")
+    links = ["https://foo.com", "https://foo.com?q=bar", "HTTP://EX.com:80/a/./b/../c", "https://例え.jp/ä",
+             "http://es.wikipedia.org/wiki/Faraón", "file:///C:\\TEMP\\ékezet.docx", "#anchor", "a//b/./c/",
+             "./x", "//host/p", "http://", "http://a.com:65536", "", "mailto:x@y.org", "javascript:alert(1)",
+             "https://en.wikipedia.org/wiki/W^X?a=^#^", "https://a.org/%5E^"]
+    for i, link in enumerate(links):
+        d.add_text(label=DocItemLabel.TEXT, text=f"link {i}", hyperlink=link)
+    d.add_text(label=DocItemLabel.CHECKBOX_SELECTED, text="done")
+    d.add_text(label=DocItemLabel.CHECKBOX_UNSELECTED, text=" spaced")
+
+    def cell(text, r, c, header=False):
+        return TableCell(text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                         end_col_offset_idx=c + 1, column_header=header)
+
+    rows = [["head", "thousands", "bools", "mixed", "overflow", "spaced"], ["", "1,500", "True", "True", "1e999", " 1,500"],
+            ["", "12,345.5", "False", "2", "inf", "2"]]
+    data = TableData(num_rows=3, num_cols=6, table_cells=[cell(t, r, c, r == 0) for r, row in enumerate(rows)
+                                                          for c, t in enumerate(row)])
+    table = d.add_table(data=data)
+    heading = d.add_heading(text="Cell heading", level=2, parent=table)
+    data.table_cells[6] = RichTableCell(**data.table_cells[6].model_dump(), ref=heading.get_ref())
+    east = d.add_group(label=GroupLabel.LIST)
+    for marker, text in (("１.", "第一行"), ("２.", "第二行")):
+        d.add_list_item(text=text, marker=marker, enumerated=True, parent=east)
+    outer = d.add_group(label=GroupLabel.LIST)
+    item = d.add_list_item(text="outer", parent=outer)
+    deep = d.add_group(label=GroupLabel.LIST, parent=item)
+    for _ in range(3):
+        deep = d.add_group(label=GroupLabel.LIST, parent=deep)
+    d.add_list_item(text="deep", parent=deep, enumerated=False)
+    listed = d.add_group(label=GroupLabel.LIST)
+    d.add_list_item(text="before", parent=listed)
+    d.add_picture(parent=listed)
+    doc = d.export_to_dict()
+    doc["pictures"][0]["meta"] = {"description": {"text": "a picture in a list"}}
+    py, rs = export_both(tmp_path, doc)
+    assert rs == py
+    for part in ("(https://foo.com/)", "(https://foo.com/?q=bar)", "(http://ex.com/a/c)", "xn--r8jz45g.jp/%C3%A4",
+                 "Fara%C3%B3n", "(https://en.wikipedia.org/wiki/W^X?a=^#^)", "(https://a.org/%5E^)", "(file:///C:/TEMP/%C3%A9kezet.docx)", "(a/b/c)", "- [x] done", "- [ ] spaced",
+                 "| Cell heading |", "１. 第一行", "-   -   -   - deep", "a picture in a list"):
+        assert part in py, part
+    assert "javascript" not in py and "##" not in py
+    assert "| Cell heading |       1,500 | True    |    True | 1e999      | 1,500    |" in py
 
 
 def every_item_type() -> dict:
@@ -581,3 +664,28 @@ def test_rust_checks_field_items_and_table_cell_text(tmp_path):
     bad["tables"][0]["data"]["table_cells"][0]["bbox"] = {"l": 0, "t": 0, "r": 1, "b": 1, "token": 5}
     wrong = disagreements(tmp_path, [("two keys", doc), ("bbox token", cell), ("token not text", bad)])
     assert not wrong, wrong
+
+
+def test_inline_groups_and_heading_children_in_lists_as_in_python(tmp_path):
+    """tdf32363.docx: docling-core's list serializer appends an inline group in a list to the part before it (after a
+    space when the group belongs to a heading with text), and writes a heading's other children in a list as list
+    parts of their own, one line each at the list's indent."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel
+
+    d = DoclingDocument(name="inline")
+    outer = d.add_group(label=GroupLabel.LIST)
+    item = d.add_list_item(text="first", parent=outer)
+    nested = d.add_group(label=GroupLabel.LIST, parent=item)
+    d.add_text(label=DocItemLabel.TEXT, text="Press F9.", parent=nested, formatting=None)
+    run = d.add_inline_group(parent=nested)
+    d.add_text(label=DocItemLabel.TEXT, text="Then", parent=run)
+    d.add_text(label=DocItemLabel.TEXT, text="save.", parent=run)
+    heading = d.add_heading(text="Thanks", level=1, parent=outer)
+    thanks = d.add_inline_group(parent=heading)
+    d.add_text(label=DocItemLabel.TEXT, text="Special thanks", parent=thanks)
+    d.add_text(label=DocItemLabel.TEXT, text="to all.", parent=thanks)
+    d.add_text(label=DocItemLabel.TEXT, text="A. Author", parent=heading)
+    d.add_text(label=DocItemLabel.TEXT, text="After the list")
+    py, rs = export_both(tmp_path, d.export_to_dict())
+    assert rs == py
+    assert "\n    Press F9.Thensave.\n## Thanks Special thanksto all.\nA. Author\n\nAfter the list" in py

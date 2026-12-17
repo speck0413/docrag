@@ -120,15 +120,17 @@ struct Publication {
     sources: Vec<PathBuf>,
 }
 
-/// Python's message for a failed writer command (`docrag-ingest` `main`).
+/// Python's message for a failed writer command (`docrag-ingest` `main`; an operating system error does not name
+/// its file here, so Python's fallbacks apply).
 pub fn message(e: &Error) -> String {
     match e {
         Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
-            format!("Writers need write access to md/, raw/ and archive/. Check permissions and retry. {io}")
+            "Writers need write access to md/, raw/ and archive/. Check permissions for the requested path and retry.".into()
         }
         Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => {
             "The disk holding the store is full. Free space and retry.".into()
         }
+        Error::Io(io) => super::fs::py_os_error(io, None),
         other => other.to_string(),
     }
 }

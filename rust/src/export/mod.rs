@@ -5,8 +5,9 @@
 //! from `serialize`, a copy of docmill's docling-core serializer. The Python writer still publishes; it calls this
 //! only when `exporter = "rust"` is configured, so a store can be built either way and compared byte for byte.
 //!
-//! Not here: the `text in figure, from the PDF` words (they need pdfium, so the caller passes them in) and
-//! machine captions (`--caption-url`), which stay with the Python exporter.
+//! Not here: the `text in figure, from the PDF` words (they need pdfium, so the caller passes them in). Machine
+//! captions (`--caption-url`) come from `caption`.
+pub mod caption;
 pub mod check;
 pub mod schema;
 pub mod serialize;
@@ -26,8 +27,8 @@ pub struct Options<'a> {
     pub placeholder: &'a str,
     /// Words the PDF prints inside each picture, by picture `self_ref` (pypdfium2 on the Python side).
     pub figure_text: &'a HashMap<String, String>,
-    /// List the words of a picture's text children (docmill's OCR) when the PDF gave none.
-    pub ocr_words: bool,
+    /// Ask a vision model for a caption of each kept figure (`--caption-url`, `--caption-model`).
+    pub caption: Option<&'a caption::Captioner<'a>>,
 }
 
 /// Python's `str.isspace`, which `str.split()` and `str.strip()` use. Rust's `char::is_whitespace` leaves out
@@ -37,7 +38,7 @@ fn py_space(c: char) -> bool {
 }
 
 /// Python's `" ".join(s.split())`.
-fn words(s: &str) -> String {
+pub(crate) fn words(s: &str) -> String {
     s.split(py_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
@@ -181,20 +182,6 @@ fn caption_text(doc: &V, pic: &V) -> Result<String, String> {
     Ok(text)
 }
 
-/// `_ocr_text`: the words of a picture's text children, as docmill's OCR left them.
-fn ocr_text(doc: &V, pic: &V) -> Result<String, String> {
-    let mut out = Vec::new();
-    for r in pic["children"].as_array().into_iter().flatten() {
-        let child = check::resolve(doc, r["$ref"].as_str().unwrap_or_default())?;
-        if let Some(text) = child.item("text").ok().and_then(|c| c["text"].as_str()) {
-            if !text.trim_matches(py_space).is_empty() {
-                out.push(words(text));
-            }
-        }
-    }
-    Ok(out.join(" · "))
-}
-
 /// Export `doc` as docrag stores it, writing figures under `stage/<stem>_assets/`. Returns the Markdown.
 pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<String, String> {
     if doc["schema_name"] != "DoclingDocument" || !doc["body"].is_object() {
@@ -237,10 +224,13 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
         let from_pdf = pic["self_ref"].as_str().and_then(|r| opts.figure_text.get(r)).filter(|w| !w.is_empty());
         if let Some(w) = from_pdf {
             block += &format!("\n> [text in figure, from the PDF: {w}]");
-        } else if opts.ocr_words {
-            let w = ocr_text(doc, pic)?;
-            if !w.is_empty() {
-                block += &format!("\n> [text in figure, read by OCR: {w}]");
+        }
+        if let Some(c) = opts.caption {
+            // Captioning is best effort; the figure itself is kept.
+            match c.figure(&assets.join(&name), page, &cap) {
+                Ok(text) => block += &format!("\n{text}"),
+                Err(_) if crate::writer::stop::stopping() => return Err(caption::INTERRUPTED.into()),
+                Err(e) => block += &format!("\n> [figure caption failed: {e}]"),
             }
         }
         blocks.push((page, block));
@@ -344,8 +334,9 @@ pub fn placeholder() -> String {
     format!("<!-- docrag-picture-{} -->", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// `docrag export-md GRAPH --stage DIR --name NAME --out FILE [--figure-text JSON] [--ocr-words]`.
-pub fn run(graph: &Path, stage: &Path, md_name: &str, out: &Path, figure_text: Option<&Path>, ocr_words: bool) -> Result<(), String> {
+/// `docrag export-md GRAPH --stage DIR --name NAME --out FILE [--figure-text JSON]`.
+pub fn run(graph: &Path, stage: &Path, md_name: &str, out: &Path, figure_text: Option<&Path>,
+           caption: Option<&caption::Captioner>) -> Result<(), String> {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("Cannot read {}: {e}", p.display()));
     let mut doc: V = serde_json::from_slice(&read(graph)?)
         .map_err(|e| format!("{} is not valid JSON ({e}). Pass DoclingDocument JSON.", graph.display()))?;
@@ -360,7 +351,7 @@ pub fn run(graph: &Path, stage: &Path, md_name: &str, out: &Path, figure_text: O
         None => HashMap::new(),
     };
     let ph = placeholder();
-    let text = export(&doc, stage, md_name, &Options { placeholder: &ph, figure_text: &figure_text, ocr_words })?;
+    let text = export(&doc, stage, md_name, &Options { placeholder: &ph, figure_text: &figure_text, caption })?;
     write_markdown(out, &text)
 }
 

@@ -698,9 +698,7 @@ def _execute(args, cfg, md, raw, flush, output, archive=None):
     kw = dict(index=index, converter=converter, docmill_binary=cfg.get("docmill_binary", "docmill"),
               ocr=args.ocr, caption_url=args.caption_url, caption_model=args.caption_model,
               exporter=cfg.get("exporter", "python"), indexer=cfg.get("indexer", "python"))
-    if kw["exporter"] == "rust" and args.caption_url:
-        raise ValueError('Figure captions need exporter = "python". Drop --caption-url or the exporter setting.')
-    if getattr(args, "caption_url", ""):
+    if getattr(args, "caption_url", "") and kw["exporter"] == "python":
         try:
             import openai  # noqa: F401
         except ImportError:

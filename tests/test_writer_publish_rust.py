@@ -39,6 +39,20 @@ if data.startswith(b"signal "):  # stop the writer mid-conversion, then hang unt
 if data.startswith(b"{"):  # a DoclingDocument given as is, broken or not
     (Path(args[-1]) / (Path(src).stem + ".json")).write_bytes(data)
     sys.exit()
+if data.startswith(b"%PDF") and b"%fake-pictures " in data:  # a real PDF naming its figures in a comment
+    from docling_core.types.doc import CoordOrigin
+    from PIL import Image
+    spec = json.loads(data.split(b"%fake-pictures ", 1)[1].split(b"\n", 1)[0])
+    doc = DoclingDocument(name=Path(src).stem)
+    for page in range(1, spec["pages"] + 1):
+        doc.add_page(page_no=page, size=Size(width=200, height=200))
+    doc.add_heading(text="Figures", prov=ProvenanceItem(page_no=1, charspan=(0, 1), bbox=BoundingBox(l=0, t=10, r=50, b=0)))
+    for i, (page, l, t, r, b, origin) in enumerate(spec["pictures"]):
+        bbox = BoundingBox(l=l, t=t, r=r, b=b, coord_origin=CoordOrigin[origin])
+        doc.add_picture(image=ImageRef.from_pil(Image.new("RGB", (120, 100), (40 * i, 80, 160)), dpi=72),
+                        prov=ProvenanceItem(page_no=page, charspan=(0, 0), bbox=bbox))
+    (Path(args[-1]) / (Path(src).stem + ".json")).write_text(json.dumps(doc.export_to_dict()))
+    sys.exit()
 text = data.decode("utf-8", "replace")
 lines = [line.strip() for line in text.splitlines() if line.strip()]
 doc = DoclingDocument(name=Path(src).stem)
@@ -343,19 +357,6 @@ def test_broken_conversions_are_refused_as_python_refuses(setup):
         assert not list(store.rglob("manifest.tsv")) and not list(store.rglob("*.md*"))
 
 
-def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
-    tmp_path, env = setup
-    files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "f.pdf": "PDF with a figure\n"})
-    for args, message in [
-        ([str(files / "f.pdf")], "cannot yet add a PDF with figures"),
-        ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
-        ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
-    ]:
-        r = add(tmp_path, env, "rs", [*args, *ARGS, "--version", "1"])
-        assert r.returncode == 1 and message in r.stderr, r.stderr
-    assert not list((tmp_path / "rs").rglob("manifest.tsv"))
-
-
 def test_rust_writer_refuses_what_docling_core_repairs(setup):
     """docling-core quietly rewrites some documents as it reads them; the Rust writer refuses them with a reason
     instead of writing different Markdown, and Python still adds them."""
@@ -603,10 +604,12 @@ def test_a_signal_removes_the_registered_stage(setup):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
 def test_a_signal_waits_for_the_publication_in_progress(setup):
-    """Signals sent over and over while documents publish: a publication that began always finishes, so the
-    store, the results and the message agree, nothing is left half-written, and a rerun adds the rest."""
+    """Signals sent over and over while a group of documents is prepared: the group prepared so far publishes
+    with one journal (as Python's flush does), so the store, the results and the message agree, nothing is left
+    half-written, and a rerun adds the rest."""
     import signal
     import subprocess
+    import threading
     import time
 
     from conftest import RUST
@@ -617,14 +620,21 @@ def test_a_signal_waits_for_the_publication_in_progress(setup):
     roots = ["--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive"), "--no-index"]
     run = subprocess.Popen([str(RUST), "writer-add", str(src), *ARGS, "--version", "1", *roots], cwd=tmp_path, env=env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    output = {}
+    reader = threading.Thread(target=lambda: output.update(zip(("out", "err"), run.communicate())))
+    reader.start()
     manifest = store / "md/docs/acme/widget/v1/manifest.tsv"
+    folder = manifest.parent
     deadline = time.monotonic() + 60
-    while not manifest.exists() and run.poll() is None and time.monotonic() < deadline:
-        time.sleep(0.001)
+    # Two stages: the first document of the group is prepared.
+    while (run.poll() is None and time.monotonic() < deadline
+           and len(list(folder.glob(".ingest-stage.*")) if folder.is_dir() else []) < 2):
+        time.sleep(0.0005)
     while run.poll() is None:
         run.send_signal(signal.SIGTERM)
         time.sleep(0.0005)
-    out, err = run.communicate()
+    reader.join()
+    out, err = output["out"], output["err"]
     assert run.returncode == 1, err
     results = json.loads(out)["results"]
     published = len(results)

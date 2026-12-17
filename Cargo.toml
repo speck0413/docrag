@@ -24,11 +24,12 @@ png = "0.18"
 rayon = "1.10"
 regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 ring = "0.17"
 tar = "0.4"
 tempfile = "3"
 hyper = { version = "1", features = ["http1", "server"] }
+httpdate = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
@@ -48,7 +49,7 @@ zlib-rs = "0.6"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry", "Win32_System_LibraryLoader"] }
 
 [features]
 # The ONNX search model. Off in the static MUSL build (no ONNX Runtime for musl); `search` then needs a docrag server.

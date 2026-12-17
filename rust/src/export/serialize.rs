@@ -37,6 +37,11 @@ fn string(v: &V) -> &str {
 fn index(v: &V) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
+/// An item outside the body layer (furniture, background, invisible, notes), which docling-core's Markdown leaves
+/// out by default.
+fn hidden(n: &V) -> bool {
+    n["content_layer"].as_str().is_some_and(|l| l != "body")
+}
 fn destination(url: &str) -> String {
     let mut out = String::new();
     for (i, c) in url.char_indices() {
@@ -53,6 +58,47 @@ fn destination(url: &str) -> String {
         }
     }
     out
+}
+/// A hyperlink as docling-core reads (`AnyUrl | Path`) and writes (`hyperlink_uri`) it: the URL pydantic makes of
+/// it (pydantic-core parses with this same WHATWG `url` crate), else the POSIX path Python makes of it.
+fn link(s: &str) -> String {
+    // pydantic-core's `url` predates percent-encoding `^` in paths, so `^` goes through as a stand-in it keeps.
+    const KEPT: char = '\u{E000}';
+    if let Ok(u) = url::Url::parse(s) {
+        let kept = (s.contains('^') && !s.contains(KEPT)).then(|| url::Url::parse(&s.replace('^', "\u{E000}")).ok());
+        return match kept.flatten() {
+            Some(k) => String::from(k).replace("%EE%80%80", "^"),
+            None => u.into(),
+        };
+    }
+    native_path(s)
+}
+/// docling-core keeps any other hyperlink as a native `Path` and writes `as_posix()`: `PurePosixPath` here, with
+/// empty and "." parts dropped, exactly two leading slashes kept, and nothing at all as ".".
+#[cfg(not(windows))]
+fn native_path(s: &str) -> String {
+    let lead = if s.starts_with("//") && !s.starts_with("///") { "//" } else if s.starts_with('/') { "/" } else { "" };
+    let body = s.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/");
+    if lead.is_empty() && body.is_empty() { ".".into() } else { format!("{lead}{body}") }
+}
+/// On Windows, `PureWindowsPath`: `\` separates too, a drive letter (`C:`) or UNC share (`//host/share`, which
+/// always has a root) leads, empty and "." parts are dropped, and nothing at all is ".".
+#[cfg(windows)]
+fn native_path(s: &str) -> String {
+    let s = s.replace('\\', "/");
+    let b = s.as_bytes();
+    let (drive, rest) = if s.starts_with("//") && b.get(2).is_some_and(|&c| c != b'/') {
+        let server = s[2..].find('/').map_or(s.len(), |i| i + 2);
+        let share = s.get(server + 1..).and_then(|t| t.find('/')).map_or(s.len(), |i| i + server + 1);
+        (&s[..share], &s[share..])
+    } else if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        (&s[..2], &s[2..])
+    } else {
+        ("", s.as_str())
+    };
+    let root = if rest.starts_with('/') || (drive.starts_with("//") && drive[2..].contains('/')) { "/" } else { "" };
+    let body = rest.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/");
+    if drive.is_empty() && root.is_empty() && body.is_empty() { ".".into() } else { format!("{drive}{root}{body}") }
 }
 fn safe(url: &str) -> bool {
     let s = url.trim().replace(['\n', '\r', '\t'], "").to_ascii_lowercase();
@@ -73,8 +119,8 @@ fn decorate(t: String, node: &V) -> String {
             s = format!("{marker}{s}{marker}")
         }
     }
-    if let Some(href) = node["hyperlink"].as_str().filter(|v| !v.is_empty() && safe(v)) {
-        s = format!("[{s}]({})", destination(href))
+    if let Some(href) = node["hyperlink"].as_str().map(link).filter(|v| safe(v)) {
+        s = format!("[{s}]({})", destination(&href))
     }
     format!("{}{s}{}", &t[..t.len() - t.trim_start().len()], &t[t.trim_end().len()..])
 }
@@ -149,17 +195,52 @@ fn ascii_digit(c: char) -> char {
     }
 }
 
-// The pinned tabulate counts Unicode scalars (including format controls).
-// Use Python-style digit separators for alignment only. Never reformat a value.
-fn numeric(s: &str) -> bool {
-    let s: String = s.chars().map(ascii_digit).collect();
+/// How tabulate types a cell docling-core aligns a column by (`_type`): nothing, `True`/`False`, a number, or text.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Empty,
+    Bool,
+    Number,
+    Text,
+}
+fn kind(s: &str) -> Kind {
+    if s.is_empty() {
+        Kind::Empty
+    } else if s == "True" || s == "False" {
+        Kind::Bool
+    } else if thousands(s) || float(s) {
+        Kind::Number
+    } else {
+        Kind::Text
+    }
+}
+/// tabulate's `_isnumber_with_thousands_separator`, on the cell as it is: `1,500`, `-1,000.25`, `.5`.
+fn thousands(s: &str) -> bool {
+    let (int, frac) = s.split_once('.').map_or((s, None), |(i, f)| (i, Some(f)));
+    if frac.is_some_and(|f| !f.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    if int.is_empty() {
+        return frac.is_some_and(|f| !f.is_empty());
+    }
+    let mut groups = int.strip_prefix(['+', '-']).unwrap_or(int).split(',');
+    let first = groups.next().unwrap_or_default();
+    (1..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_digit())
+        && groups.all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()))
+}
+/// tabulate's `_isint`/`_isnumber`: Python's `float()` reads it (any Unicode decimal digit, `_` between digits,
+/// spaces around), and it is no overflow to infinity unless spelled `inf`, `-inf` or `nan`.
+fn float(raw: &str) -> bool {
+    let s: String = raw.trim().chars().map(ascii_digit).collect();
     let bytes = s.as_bytes();
     for (i, &b) in bytes.iter().enumerate() {
         if b == b'_' && (i == 0 || !bytes[i - 1].is_ascii_digit() || !bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
             return false;
         }
     }
-    s.replace('_', "").parse::<f64>().is_ok()
+    let special = ["inf", "-inf", "nan"].contains(&raw.to_lowercase().as_str());
+    s.replace('_', "").parse::<f64>().is_ok_and(|v| v.is_finite() || special)
 }
 fn table(rows: &[Vec<String>]) -> String {
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -167,27 +248,30 @@ fn table(rows: &[Vec<String>]) -> String {
         return String::new();
     }
     let mut widths = vec![0; n];
-    let mut right = vec![true; n];
-    let mut present = vec![false; n];
+    let mut kinds = vec![vec![]; n];
     let mut grid = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let mut r = vec![String::new(); n];
         for (j, v) in row.iter().enumerate() {
-            r[j] = v.trim().replace(['\r', '\n'], " ").replace('|', "&#124;");
-            widths[j] = widths[j].max(r[j].chars().count() + if i == 0 { 2 } else { 0 });
-            present[j] |= i > 0 && !r[j].is_empty();
-            if i > 0 && !r[j].is_empty() && !numeric(&r[j]) {
-                right[j] = false
+            let raw = v.replace(['\r', '\n'], " ").replace('|', "&#124;");
+            // docling-core types a column by its body cells as they are (a cell of spaces is text); tabulate then
+            // strips body cells but pads the header row as it is (`_align_header`), spaces and all.
+            if i > 0 {
+                kinds[j].push(kind(&raw))
             }
+            r[j] = if i == 0 { raw } else { raw.trim().to_owned() };
+            widths[j] = widths[j].max(r[j].chars().count() + if i == 0 { 2 } else { 0 });
         }
         grid.push(r)
     }
+    // Right-aligned when the column's type is a number (`True` counts as an int there, though all `bool` is not).
+    let right: Vec<bool> = kinds.iter().map(|k| !k.contains(&Kind::Text) && k.contains(&Kind::Number)).collect();
     let mut lines = vec![];
     for (i, r) in grid.iter().enumerate() {
         let mut line = String::from("|");
         for (j, v) in r.iter().enumerate() {
             let w = widths[j];
-            line += &if right[j] && present[j] { format!(" {v:>w$} |") } else { format!(" {v:<w$} |") }
+            line += &if right[j] { format!(" {v:>w$} |") } else { format!(" {v:<w$} |") }
         }
         lines.push(line);
         if i == 0 {
@@ -195,6 +279,53 @@ fn table(rows: &[Vec<String>]) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// docling-core's Markdown table: the grid of `data` (TableData), each cell's text from `cell_text`.
+fn grid<'a>(data: &'a V, mut cell_text: impl FnMut(&'a V) -> String) -> String {
+    let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
+    // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
+    if w == 0 || h == 0 {
+        return String::new();
+    }
+    let mut rows = vec![vec![String::new(); w]; h];
+    let mut headers = vec![false; h];
+    let mut body = vec![false; h];
+    let mut flagged_below = false;
+    let first = array(&data["table_cells"]).iter().map(|c| index(&c["start_col_offset_idx"])).min().unwrap_or(0);
+    for c in array(&data["table_cells"]) {
+        let text = cell_text(c);
+        let i = index(&c["start_row_offset_idx"]);
+        let j = index(&c["start_col_offset_idx"]);
+        let end = index(&c["end_col_offset_idx"]).min(w);
+        if j >= end || i >= h {
+            continue;
+        }
+        if c["column_header"] == true {
+            headers[i] = true;
+            flagged_below |= i > 0 && j == first
+        } else if j != first && !string(&c["text"]).trim().is_empty() {
+            body[i] = true
+        }
+        for row in rows.iter_mut().take(index(&c["end_row_offset_idx"])).skip(i) {
+            row[j..end].fill(text.clone());
+        }
+    }
+    let mut count = (0..h).take_while(|&i| headers[i] && (!(flagged_below || i > 0) || !body[i])).count();
+    if count == 0 && !headers[1..].contains(&true) {
+        count = 1
+    }
+    if count != 1 {
+        let head = (0..w)
+            .map(|j| {
+                let mut parts = rows[..count].iter().map(|r| r[j].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+                parts.dedup();
+                parts.join(" - ")
+            })
+            .collect();
+        rows.splice(..count, [head]);
+    }
+    table(&rows)
 }
 
 /// Python's `repr(float)`: the shortest digits that read back, fixed between 1e-4 and 1e16, else `1e-05` style.
@@ -305,7 +436,20 @@ fn meta_text(me: &str, meta: &V) -> Result<String, String> {
                 let mut chars = words.chars();
                 chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect())
             }
-            "language" | "entities" | "tabular_chart" | "code" => return Err(cannot(k)),
+            "tabular_chart" => {
+                // A temporary document's table of `chart_data`, as `TableItem.export_to_markdown(doc)` writes it.
+                // `TableData` refuses an oversized grid as the document's own tables do.
+                let data = &v["chart_data"];
+                let size = |k: &str| data[k].as_i64().unwrap_or(0) as i128;
+                let (rows, cols) = (size("num_rows"), size("num_cols"));
+                let (h, w) = (rows.max(0), cols.max(0));
+                let limit = super::check::MAX_TABLE;
+                if h > limit || w > limit || h * w > limit {
+                    return Err(format!("Table of {rows}x{cols} cells exceeds the limit of {limit} cells"));
+                }
+                grid(data, |c| string(&c["text"]).into()).trim_matches(super::py_space).to_owned()
+            }
+            "language" | "entities" | "code" => return Err(cannot(k)),
             // `str(value or "")`: a string as it is, any other value as Python writes it, nothing for an empty one.
             _ => {
                 let text = match v {
@@ -398,10 +542,11 @@ impl<'a> Writer<'a> {
     }
     /// docling-core's `MarkdownMetaSerializer` after an item's own part: its meta fields, each on its own
     /// paragraph. A caption or footnote written with its item, or an item left out of the page, shows none.
-    /// Meta where docling-core places it differently (in a list, an inline group or a table cell, or a group's
-    /// meta, which docling-core repeats on each page it spans) is refused rather than misplaced.
-    fn meta(&mut self, n: &V, place: (Role, bool, bool), sep: &str, page: usize, out: &mut Render) {
-        let (role, excluded, inline) = place;
+    /// Meta where docling-core places it differently (on a list item, a group or an indented item in a list, in an
+    /// inline group, or a group's meta, which docling-core repeats on each page it spans) is refused rather than
+    /// misplaced. A block of a list at its first level, or of a list item (indented with it), is written as outside.
+    fn meta(&mut self, n: &V, place: (Role, bool, bool, usize), sep: &str, page: usize, out: &mut Render) {
+        let (role, excluded, inline, level) = place;
         if role == Role::Attached || excluded || !n["meta"].is_object() {
             return;
         }
@@ -414,7 +559,8 @@ impl<'a> Writer<'a> {
             return;
         }
         let group = me.starts_with("#/groups/") || me == "#/body";
-        if self.lists > 0 || inline || self.in_cell > 0 || group && self.paged
+        let in_list = self.lists > 0 && (group || level > 0 || n["label"] == "list_item");
+        if in_list || inline || group && self.paged
             || matches!(string(&n["label"]), "list" | "ordered_list" | "inline")
         {
             return self.fail(format!("Item {me} has meta where docling-core writes it in a way the Rust exporter \
@@ -438,7 +584,7 @@ impl<'a> Writer<'a> {
             self.fail(super::check::too_deep());
             return String::new();
         }
-        if n["content_layer"] == "furniture" {
+        if hidden(n) {
             return String::new();
         }
         let mut parts: Vec<String> = Vec::new();
@@ -502,57 +648,31 @@ impl<'a> Writer<'a> {
     fn resolve(&self, r: &V) -> Option<&'a V> {
         self.doc.pointer(string(&r["$ref"]).strip_prefix('#')?)
     }
-    fn grid(&mut self, data: &'a V, depth: usize) -> String {
-        let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
-        // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
-        if w == 0 || h == 0 {
-            return String::new();
+    /// docling-core's list serializer writes every descendant of a list that is not inside one of its items or a
+    /// group as one of the list's own parts: a child of the list, or of a text item (a heading) in the list.
+    fn in_list(&self, n: &V, owner: Option<&'a V>) -> bool {
+        let mut parent = owner.or_else(|| self.resolve(&n["parent"]));
+        for _ in 0..super::check::MAX_DEPTH {
+            match parent {
+                Some(p) if p["label"] == "list" => return true,
+                Some(p) if string(&p["self_ref"]).starts_with("#/texts/") && p["label"] != "list_item" => {
+                    parent = self.resolve(&p["parent"])
+                }
+                _ => return false,
+            }
         }
-        let mut rows = vec![vec![String::new(); w]; h];
-        let mut headers = vec![false; h];
-        let mut body = vec![false; h];
-        let mut flagged_below = false;
-        let first = array(&data["table_cells"]).iter().map(|c| index(&c["start_col_offset_idx"])).min().unwrap_or(0);
-        for c in array(&data["table_cells"]) {
-            let text = if let Some(group) = self.resolve(&c["ref"]) {
+        false
+    }
+    fn grid(&mut self, data: &'a V, depth: usize) -> String {
+        grid(data, |c| match self.resolve(&c["ref"]) {
+            Some(group) => {
                 self.in_cell += 1;
                 let text = self.detached(group, depth + 1, false, 0);
                 self.in_cell -= 1;
                 text
-            } else {
-                string(&c["text"]).into()
-            };
-            let i = index(&c["start_row_offset_idx"]);
-            let j = index(&c["start_col_offset_idx"]);
-            let end = index(&c["end_col_offset_idx"]).min(w);
-            if j >= end || i >= h {
-                continue;
             }
-            if c["column_header"] == true {
-                headers[i] = true;
-                flagged_below |= i > 0 && j == first
-            } else if j != first && !string(&c["text"]).trim().is_empty() {
-                body[i] = true
-            }
-            for row in rows.iter_mut().take(index(&c["end_row_offset_idx"])).skip(i) {
-                row[j..end].fill(text.clone());
-            }
-        }
-        let mut count = (0..h).take_while(|&i| headers[i] && (!(flagged_below || i > 0) || !body[i])).count();
-        if count == 0 && !headers[1..].contains(&true) {
-            count = 1
-        }
-        if count != 1 {
-            let head = (0..w)
-                .map(|j| {
-                    let mut parts = rows[..count].iter().map(|r| r[j].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-                    parts.dedup();
-                    parts.join(" - ")
-                })
-                .collect();
-            rows.splice(..count, [head]);
-        }
-        table(&rows)
+            None => string(&c["text"]).into(),
+        })
     }
     fn detached(&mut self, n: &'a V, depth: usize, inline: bool, level: usize) -> String {
         let mut render = Render::default();
@@ -577,7 +697,7 @@ impl<'a> Writer<'a> {
         if depth > super::check::MAX_DEPTH {
             return self.fail(super::check::too_deep());
         }
-        if n["content_layer"] == "furniture"
+        if hidden(n)
             || role == Role::Tree && me.starts_with("#/texts/") && self.attached.contains(me)
             || !self.seen.insert(me)
         {
@@ -679,6 +799,17 @@ impl<'a> Writer<'a> {
                         collapsed = text.replace('\n', " ");
                         text = &collapsed
                     }
+                    // A checkbox is a task-list item, its box followed by a space unless the text brings its own.
+                    let boxed;
+                    if let Some(mark) = match label {
+                        "checkbox_selected" => Some("x"),
+                        "checkbox_unselected" => Some(" "),
+                        _ => None,
+                    } {
+                        let space = if text.starts_with(char::is_whitespace) { "" } else { " " };
+                        boxed = format!("- [{mark}]{space}{text}");
+                        text = &boxed
+                    }
                     if caption {
                         escape(text) // docling-core's `post_process` alone: no hard line breaks, no decoration
                     } else {
@@ -689,14 +820,18 @@ impl<'a> Writer<'a> {
         }
         };
         if heading && !excluded {
-            let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
-            value = format!("{} {}", "#".repeat(k), value.replace("  \n", " "))
+            value = value.replace("  \n", " ");
+            // `_format_heading`: no `#` in a table cell, where Markdown has no headings.
+            if self.in_cell == 0 {
+                let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
+                value = format!("{} {value}", "#".repeat(k))
+            }
         }
         let consumed = children.len() < array(&n["children"]).len();
         if label == "list_item" && !excluded {
             let marker = string(&n["marker"]);
             let m = if matches!(marker, "-" | "+" | "*")
-                || marker.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                || marker.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.chars().all(|c| ascii_digit(c).is_ascii_digit()))
             {
                 marker.to_owned()
             } else if marker.chars().any(char::is_alphanumeric) {
@@ -726,28 +861,39 @@ impl<'a> Writer<'a> {
                 let item = format!("{m} {value}{first_sep}{}", parts.join("\n\n"));
                 out.emit(sep(out), &indent(&item, &pad), page);
                 self.gap = true;
-                self.meta(n, (role, excluded, inline), "", page, out);
+                self.meta(n, (role, excluded, inline, level), "", page, out);
                 return;
             }
             // docling-core hangs a sub-list on an empty item only when nothing of the outer list came before it
             // (`_sublist_child_of_part` before any `item_seen`); after a table or an item it is indented as is.
-            let empty_parent = owner.is_some_and(|p| {
-                p["children"][0]["$ref"] == n["self_ref"]
-                    && self.resolve(&p["parent"]).is_some_and(|g| {
-                        g["label"] == "list"
-                            && array(&g["children"])
-                                .iter()
-                                .take_while(|r| r["$ref"] != p["self_ref"])
-                                .filter_map(|r| self.resolve(r))
-                                .all(|s| s["content_layer"] == "furniture")
-                    })
-            });
-            let first = if empty_parent && level > 0 { format!("{}-   ", "    ".repeat(level - 1)) } else { pad.clone() };
+            // `_fold_orphan_sublist` puts that item's marker on the sub-list's first line, and so on outwards while
+            // each list is in turn the first thing of its parent list.
+            let mut folds = Vec::new();
+            let mut inner = owner.filter(|p| p["children"][0]["$ref"] == n["self_ref"]);
+            while let Some(p) = inner.filter(|_| folds.len() < level) {
+                let Some(g) = self.resolve(&p["parent"]).filter(|g| g["label"] == "list") else { break };
+                let kids = array(&g["children"]);
+                let pos = kids.iter().position(|r| r["$ref"] == p["self_ref"]).unwrap_or(0);
+                if !kids[..pos].iter().filter_map(|r| self.resolve(r)).all(hidden) {
+                    break;
+                }
+                // `_orphan_sublist_marker`: numbered by position when the list's first child is a numbered item.
+                let numbered = kids.first().and_then(|r| self.resolve(r)).is_some_and(|f| {
+                    f["label"] == "list_item" && f["enumerated"] == true
+                });
+                let marker = if numbered { format!("{}.", pos + 1) } else { "-".to_owned() };
+                let gap = " ".repeat(4usize.saturating_sub(marker.chars().count()).clamp(1, 4));
+                folds.push(format!("{marker}{gap}"));
+                inner = Some(g);
+            }
+            folds.reverse();
+            let first = if folds.is_empty() {
+                pad.clone()
+            } else {
+                format!("{}{}", "    ".repeat(level - folds.len()), folds.concat())
+            };
             value = format!("{first}{m} {}", value.replace('\n', &format!("\n{pad}")))
-        } else if !value.is_empty()
-            && !value.starts_with(' ')
-            && owner.or_else(|| self.resolve(&n["parent"])).is_some_and(|p| p["label"] == "list")
-        {
+        } else if !value.is_empty() && !value.starts_with(' ') && self.in_list(n, owner) {
             // docling-core's list serializer indents every other child of a list (a code block, a table, a
             // paragraph) to the list's level, as `textwrap.indent` does.
             value = indent(&value, &" ".repeat(level * 4))
@@ -771,7 +917,7 @@ impl<'a> Writer<'a> {
         let kids: Vec<&'a V> = children.iter().filter_map(|r| self.resolve(r)).collect();
         let list = matches!(label, "list" | "ordered_list");
         // Meta follows an item's own text, a floating item's footnotes and captions too, and a group's children.
-        let place = (role, excluded, inline);
+        let place = (role, excluded, inline, level);
         let group = me.starts_with("#/groups/") || me == "#/body";
         if !group && !floating {
             self.meta(n, place, sep(out), page, out);
@@ -781,13 +927,26 @@ impl<'a> Writer<'a> {
             attached.into_iter().map(|c| (c, Role::Attached)).chain(kids.into_iter().map(|c| (c, Role::Tree))).collect();
         let steps_len = steps.len();
         self.lists += usize::from(list);
+        // A text item in a list (a heading) hands its children to the list as parts of their own.
+        let listed = !group && label != "list_item" && me.starts_with("#/texts/") && self.in_list(n, owner);
         for (i, (child, role)) in steps.into_iter().enumerate() {
             if floating && i == own {
                 self.meta(n, place, sep(out), page, out);
             }
             let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
             let gap = std::mem::take(&mut self.gap) && list && out.text.len() != start;
-            let before = if gap { "\n\n" } else { sep(out) };
+            let joined = role == Role::Tree && (list || listed) && out.text.len() != start;
+            let before = if joined && child["label"] == "inline" {
+                // The list serializer appends an inline group to the part before it, after a space when the group
+                // belongs to a text item with text.
+                if listed && !string(&n["text"]).is_empty() { " " } else { "" }
+            } else if joined && listed {
+                "\n"
+            } else if gap {
+                "\n\n"
+            } else {
+                sep(out)
+            };
             self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, before, role, out)
         }
         if floating && steps_len == own {

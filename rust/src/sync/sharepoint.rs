@@ -8,7 +8,8 @@
 //! for the share itself) and the delta checkpoint is kept, so the next run retries everything after it.
 
 use super::graph::{graph_base, graph_download, graph_json};
-use super::{fold, ingest, locked, py_dumps, quote, IngestError, IngestFile, SyncOpts};
+use super::{fold, locked, py_dumps, quote, IngestError, IngestFile, SyncOpts};
+use crate::writer::publish::{SyncBatch, BATCH_CHANGED};
 use crate::store::{self, Meta};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -319,6 +320,10 @@ pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64
     let now = now.unwrap_or_else(|| {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64()
     });
+    super::retry_sync(|| onedrive_once(sync_dir, o, debounce_minutes, source_url_base, now))
+}
+
+fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_url_base: &str, now: f64) -> Result<Value, String> {
     let mut out = json!({"ingested": [], "unchanged": 0, "waiting": [], "placeholders": [], "errors": [], "conflicts": []});
     let mut errors = Vec::new();
     let mut found = Vec::new();
@@ -350,6 +355,7 @@ pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64
             }
         }
     }
+    let batch = super::batch(o)?;
     let rows = locked(o, || super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool))?;
     let known: HashMap<(String, String), &Meta> =
         rows.iter().filter(|m| m.is_latest).map(|m| ((store::doc_key(m), m.source_url.clone()), m)).collect();
@@ -357,79 +363,86 @@ pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64
     let live: Vec<&String> = order.iter().filter(|r| paths[*r].is_some()).collect();
     let names = super::markdown_names(live.iter().map(|s| s.as_str()), &rows, "")?;
     let mut touched = Vec::new();
-    for rel in live {
-        let p = paths[rel].as_ref().unwrap();
-        let result = (|| -> Result<Option<Value>, IngestError> {
-            let failed = IngestError::Failed;
-            let st = fs::metadata(p).map_err(|e| failed(format!("Cannot read {}. {e}", p.display())))?;
-            if st.len() == 0 {
-                push(&mut out, "placeholders", json!(rel));
-                return Ok(None);
-            }
-            if now - mtime(&st) < debounce_minutes * 60.0 {
-                push(&mut out, "waiting", json!(rel));
-                return Ok(None);
-            }
-            let url = if source_url_base.is_empty() {
-                file_uri(&resolve(p))
-            } else {
-                format!("{}/{}", source_url_base.trim_end_matches('/'), quote(rel, "/"))
-            };
-            let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
-            let current = known.get(&(key.clone(), url.clone())).copied();
-            let digest = match current {
-                Some(_) => Some(file_hash(p).map_err(failed)?),
-                None => None,
-            };
-            let same = current.filter(|m| digest.as_deref() == Some(m.raw_sha256.as_str()));
-            if let Some(m) = same {
-                let original = o.raw.join(&m.raw_path[4..]);
-                if original.is_file()
-                    && file_hash(&original).ok().as_deref() == Some(m.raw_sha256.as_str())
-                    && readable_markdown(&o.md.join(&m.md_path), m)
-                {
-                    if o.index {
-                        touched.push(json!({"path": m.md_path}));
-                    }
-                    out["unchanged"] = json!(out["unchanged"].as_u64().unwrap_or(0) + 1);
+    super::with_batches(batch, |batch| {
+        for rel in live {
+            let p = paths[rel].as_ref().unwrap();
+            let result = (|| -> Result<Option<Value>, IngestError> {
+                let failed = IngestError::Failed;
+                let st = fs::metadata(p).map_err(|e| failed(format!("Cannot read {}. {e}", p.display())))?;
+                if st.len() == 0 {
+                    push(&mut out, "placeholders", json!(rel));
                     return Ok(None);
                 }
-            }
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let mut ver = match same {
-                Some(m) => m.version.clone(),
-                None => version_label(&name, mtime(&st)),
-            };
-            // A restored file can have its old timestamp. Preserve each change even within a minute.
-            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            if same.is_none() && version_in_name(&stem).is_none() {
-                let base = ver.clone();
-                let mut sequence = 1;
-                while versions.contains(&(key.clone(), ver.clone())) {
-                    sequence += 1;
-                    ver = format!("{base}-{sequence}");
+                if now - mtime(&st) < debounce_minutes * 60.0 {
+                    push(&mut out, "waiting", json!(rel));
+                    return Ok(None);
                 }
+                let url = if source_url_base.is_empty() {
+                    file_uri(&resolve(p))
+                } else {
+                    format!("{}/{}", source_url_base.trim_end_matches('/'), quote(rel, "/"))
+                };
+                let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
+                let current = known.get(&(key.clone(), url.clone())).copied();
+                let digest = match current {
+                    Some(_) => Some(file_hash(p).map_err(failed)?),
+                    None => None,
+                };
+                let same = current.filter(|m| digest.as_deref() == Some(m.raw_sha256.as_str()));
+                if let Some(m) = same {
+                    let original = o.raw.join(&m.raw_path[4..]);
+                    if original.is_file()
+                        && file_hash(&original).ok().as_deref() == Some(m.raw_sha256.as_str())
+                        && readable_markdown(&o.md.join(&m.md_path), m)
+                    {
+                        if o.index {
+                            touched.push(json!({"path": m.md_path}));
+                        }
+                        out["unchanged"] = json!(out["unchanged"].as_u64().unwrap_or(0) + 1);
+                        return Ok(None);
+                    }
+                }
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let mut ver = match same {
+                    Some(m) => m.version.clone(),
+                    None => version_label(&name, mtime(&st)),
+                };
+                // A restored file can have its old timestamp. Preserve each change even within a minute.
+                let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                if same.is_none() && version_in_name(&stem).is_none() {
+                    let base = ver.clone();
+                    let mut sequence = 1;
+                    while versions.contains(&(key.clone(), ver.clone())) {
+                        sequence += 1;
+                        ver = format!("{base}-{sequence}");
+                    }
+                }
+                let file = IngestFile {
+                    is_latest: true,
+                    markdown_name: &names[rel],
+                    source_url: &url,
+                    source_version: &ver,
+                    ..IngestFile::new(p, rel, &ver)
+                };
+                super::ingest_batched(&file, o, batch).map(Some)
+            })();
+            match result {
+                Ok(Some(res)) => {
+                    touched.push(res.clone());
+                    push(&mut out, "ingested", res);
+                    if let Some(b) = batch.as_mut() {
+                        b.flush_if_full()?;
+                    }
+                }
+                Ok(None) => {}
+                Err(IngestError::Exists(e)) => push(&mut out, "conflicts", json!(format!("{rel}: {e}"))),
+                Err(IngestError::Failed(e)) if e == BATCH_CHANGED => return Err(e),
+                Err(IngestError::Failed(e)) => push(&mut out, "errors", json!(format!("{rel}: {e}"))),
+                Err(IngestError::Interrupted(e)) => return Err(e),
             }
-            let file = IngestFile {
-                is_latest: true,
-                markdown_name: &names[rel],
-                source_url: &url,
-                source_version: &ver,
-                ..IngestFile::new(p, rel, &ver)
-            };
-            ingest(&file, o).map(Some)
-        })();
-        match result {
-            Ok(Some(res)) => {
-                touched.push(res.clone());
-                push(&mut out, "ingested", res);
-            }
-            Ok(None) => {}
-            Err(IngestError::Exists(e)) => push(&mut out, "conflicts", json!(format!("{rel}: {e}"))),
-            Err(IngestError::Failed(e)) => push(&mut out, "errors", json!(format!("{rel}: {e}"))),
-            Err(IngestError::Interrupted(e)) => return Err(e),
         }
-    }
+        Ok(())
+    })?;
     finish(&mut out, o, &touched)?;
     Ok(out)
 }
@@ -499,7 +512,7 @@ fn item_path(item: &Value, drive: &str, token: &str, parents: &mut HashMap<Strin
 pub fn pull_from_sharepoint(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_path: Option<&Path>) -> Result<Value, String> {
     let state_file = state_path.map(Path::to_path_buf).unwrap_or_else(|| o.md.join(".sharepoint_delta.json"));
     let _lock = super::lock(&state_file.with_extension("lock"))?;
-    pull(url, token, o, backfill, &state_file)
+    super::retry_sync(|| pull(url, token, o, backfill, &state_file))
 }
 
 fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path) -> Result<Value, String> {
@@ -594,7 +607,8 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
     }
 
     let mut errors = Vec::new();
-    let (items, names, rows) = reserve_items(o, resolved, &drive, &mut errors)?;
+    let mut batch = super::batch(o)?;
+    let (items, names, rows) = reserve_items(o, resolved, &drive, &mut errors, batch.as_mut())?;
     for e in errors {
         push(&mut out, "errors", json!(e));
     }
@@ -607,126 +621,133 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
         .prefix("docrag-sp-")
         .tempdir()
         .map_err(|e| format!("Cannot create a temporary folder. Free space and retry. {e}"))?;
-    for it in &items {
-        let rel = &it.rel;
-        let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
-        let listing = (|| -> Result<Vec<Option<String>>, String> {
-            if !backfill {
-                return Ok(vec![None]);
-            }
-            let mut vers = Vec::new();
-            let mut next = Some(format!("{graph}/drives/{drive}/items/{}/versions", it.id));
-            while let Some(page_url) = next {
-                let page = graph_json(&page_url, token)?;
-                vers.extend(page["value"].as_array().into_iter().flatten().map(|v| v["id"].as_str().filter(|s| !s.is_empty()).map(String::from)));
-                next = page["@odata.nextLink"].as_str().filter(|s| !s.is_empty()).map(String::from);
-            }
-            if vers.is_empty() {
-                vers.push(None);
-            }
-            vers.reverse(); // Graph lists newest first
-            Ok(vers)
-        })();
-        let vers = match listing {
-            Ok(vers) => vers,
-            Err(e) => {
-                push(&mut out, "errors", json!(format!("{rel}: Cannot list versions. Check Graph access and retry. {e}")));
-                continue;
-            }
-        };
-        let last = vers.len() - 1;
-        for (i, vid) in vers.iter().enumerate() {
-            let content = match vid {
-                Some(v) => format!("{graph}/drives/{drive}/items/{}/versions/{v}/content", it.id),
-                None => format!("{graph}/drives/{drive}/items/{}/content", it.id),
-            };
-            let mut label = vid.clone().unwrap_or_else(|| "current".into());
-            let file_name = rel.rsplit('/').next().unwrap_or(rel);
-            let src = td.path().join(file_name);
-            let mut digest = String::new();
-            let attempt = (|| -> Result<Value, IngestError> {
-                let failed = IngestError::Failed;
-                graph_download(&content, token, &src).map_err(failed)?;
-                if vid.is_none() {
-                    // No Graph revision (including --no-backfill). Reuse the current
-                    // label for retries, even for versions created by older writers.
-                    digest = file_hash(&src).map_err(failed)?;
-                    let all = histories.get_or_insert_with(|| {
-                        let mut h: HashMap<String, History> = HashMap::new();
-                        for m in &rows {
-                            let entry = h.entry(store::doc_key(m)).or_default();
-                            let sha = m.is_latest.then(|| m.raw_sha256.clone());
-                            match entry.iter_mut().find(|(v, _)| v == &m.version) {
-                                Some(slot) => slot.1 = sha,
-                                None => entry.push((m.version.clone(), sha)),
-                            }
-                        }
-                        h
-                    });
-                    let history = all.entry(key.clone()).or_default();
-                    label = match history.iter().find(|(_, sha)| sha.as_deref() == Some(digest.as_str())) {
-                        Some((version, _)) => version.clone(),
-                        None => {
-                            let base = format!("v{}", &digest[..12]);
-                            let mut label = base.clone();
-                            let mut seq = 1;
-                            while history.iter().any(|(v, _)| v == &label) {
-                                seq += 1;
-                                label = format!("{base}-{seq}");
-                            }
-                            label
-                        }
-                    };
+    super::with_batches(batch, |batch| {
+        for it in &items {
+            let rel = &it.rel;
+            let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
+            let listing = (|| -> Result<Vec<Option<String>>, String> {
+                if !backfill {
+                    return Ok(vec![None]);
                 }
-                // Graph lists old revisions under the new name after a rename.
-                let slot = (key.clone(), store::norm_ver(&label).to_lowercase());
-                if let Some(previous) = staged.get(&slot) {
-                    if previous.as_str() != Some(file_hash(&src).map_err(failed)?.as_str()) {
-                        return Err(IngestError::Exists("Graph returned conflicting revisions. Check the history and retry.".into()));
-                    }
-                    return Ok(Value::Null);
+                let mut vers = Vec::new();
+                let mut next = Some(format!("{graph}/drives/{drive}/items/{}/versions", it.id));
+                while let Some(page_url) = next {
+                    let page = graph_json(&page_url, token)?;
+                    vers.extend(page["value"].as_array().into_iter().flatten().map(|v| v["id"].as_str().filter(|s| !s.is_empty()).map(String::from)));
+                    next = page["@odata.nextLink"].as_str().filter(|s| !s.is_empty()).map(String::from);
                 }
-                let original = originals.get(&slot).cloned().unwrap_or_else(|| rel.clone());
-                let file = IngestFile {
-                    is_latest: i == last,
-                    markdown_name: &names[rel],
-                    source_url: &it.source,
-                    source_version: &label,
-                    graph_identity: Some((&drive, &it.id)),
-                    ..IngestFile::new(&src, &original, &label)
-                };
-                let res = ingest(&file, o)?;
-                staged.insert(slot, res["raw_sha256"].clone());
-                Ok(res)
+                if vers.is_empty() {
+                    vers.push(None);
+                }
+                vers.reverse(); // Graph lists newest first
+                Ok(vers)
             })();
-            let _ = fs::remove_file(&src);
-            match attempt {
-                Ok(Value::Null) => out["already_ingested"] = json!(out["already_ingested"].as_u64().unwrap_or(0) + 1),
-                Ok(res) => {
-                    if vid.is_none() {
-                        // Delta pages may contain the same item more than once.
-                        let history = histories.as_mut().unwrap().entry(key.clone()).or_default();
-                        for entry in history.iter_mut() {
-                            entry.1 = None;
-                        }
-                        match history.iter_mut().find(|(v, _)| v == &label) {
-                            Some(entry) => entry.1 = Some(digest.clone()),
-                            None => history.push((label.clone(), Some(digest.clone()))),
-                        }
-                    }
-                    touched.push(res.clone());
-                    if res["status"] == "ingested" {
-                        push(&mut out, "ingested", res);
-                    } else {
-                        out["already_ingested"] = json!(out["already_ingested"].as_u64().unwrap_or(0) + 1);
-                    }
+            let vers = match listing {
+                Ok(vers) => vers,
+                Err(e) => {
+                    push(&mut out, "errors", json!(format!("{rel}: Cannot list versions. Check Graph access and retry. {e}")));
+                    continue;
                 }
-                Err(IngestError::Exists(e)) => push(&mut out, "conflicts", json!(format!("{rel} {label}: {e}"))),
-                Err(IngestError::Failed(e)) => push(&mut out, "errors", json!(format!("{rel} {label}: {e}"))),
-                Err(IngestError::Interrupted(e)) => return Err(e),
+            };
+            let last = vers.len() - 1;
+            for (i, vid) in vers.iter().enumerate() {
+                let content = match vid {
+                    Some(v) => format!("{graph}/drives/{drive}/items/{}/versions/{v}/content", it.id),
+                    None => format!("{graph}/drives/{drive}/items/{}/content", it.id),
+                };
+                let mut label = vid.clone().unwrap_or_else(|| "current".into());
+                let file_name = rel.rsplit('/').next().unwrap_or(rel);
+                let src = td.path().join(file_name);
+                let mut digest = String::new();
+                let attempt = (|| -> Result<Value, IngestError> {
+                    let failed = IngestError::Failed;
+                    graph_download(&content, token, &src).map_err(failed)?;
+                    if vid.is_none() {
+                        // No Graph revision (including --no-backfill). Reuse the current
+                        // label for retries, even for versions created by older writers.
+                        digest = file_hash(&src).map_err(failed)?;
+                        let all = histories.get_or_insert_with(|| {
+                            let mut h: HashMap<String, History> = HashMap::new();
+                            for m in &rows {
+                                let entry = h.entry(store::doc_key(m)).or_default();
+                                let sha = m.is_latest.then(|| m.raw_sha256.clone());
+                                match entry.iter_mut().find(|(v, _)| v == &m.version) {
+                                    Some(slot) => slot.1 = sha,
+                                    None => entry.push((m.version.clone(), sha)),
+                                }
+                            }
+                            h
+                        });
+                        let history = all.entry(key.clone()).or_default();
+                        label = match history.iter().find(|(_, sha)| sha.as_deref() == Some(digest.as_str())) {
+                            Some((version, _)) => version.clone(),
+                            None => {
+                                let base = format!("v{}", &digest[..12]);
+                                let mut label = base.clone();
+                                let mut seq = 1;
+                                while history.iter().any(|(v, _)| v == &label) {
+                                    seq += 1;
+                                    label = format!("{base}-{seq}");
+                                }
+                                label
+                            }
+                        };
+                    }
+                    // Graph lists old revisions under the new name after a rename.
+                    let slot = (key.clone(), store::norm_ver(&label).to_lowercase());
+                    if let Some(previous) = staged.get(&slot) {
+                        if previous.as_str() != Some(file_hash(&src).map_err(failed)?.as_str()) {
+                            return Err(IngestError::Exists("Graph returned conflicting revisions. Check the history and retry.".into()));
+                        }
+                        return Ok(Value::Null);
+                    }
+                    let original = originals.get(&slot).cloned().unwrap_or_else(|| rel.clone());
+                    let file = IngestFile {
+                        is_latest: i == last,
+                        markdown_name: &names[rel],
+                        source_url: &it.source,
+                        source_version: &label,
+                        graph_identity: Some((&drive, &it.id)),
+                        ..IngestFile::new(&src, &original, &label)
+                    };
+                    let res = super::ingest_batched(&file, o, batch)?;
+                    staged.insert(slot, res["raw_sha256"].clone());
+                    Ok(res)
+                })();
+                let _ = fs::remove_file(&src);
+                match attempt {
+                    Ok(Value::Null) => out["already_ingested"] = json!(out["already_ingested"].as_u64().unwrap_or(0) + 1),
+                    Ok(res) => {
+                        if vid.is_none() {
+                            // Delta pages may contain the same item more than once.
+                            let history = histories.as_mut().unwrap().entry(key.clone()).or_default();
+                            for entry in history.iter_mut() {
+                                entry.1 = None;
+                            }
+                            match history.iter_mut().find(|(v, _)| v == &label) {
+                                Some(entry) => entry.1 = Some(digest.clone()),
+                                None => history.push((label.clone(), Some(digest.clone()))),
+                            }
+                        }
+                        touched.push(res.clone());
+                        if res["status"] == "ingested" {
+                            push(&mut out, "ingested", res);
+                        } else {
+                            out["already_ingested"] = json!(out["already_ingested"].as_u64().unwrap_or(0) + 1);
+                        }
+                        if let Some(b) = batch.as_mut() {
+                            b.flush_if_full()?;
+                        }
+                    }
+                    Err(IngestError::Exists(e)) => push(&mut out, "conflicts", json!(format!("{rel} {label}: {e}"))),
+                    Err(IngestError::Failed(e)) if e == BATCH_CHANGED => return Err(e),
+                    Err(IngestError::Failed(e)) => push(&mut out, "errors", json!(format!("{rel} {label}: {e}"))),
+                    Err(IngestError::Interrupted(e)) => return Err(e),
+                }
             }
         }
-    }
+        Ok(())
+    })?;
     finish(&mut out, o, &touched)?;
     // Save the delta token only after everything above was ingested, so a failed run is retried in full.
     let empty = |key: &str| out[key].as_array().is_none_or(|v| v.is_empty());
@@ -745,10 +766,13 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
 /// Accepted items, their Markdown names and the tool's rows.
 type Reserved = (Vec<Item>, HashMap<String, String>, Vec<Meta>);
 
-fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<String>) -> Result<Reserved, String> {
+fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<String>, mut batch: Option<&mut SyncBatch>) -> Result<Reserved, String> {
     let prefix = format!("{}\t{}\t{}\t", o.category, o.vendor, o.tool);
     let mut items = Some(items);
     locked(o, || {
+        if let Some(b) = batch.as_deref() {
+            b.check_owners()?;
+        }
         let items = items.take().unwrap_or_default();
         let rows = super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool)?;
         let mut names = match super::markdown_names(items.iter().map(|it| it.rel.as_str()), &rows, "") {
@@ -808,6 +832,9 @@ fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<S
             if let Some(first) = previous.iter().next() {
                 names.insert(item.rel.clone(), first[prefix.len()..].to_string());
             } else {
+                if let Some(b) = batch.as_deref_mut() {
+                    b.reserve(&key, drive, &item.id);
+                }
                 match owners.iter_mut().find(|(k, _)| *k == key) {
                     Some(entry) => entry.1 = identity,
                     None => owners.push((key, identity)),

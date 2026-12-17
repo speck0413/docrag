@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -249,6 +250,66 @@ def test_concurrent_ingests_do_not_lose_rows(tmp_path: Path, env: dict) -> None:
     rows = store.read_manifest(tmp_path / "store/md/docs/acme/widget/v1.0/manifest.tsv")
     assert len(rows) == 6
     assert (tmp_path / "store/md/.ingest.lock").is_file()
+
+
+def test_a_file_another_writer_replaces_is_still_contained(tmp_path: Path, monkeypatch) -> None:
+    """The Windows cause of the flaky "Invalid destination ...\\.claim.json. Remove links and retry." above:
+    Path.resolve() of a file another writer is replacing or deleting (a first claim) can answer in another form on
+    Windows. contained() resolves the folder and looks at the file itself only to see whether it is a link, so a
+    file in flux stays contained; a real link out, in the folder or as the file, is still refused."""
+    md = tmp_path / "md"
+    (md / "sub").mkdir(parents=True)
+    real = Path.resolve
+
+    def windows_mid_replace(self, strict=False):
+        resolved = real(self, strict)
+        return Path("\\\\?\\" + str(resolved)) if self.name in (".claim.json", ".docrag-owner") else resolved
+
+    monkeypatch.setattr(Path, "resolve", windows_mid_replace)
+    assert store.contained(md, ".claim.json") == md / ".claim.json"
+    assert store.contained(md, "sub/.docrag-owner") == md / "sub" / ".docrag-owner"
+    monkeypatch.undo()
+    with pytest.raises(ValueError, match="Remove links and retry"):
+        store.contained(md, "sub/..")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (md / "link").symlink_to(outside, target_is_directory=True)
+        (md / ".claim.json").symlink_to(outside / "x.json")
+    except OSError:
+        return  # no symlinks without privileges on Windows
+    for rel in ("link/.claim.json", ".claim.json"):
+        with pytest.raises(ValueError, match="Remove links and retry"):
+            store.contained(md, rel)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the race is in Windows' ntpath.realpath")
+def test_containment_holds_while_another_writer_replaces_the_file(tmp_path: Path) -> None:
+    """The race itself: one thread keeps writing and deleting .claim.json as a first claim does, the other checks
+    the path, for two seconds."""
+    import threading
+
+    md = tmp_path / "md"
+    md.mkdir()
+    stop = threading.Event()
+
+    def claim():
+        while not stop.is_set():
+            try:
+                store.atomic_write(md / ".claim.json", b"{}")
+                (md / ".claim.json").unlink(missing_ok=True)
+            except OSError:
+                pass  # the checker's handle can hold the file for a moment
+
+    writer = threading.Thread(target=claim)
+    writer.start()
+    try:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            store.contained(md, ".claim.json")
+    finally:
+        stop.set()
+        writer.join()
 
 
 def test_rejects_unsupported_and_unsafe_names(tmp_path: Path, env: dict) -> None:

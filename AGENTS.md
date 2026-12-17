@@ -58,7 +58,8 @@ them with citations back to the original page. They also get figures as PNGs, ve
 - **Authentication, authorisation, TLS, users and roles.** Put a proxy or network rules in front of the server.
 - **A database server.** The store is plain files on disk or a share.
 - **Answer generation or an LLM inside docrag.** Agents do the reasoning; docrag gives them sources.
-- **Editing documents in the store.** Change the original and ingest it again.
+- **Editing documents in place.** Change the original and ingest it again. The one planned exception is the
+  admin correction in the roadmap, which publishes a new version and never rewrites an existing one.
 - **A web UI.**
 - **Vision-language conversion by default.** granite-docling was evaluated and tabled; captions stay opt-in.
 
@@ -97,7 +98,7 @@ them with citations back to the original page. They also get figures as PNGs, ve
 
 ## Build, test, release
 ```bash
-uv sync --extra dev --extra search && cargo build --release && uv run pytest tests -q
+uv sync --extra dev --extra search --extra captions && cargo build --release && uv run pytest tests -q
 ```
 - **Releases:** push a tag `vX.Y.Z`. CI tests, then publishes one bundle per platform:
   - Contents: binary, Python wheel, docs, plugin, example config, license. Smoke-test extracted bundles and publish `SHA256SUMS`.
@@ -106,7 +107,10 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
     library beside the binary (glibc 2.34 or later).
   - Windows uses `.zip`. CI tests both Rust feature sets. Build before pytest so it exercises that binary.
 - **Before a release, run the review council:** `scripts/council.py --base <last tag>`.
-  - **Members:** four independent reviewers, Claude on code, ops and release, plus GPT-6.3-Astra in Codex. Each works on its own snapshot of the working tree.
+  - **Members:** three independent reviewers, all Claude Opus, on code, ops and release. Each works on its own
+    snapshot of the working tree, and Claude Opus chairs.
+  - **Severity by risk:** likelihood in real use times harm. Cases that need forced faults, injected errors or
+    planted files are nits, never blockers.
   - **Output:** a merged `council/<time>/verdict.md` (gitignored).
   - **Rule:** don't tag a release that the verdict calls NOT READY for production.
 
@@ -121,4 +125,13 @@ uv sync --extra dev --extra search && cargo build --release && uv run pytest tes
     citations do not move.
   - The port keeps `docrag-ingest init`'s behaviour (`store.init_store`): claim only empty roots, recheck
     them under the `md/` lock, and never create missing parent folders.
+- **Admin corrections (0.5.1, after the port):** an admin corrects a document's Markdown with a CLI command
+  (`docrag correct`), published as a new version marked as a correction (who, when, why), keeping the original
+  conversion and its page citations. A later new original warns that the previous version had corrections.
+  Designed format-first in `docs/STORE_FORMAT.md`, Rust only. A browser editor comes later with the web UI.
+- **Weak-spot context for agents (0.5.1, with corrections):** the writer keeps the converter's confidence per page
+  and per element (Docling's confidence report: layout, OCR, parse and table scores and grade), plus known weak
+  constructs (scanned pages, complex tables, formulas, charts). Read tools expose it (a `stat` field, a command
+  listing low-confidence pages, and MCP guidance on what to double-check) without changing the Markdown, so an
+  agent can help a user review those spots and an admin can correct them (`docrag correct`).
 - Tabled for later: granite-docling v2 on extracted figures, and captions by default.

@@ -42,7 +42,7 @@ Both modes use the same `docrag.toml` ([example](docrag.toml)).
 
 0.4.0 changes Markdown output. Figure links now use percent-encoded destinations in
 angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the PDF: …]`
-(or `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
+(or, in stores docmill wrote before 0.5.0, `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
 (BENCHMARK_REPORT.md) ran on a corpus converted with this release.
 
 ## Install
@@ -50,12 +50,16 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 Download the bundle for your platform from the GitHub release. It contains the `docrag` binary, the
 `docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
 - **Linux with search** (`linux-x86_64-glibc`, `.tar.gz` or `.tar.zst`): for glibc 2.34 or later, such as Rocky,
-  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` beside `docrag`.
+  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` and `libpdfium.so` beside `docrag`.
   Both Linux bundles hold `install.sh`, which installs a server into a folder you own and lists the few root steps for IT; see
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#a-server-in-your-own-folder-with-the-fewest-root-steps-linux).
 - **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search
   locally, but it can search through a docrag server.
 - **Windows** (`.zip`).
+- **Without Python** (each platform, `-no-python` in the name; experimental in 0.5.0): the same bundle minus
+  the wheel, for a store written by the Rust writer in `docrag` with docmill. On Linux, `install.sh --no-python
+  --docmill PATH` sets it up; see [deployment](docs/DEPLOYMENT.md#without-python-the-rust-writer-experimental).
+  The steps below for machines that add documents are then not needed.
 
 Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 `sha256sum --check --ignore-missing SHA256SUMS` on Linux and confirm the bundle says `OK`.
@@ -195,7 +199,7 @@ Set `search = true` and install the wheel with the search extra.
 ## Tests
 
 ```bash
-uv sync --extra dev --extra search && cargo build --release && uv run pytest tests
+uv sync --extra dev --extra search --extra captions && cargo build --release && uv run pytest tests
 ```
 
 The suite is hermetic:

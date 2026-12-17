@@ -1,18 +1,17 @@
-//! `docrag writer-add`: the Rust port of `docrag-ingest add` (cli.py `_execute`, ingest.py `ingest_path`, store.py
+//! `docrag add` (also `writer-add`): the Rust port of `docrag-ingest add` (cli.py `_execute`, ingest.py `ingest_path`, store.py
 //! `ingest_file`/`_ingest_once`). Same arguments, same stdout `{"results": [...]}`, same exit codes (0 ok, 3 the
 //! version exists with different content, 1 any other error), and the same store, byte for byte: Markdown,
 //! manifests and read-only originals, versions and latest per document, `--replace` archiving the replaced
 //! original. Locks, the journal and its replay are core's (`lock.rs`, `journal.rs`, `recover.rs`).
 //!
-//! Documents publish one at a time (Python's fallback when a batch snapshot goes stale): the store comes out the
-//! same as from Python's batches, with one journal per document.
+//! Several documents publish in groups of up to 500 with one journal each (`Batch`, store.py `PublicationBatch`),
+//! named against one snapshot; a snapshot that goes stale is retried once, then documents publish one at a time.
 //!
 //! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
 //!
+//! `converter = "docling"` converts with docmill (Docling is a Python library), saying so once on stderr.
 //! A Markdown file's linked images are imported as Python imports them (`mdimages`, re-encoded by `pillow`).
-//!
-//! Not yet here (each refused with a plain sentence): Docling conversion (docmill only), figure captions, and PDFs
-//! whose figures carry text.
+//! A PDF that keeps a figure needs pdfium (`figtext`), so the static build and a missing library refuse it.
 
 use super::journal::{self, Plan, StageRegistration};
 use super::lock::{Lock, WRITER_WAIT};
@@ -90,6 +89,8 @@ struct Opts {
     reconvert: bool,
     markdown_name: String,
     docmill: String,
+    /// `--caption-url` and `--caption-model`, when captions are on.
+    caption: Option<(String, String)>,
     /// Provenance a sync hands over with one file (empty for a local add).
     source_url: String,
     source_version: String,
@@ -226,6 +227,246 @@ fn readable_markdown(path: &Path, row: &Row) -> bool {
     }
 }
 
+// ---------- publication in groups (store.PublicationBatch) ----------
+
+/// Documents per publication (store.py `PUBLICATION_SIZE`). A crash loses at most one unpublished group of
+/// conversions; each publication rewrites the version's whole manifest once.
+const PUBLICATION_SIZE: usize = 500;
+
+/// The error a batch step returns when another writer published since its snapshot (`store.BatchChanged`).
+pub const BATCH_CHANGED: &str = "A concurrent writer changed the store. Retry the add.";
+
+fn batch_changed<T>() -> Result<T> {
+    invalid(BATCH_CHANGED)
+}
+
+fn is_batch_changed(e: &Error) -> bool {
+    matches!(e, Error::Invalid(m) if m == BATCH_CHANGED)
+}
+
+/// `store.PublicationBatch`: distinct documents prepared outside the lock against one naming snapshot, then
+/// published with one journal per group.
+struct Batch {
+    token: Option<Vec<u8>>,
+    owners: BTreeMap<String, Vec<String>>,
+    /// The folded names SharePoint reserves in this tool.
+    reserved: std::collections::BTreeSet<String>,
+    manifests: rows::Manifests,
+    names: BTreeMap<String, String>,
+    folders: BTreeMap<String, PathBuf>,
+    by_source: std::collections::HashMap<String, Vec<Row>>,
+    by_slot: std::collections::HashMap<String, Vec<Row>>,
+    plans: Vec<Plan>,
+    /// The `md_path` of every document whose manifest was written by the last commit.
+    confirmed: std::collections::BTreeSet<String>,
+    /// Prepared originals and archive copies, `(temporary, destination)`, installed by the commit.
+    originals: Vec<(PathBuf, PathBuf)>,
+    /// The first stage's lease; the group's other stages name that stage in their `.batch`.
+    lease: Option<Lock>,
+}
+
+impl Batch {
+    fn new(roots: &Roots, o: &Opts, inputs: &[String]) -> Result<Batch> {
+        let md = &roots.md;
+        plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
+        wfs::check_names(md, &format!("{}/{}", o.tool_rel(), store::norm_ver(&o.version)))?;
+        let _lock = Lock::writer(md)?;
+        check_format(md)?;
+        recover::recover(roots, Recovery::default())?;
+        let owners = graph_owners(md)?;
+        let tool = wfs::contained(md, &o.tool_rel())?;
+        let prefix = format!("{}\t{}\t{}\t", o.category, o.vendor, o.tool);
+        let reserved = owners.keys().filter_map(|k| k.strip_prefix(&prefix)).map(plan::fold).collect();
+        let manifests = rows::tool_manifests(&tool)?;
+        let history: Vec<Row> = manifests.values().flat_map(|r| r.values().cloned()).collect();
+        let names = if inputs.is_empty() {
+            BTreeMap::new()
+        } else {
+            plan::markdown_names(inputs, &history, &o.version, false).map_err(Error::Invalid)?
+        };
+        let folders: BTreeMap<String, PathBuf> = manifests
+            .keys()
+            .map(|f| (f.file_name().unwrap_or_default().to_string_lossy().to_lowercase(), f.clone()))
+            .collect();
+        if folders.len() != manifests.len() {
+            return invalid("Duplicate version folders differ only by case. Reconcile them before writing.");
+        }
+        let mut batch = Batch {
+            token: Self::generation(md)?,
+            owners,
+            reserved,
+            manifests,
+            names,
+            folders,
+            by_source: Default::default(),
+            by_slot: Default::default(),
+            plans: Vec::new(),
+            confirmed: Default::default(),
+            originals: Vec::new(),
+            lease: None,
+        };
+        if !inputs.is_empty() {
+            // A folder import reserves its single version before releasing the snapshot lock.
+            batch.version_folder(md, &tool, &o.version)?;
+        }
+        for row in history {
+            batch.by_source.entry(plan::fold(&plan::source_name(&row))).or_default().push(row.clone());
+            batch.by_slot.entry(plan::fold(below(&row.md_path))).or_default().push(row);
+        }
+        Ok(batch)
+    }
+
+    /// The `.publication` token: a publication by any writer changes it.
+    fn generation(md: &Path) -> Result<Option<Vec<u8>>> {
+        let path = md.join(".publication");
+        match fs::read(&path) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // A misreported marker would make a concurrent publication look like no change.
+                wfs::confirmed_missing(&path, e)?;
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn check(&self, md: &Path) -> Result<()> {
+        if Self::generation(md)? != self.token { batch_changed() } else { Ok(()) }
+    }
+
+    fn version_folder(&mut self, md: &Path, tool: &Path, version: &str) -> Result<PathBuf> {
+        self.check(md)?;
+        let ver = store::norm_ver(version);
+        let key = ver.to_lowercase();
+        if !self.folders.contains_key(&key) {
+            let folder = wfs::contained(tool, &ver)?;
+            fs::create_dir_all(&folder)?;
+            self.folders.insert(key.clone(), folder.clone());
+            self.manifests.insert(folder, rows::Rows::new());
+        }
+        Ok(self.folders[&key].clone())
+    }
+
+    /// The snapshot rows that can decide `rel`'s name: those of the same source and those in the same slot.
+    fn relevant(&self, md: &Path, rel: &str, name: &str) -> Result<Vec<Row>> {
+        self.check(md)?;
+        let mut out = self.by_source.get(&plan::fold(rel)).cloned().unwrap_or_default();
+        out.extend(self.by_slot.get(&plan::fold(name)).cloned().unwrap_or_default());
+        Ok(out)
+    }
+
+    /// Publish the prepared group with one journal. Whatever happens, the group's temporaries go, and its stages
+    /// too unless a journal now names them.
+    fn finish(&mut self, roots: &Roots) -> Result<()> {
+        self.confirmed.clear();
+        let mut committing = false;
+        let outcome = self.commit_group(roots, &mut committing);
+        self.lease = None;
+        for (tmp, _) in self.originals.drain(..) {
+            let _ = wfs::discard_write(&tmp);
+        }
+        if !committing || wfs::journal_absent(&roots.md.join(".pending.json")) {
+            for plan in &self.plans {
+                let _ = fs::remove_dir_all(roots.md.join(&plan.stage));
+            }
+        }
+        self.plans.clear();
+        outcome
+    }
+
+    fn commit_group(&mut self, roots: &Roots, committing: &mut bool) -> Result<()> {
+        let md = &roots.md;
+        let _lock = Lock::writer(md)?;
+        check_format(md)?;
+        recover::recover(roots, Recovery::default())?;
+        self.check(md)?;
+        if graph_owners(md)? != self.owners {
+            return batch_changed();
+        }
+        if self.plans.is_empty() {
+            return Ok(());
+        }
+        ownership(roots, true)?;
+        for plan in &self.plans {
+            let dest = wfs::contained(md, &plan.row.md_path)?;
+            if dest.is_dir() {
+                return invalid(format!("Destination collision at {}. Rename the folder and retry.", dest.display()));
+            }
+        }
+        self.lease = None;
+        *committing = true;
+        journal::commit(roots, &self.plans, &mut self.originals, Some(&mut self.manifests), Some(&mut self.confirmed))?;
+        // Later groups hold distinct inputs named against this same snapshot.
+        self.token = Self::generation(md)?;
+        self.plans.clear();
+        Ok(())
+    }
+}
+
+/// Publish `files` (cli.py `publish`): with a batch in groups of [`PUBLICATION_SIZE`], one journal each,
+/// otherwise one document at a time. `results` gets each published group's rows; `current` names what was being
+/// added when it fails.
+#[allow(clippy::too_many_arguments)]
+fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &[String], mut batch: Option<&mut Batch>,
+                 image_root: &dyn Fn(&str, &Path) -> Option<PathBuf>, results: &mut Vec<Value>, current: &mut String)
+                 -> Result<()> {
+    let names = match &batch {
+        Some(b) => b.names.clone(),
+        None => plan::markdown_names(inputs, &history(roots, o)?, &o.version, o.replace).map_err(Error::Invalid)?,
+    };
+    while results.len() < files.len() {
+        let start = results.len();
+        let interval = if batch.is_some() { PUBLICATION_SIZE } else { 1 };
+        let mut prepared = Vec::new();
+        let mut outcome = Ok(());
+        for (rel, path) in &files[start..(start + interval).min(files.len())] {
+            if let Err(e) = stop::check() {
+                outcome = Err(e);
+                break;
+            }
+            current.clone_from(rel);
+            let opts = Opts { markdown_name: names[rel].clone(), ..o.clone() };
+            match ingest_path(roots, rel, path, image_root(rel, path).as_deref(), &opts, batch.as_deref_mut()) {
+                Ok(res) => prepared.push(res),
+                Err(e) => {
+                    outcome = Err(e);
+                    break;
+                }
+            }
+        }
+        // cli.py `flush`: publish what was prepared, even when a document failed or a signal arrived.
+        let mut completed = prepared;
+        let flushed = match batch.as_deref_mut() {
+            Some(b) => b.finish(roots).inspect_err(|e| {
+                let confirmed = &b.confirmed;
+                if is_batch_changed(e) {
+                    completed.clear();
+                } else {
+                    let failed: Vec<String> = completed
+                        .iter()
+                        .filter(|r| r["status"] == "ingested" && !r["path"].as_str().is_some_and(|p| confirmed.contains(p)))
+                        .filter_map(|r| r["path"].as_str().map(str::to_owned))
+                        .collect();
+                    *current = if failed.is_empty() { "the add".into() } else { failed.join(", ") };
+                    completed.retain(|r| r["status"] == "already_ingested"
+                        || r["path"].as_str().is_some_and(|p| confirmed.contains(p)));
+                }
+            }),
+            None => Ok(()),
+        };
+        if std::env::var("DOCRAG_REPORT_PROGRESS").as_deref() == Ok("1") {
+            for res in &completed {
+                eprintln!("docrag-ingest result: {}", ascii(&res.to_string()));
+            }
+        }
+        results.extend(completed);
+        flushed?;
+        stop::check()?;
+        outcome?;
+    }
+    Ok(())
+}
+
 // ---------- one document (store._ingest_once) ----------
 
 enum Once {
@@ -250,22 +491,34 @@ impl Doc<'_> {
         !m.raw_path.is_empty() && m.raw_sha256 == self.sha && plan::source_name(m) == self.rel
     }
 
-    /// `select_name` in `_ingest_once` (no batch).
-    fn select_name(&self, o: &Opts, rows: &[Row], ver: &str, allow_replace: bool) -> Result<String> {
+    /// `select_name` in `_ingest_once`.
+    fn select_name(&self, o: &Opts, rows: &[Row], ver: &str, allow_replace: bool, batch: Option<&Batch>) -> Result<String> {
         let prefix = format!("{}\t{}\t{}\t", o.category, o.vendor, o.tool);
-        let owners = graph_owners(&self.roots.md)?;
+        let loaded;
+        let owners = match batch {
+            Some(b) => &b.owners,
+            None => {
+                loaded = graph_owners(&self.roots.md)?;
+                &loaded
+            }
+        };
         if let Some((drive, item)) = &o.graph_identity {
             if owners.get(&format!("{prefix}{}", o.markdown_name)) != Some(&vec![drive.clone(), item.clone()]) {
                 return invalid("SharePoint identity changed. Check the reservations and retry.");
             }
             return Ok(o.markdown_name.clone());
         }
-        let mut selected = plan::markdown_names(&[self.rel.to_owned()], rows, ver, allow_replace)
-            .map_err(Error::Invalid)?
-            .remove(self.rel)
-            .unwrap_or_default();
+        // The complete batch was named against this locked generation.
+        let mut selected = match batch {
+            Some(_) => o.markdown_name.clone(),
+            None => plan::markdown_names(&[self.rel.to_owned()], rows, ver, allow_replace)
+                .map_err(Error::Invalid)?
+                .remove(self.rel)
+                .unwrap_or_default(),
+        };
         // Keep a batch's disambiguated name unless history now assigns it elsewhere.
-        if o.markdown_name == format!("{}.md", self.rel)
+        if batch.is_none()
+            && o.markdown_name == format!("{}.md", self.rel)
             && !rows.iter().any(|m| {
                 plan::fold(&plan::source_name(m)) == plan::fold(self.rel)
                     || rows::doc_key(m) == format!("{prefix}{}", plan::fold(&o.markdown_name))
@@ -273,7 +526,10 @@ impl Doc<'_> {
         {
             selected = o.markdown_name.clone();
         }
-        let reserved = owners.keys().any(|k| k.strip_prefix(&prefix).is_some_and(|k| plan::fold(k) == plan::fold(&selected)));
+        let reserved = match batch {
+            Some(b) => b.reserved.contains(&plan::fold(&selected)),
+            None => owners.keys().any(|k| k.strip_prefix(&prefix).is_some_and(|k| plan::fold(k) == plan::fold(&selected))),
+        };
         if reserved
             && !rows.iter().any(|m| {
                 m.version == ver
@@ -287,7 +543,7 @@ impl Doc<'_> {
         Ok(selected)
     }
 
-    fn ingest_once(&self, o: &Opts) -> Result<Once> {
+    fn ingest_once(&self, o: &Opts, mut batch: Option<&mut Batch>) -> Result<Once> {
         let md = &self.roots.md;
         let raw = &self.roots.raw;
         let convert_body = !store::TEXT_EXTS.contains(&self.ext.as_str()) || !o.image_digest.is_empty();
@@ -297,10 +553,16 @@ impl Doc<'_> {
             let _lock = Lock::writer(md)?;
             check_format(md)?;
             recover::recover(self.roots, Recovery::default())?;
-            let folder = plan::version_folder(&tool, &o.version)?;
+            let folder = match batch.as_deref_mut() {
+                Some(b) => b.version_folder(md, &tool, &o.version)?,
+                None => plan::version_folder(&tool, &o.version)?,
+            };
             let ver = folder.file_name().unwrap().to_string_lossy().into_owned();
-            let history = rows::tool_manifests(&tool)?.into_values().flat_map(|r| r.into_values()).collect::<Vec<_>>();
-            let name = self.select_name(o, &history, &ver, o.replace)?;
+            let history = match batch.as_deref() {
+                Some(b) => b.relevant(md, self.rel, &o.markdown_name)?,
+                None => rows::tool_manifests(&tool)?.into_values().flat_map(|r| r.into_values()).collect::<Vec<_>>(),
+            };
+            let name = self.select_name(o, &history, &ver, o.replace, batch.as_deref())?;
             let replacing = o.replace && history.iter().any(|m| below(&m.md_path) == name);
             let md_name = store::clean_rel_name(&name).map_err(Error::Invalid)? + if o.compress { ".zst" } else { "" };
             let md_rel = format!("{}/{ver}/{md_name}", o.tool_rel());
@@ -322,17 +584,23 @@ impl Doc<'_> {
             if convert_body {
                 wfs::check_names(&folder, &format!("{stage_name}/{assets_name}"))?;
             }
-            fs::create_dir_all(&folder)?;
+            if batch.is_none() {
+                fs::create_dir_all(&folder)?;
+            }
             (md_name, ver, name, replacing, md_rel, raw_rel, dest, assets, stage)
         };
         let assets_name = assets.file_name().unwrap().to_string_lossy().into_owned();
 
         // `current()`: the published row this document replaces, checked under the writer lock.
+        let shared = batch.as_deref();
         let current = || -> Result<std::result::Result<Option<Row>, ()>> {
             check_format(md)?;
             recover::recover(self.roots, Recovery::default())?;
-            let all: Vec<Row> = rows::tool_manifests(&tool)?.into_values().flat_map(|r| r.into_values()).collect();
-            if self.select_name(o, &all, &ver, replacing)? != name {
+            let all: Vec<Row> = match shared {
+                Some(b) => b.relevant(md, self.rel, &name)?,
+                None => rows::tool_manifests(&tool)?.into_values().flat_map(|r| r.into_values()).collect(),
+            };
+            if self.select_name(o, &all, &ver, replacing, shared)? != name {
                 return Ok(Err(()));
             }
             let rows: BTreeMap<&str, &Row> = all.iter().filter(|m| m.version == ver).map(|m| (m.md_path.as_str(), m)).collect();
@@ -458,7 +726,14 @@ impl Doc<'_> {
             let _lock = Lock::writer(md)?;
             create_private_dir(&stage)?;
             cleanup.stage = Some(stage.clone());
-            Lock::acquire(&stage.join(".lock"), WRITER_WAIT)?
+            match shared.and_then(|b| b.plans.first()) {
+                // The first prepared stage lives until the whole group commits: share its lease.
+                Some(first) => {
+                    wfs::atomic_write(&stage.join(".batch"), wfs::Data::Bytes(first.stage.as_bytes()), "")?;
+                    None
+                }
+                None => Some(Lock::acquire(&stage.join(".lock"), WRITER_WAIT)?),
+            }
         };
         let mut docling_version = String::new();
         let converted: Vec<u8>;
@@ -466,9 +741,10 @@ impl Doc<'_> {
         let mut from_file;
         let body: &mut dyn io::BufRead = if convert_body {
             stop::check()?;
+            let captioner = o.caption.as_ref().map(|(url, model)| crate::export::caption::Captioner { url, model });
             let (text, version) = match self.linked {
                 Some(linked) if !o.image_digest.is_empty() => linked.convert(&stage, &md_name, &self.src_name)?,
-                _ => convert::convert(self.snapshot, &stage, &md_name, &o.docmill).map_err(|reason| {
+                _ => convert::convert(self.snapshot, &stage, &md_name, &o.docmill, captioner.as_ref()).map_err(|reason| {
                     if stop::stopping() {
                         return stop::interrupted();
                     }
@@ -553,7 +829,9 @@ impl Doc<'_> {
                     archive = prepare_archive(self.roots, prior, &mut cleanup)?;
                 }
                 if let Some((tmp, path)) = &archive {
-                    wfs::publish_original(tmp, path)?;
+                    if shared.is_none() {
+                        wfs::publish_original(tmp, path)?;
+                    }
                 }
             }
         }
@@ -571,9 +849,28 @@ impl Doc<'_> {
             figure_set: if figures { recover::figure_set(&stage.join(&assets_name))? } else { String::new() },
         };
         registration.withdraw()?;
-        drop(lease);
-        cleanup.published = true;
-        journal::commit(self.roots, std::slice::from_ref(&plan), &mut vec![(prepared, original)], None, None)?;
+        let archived = old.as_ref().is_some_and(|p| !p.raw_path.is_empty() && p.raw_path != raw_rel);
+        match batch {
+            // The group publishes it later, with one journal (`PublicationBatch.finish`).
+            Some(b) => {
+                if let Some(pair) = archive.filter(|_| archived) {
+                    cleanup.temporaries.retain(|t| *t != pair.0);
+                    b.originals.push(pair);
+                }
+                cleanup.temporaries.retain(|t| *t != prepared);
+                b.originals.push((prepared, original));
+                if b.plans.is_empty() {
+                    b.lease = lease;
+                }
+                cleanup.stage = None;
+                b.plans.push(plan);
+            }
+            None => {
+                drop(lease);
+                cleanup.published = true;
+                journal::commit(self.roots, std::slice::from_ref(&plan), &mut vec![(prepared, original)], None, None)?;
+            }
+        }
         drop(cleanup);
         let mut result = Map::new();
         if staged.replaced {
@@ -723,7 +1020,8 @@ fn keep_imported_figures(roots: &Roots, rel: &str, old: &Row, assets: &Path, new
 
 /// `store.ingest_file` + `ingest.ingest_path` for one file: snapshot the source, check its name, publish it.
 /// A Markdown file's image links resolve against `image_root` (none for a file added on its own).
-fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, o: &Opts) -> Result<Value> {
+fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, o: &Opts, mut batch: Option<&mut Batch>)
+               -> Result<Value> {
     let snapshot_dir = crate::handoff::private_dir("docrag-source-")?;
     let snapshot = snapshot_dir.path().join(src.file_name().unwrap_or_default());
     {
@@ -768,7 +1066,7 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
     let doc = Doc { roots, rel: &rel, snapshot: &snapshot, sha, ext, linked: linked.as_ref(), src_name };
     let mut retry = o.clone();
     loop {
-        match doc.ingest_once(&retry)? {
+        match doc.ingest_once(&retry, batch.as_deref_mut())? {
             // cli.py puts a Markdown file's image warnings on its own result.
             Once::Done(mut v) => {
                 if !image_warnings.is_empty() {
@@ -949,12 +1247,18 @@ struct Failure {
     message: String,
 }
 
-fn describe(e: &Error) -> String {
+/// The reason cli.py gives for a failed add of `current` into the store at `md` (an operating system error does
+/// not name its file here, so Python's fallbacks apply: the store folder and the document).
+fn describe(e: &Error, md: &Path, current: &str) -> String {
     match e {
-        Error::Io(io) if io.raw_os_error() == Some(28) => "The disk holding the store is full. Free space and retry.".into(),
-        Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
-            format!("Writers need write access to md/, raw/ and archive/. Check permissions for the requested path and retry. {io}")
+        Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => {
+            format!("The disk holding {} is full. Free space and retry.", md.display())
         }
+        Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
+            format!("Writers need write access to md/, raw/ and archive/. Check permissions for {current} and retry. {}",
+                    wfs::py_os_error(io, None))
+        }
+        Error::Io(io) => wfs::py_os_error(io, None),
         other => other.to_string(),
     }
 }
@@ -973,7 +1277,8 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
     }
-    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: describe(&e) };
+    // Before any file is collected an error reaches cli.py `main`, which words it as `init::message` does.
+    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: super::init::message(&e) };
     let roots = Roots::resolve(&md_dir, &originals.raw, &originals.archive).map_err(wrap)?;
     super::validate_roots(&roots).map_err(wrap)?;
     let index = if a.index { true } else if a.no_index { false } else { cfg.search };
@@ -983,9 +1288,6 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     let converter = a.converter.clone().or(cfg.converter.clone()).unwrap_or_else(|| "docling".into());
     if converter == "docmill" && a.ocr {
         return Err(fail("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.".into()));
-    }
-    if !a.caption_url.is_empty() {
-        return Err(fail("Figure captions need writer = \"python\". Drop --caption-url or the writer setting.".into()));
     }
     let docmill = docmill_path(&cfg);
     let Some(version) = a.doc_version.clone().filter(|_| a.git_ref.is_none() && a.path.is_empty() && !a.paths.is_empty()) else {
@@ -1002,6 +1304,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         reconvert: a.reconvert,
         markdown_name: String::new(),
         docmill,
+        caption: (!a.caption_url.is_empty()).then(|| (a.caption_url.clone(), a.caption_model.clone())),
         source_url: String::new(),
         source_version: String::new(),
         graph_identity: None,
@@ -1019,34 +1322,47 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         let limits = super::unpack::Limits { files: cfg.max_archive_files, gb: cfg.max_unpacked_gb };
         let mut unzip = Unzip { dir: unzip_dir.path(), limits, reserved: Default::default(), next: 0 };
         files = collect(&a.paths, a.name.as_deref(), &roots, &mut unzip, &mut errors, warnings)?;
+        // cli.py: a Markdown file's images are looked up beside it, in the folder or archive it came from; a file
+        // given on its own brings none, even with --name subfolders.
+        let image_root = |rel: &str, path: &Path| -> Option<PathBuf> {
+            if a.paths.iter().any(|p| p == path) {
+                None
+            } else if let Ok(inner) = path.strip_prefix(unzip_dir.path()) {
+                inner.components().next().map(|c| unzip_dir.path().join(c))
+            } else {
+                a.paths.iter().find(|p| p.join(rel) == *path).cloned()
+            }
+        };
         let mut seen = std::collections::HashSet::new();
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");
         }
-        check_converter(&files, &converter)?;
+        check_converter(&files, &converter);
         let inputs = if a.name.is_some() && !o.replace { naming_inputs(&files) } else { files.iter().map(|(r, _)| r.clone()).collect() };
         if !files.is_empty() {
             recover::recover_add(&roots)?;
-            let rows = history(&roots, &o)?;
-            let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
-            for (rel, path) in &files {
-                stop::check()?;
-                current = rel.clone();
-                let opts = Opts { markdown_name: names[rel].clone(), ..o.clone() };
-                // A single file has no accompanying assets, even if --name has subfolders.
-                let image_root = if a.paths.contains(path) {
-                    None
-                } else if let Ok(inner) = path.strip_prefix(unzip_dir.path()) {
-                    inner.components().next().map(|c| unzip_dir.path().join(c))
-                } else {
-                    a.paths.iter().find(|p| p.join(rel) == *path).cloned()
-                };
-                let res = ingest_path(&roots, rel, path, image_root.as_deref(), &opts)?;
-                if std::env::var("DOCRAG_REPORT_PROGRESS").as_deref() == Ok("1") {
-                    eprintln!("docrag-ingest result: {}", ascii(&res.to_string()));
+        }
+        if files.len() > 1 {
+            // Retry a stale snapshot once. Under sustained contention, make progress one document at a time with
+            // individual locked checks.
+            let mut done = false;
+            for _ in 0..2 {
+                let attempt = Batch::new(&roots, &o, &inputs)
+                    .and_then(|mut batch| publish_files(&roots, &o, &files, &inputs, Some(&mut batch), &image_root, results, &mut current));
+                match attempt {
+                    Ok(()) => {
+                        done = true;
+                        break;
+                    }
+                    Err(e) if is_batch_changed(&e) => continue,
+                    Err(e) => return Err(e),
                 }
-                results.push(res);
             }
+            if !done {
+                publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut current)?;
+            }
+        } else if !files.is_empty() {
+            publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut current)?;
         }
         if !errors.is_empty() {
             return invalid(format!("Folder scan incomplete. Check permissions and retry. {}", errors.join(" | ")));
@@ -1082,7 +1398,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         Err(e) if files.is_empty() => Err(wrap(e)),
         Err(e) => {
             let exists = matches!(e, Error::Exists(_));
-            let reason = describe(&e);
+            let reason = describe(&e, &md_dir, &current);
             let published = results.iter().filter(|r| r["status"] == "ingested").count();
             let mut message = format!("Could not finish {current}. {}.", reason.trim_end_matches('.'));
             if files.len() > 1 {
@@ -1105,14 +1421,19 @@ pub fn docmill_path(cfg: &crate::engine::Config) -> String {
     }
 }
 
-/// The Rust writer converts with docmill only.
-fn check_converter(files: &[(String, PathBuf)], converter: &str) -> Result<()> {
+/// What the Rust writer says, once per run, when `converter = "docling"` (the default) meets a document to convert.
+pub const DOCLING_NOTE: &str = "docrag-ingest warning: Docling is a Python library, so this writer converts with \
+                                docmill, which writes Docling's document model. Set converter = \"docmill\" in \
+                                docrag.toml to choose it explicitly.";
+
+/// The Rust writer converts with docmill only: `docling` maps to docmill, and the writer says so on stderr once.
+/// The manifest's `docling_version` names docmill's schema (`docmill/schema-…`), so every row shows its converter.
+fn check_converter(files: &[(String, PathBuf)], converter: &str) {
+    static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let any_converted = files.iter().any(|(rel, _)| !store::TEXT_EXTS.contains(&plan::ext_lower(rel).as_str()));
-    if any_converted && converter != "docmill" {
-        return invalid("The Rust writer converts with docmill. Set converter = \"docmill\" in docrag.toml or pass \
-                        --converter docmill, or use writer = \"python\" for Docling.");
+    if any_converted && converter == "docling" && !NOTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("{DOCLING_NOTE}");
     }
-    Ok(())
 }
 
 /// Who refreshes the search index after an add: `docrag index-build`'s code in this process (`indexer = "rust"`),
@@ -1215,45 +1536,143 @@ pub struct Handed<'a> {
     pub image_root: Option<&'a Path>,
     pub converter: &'a str,
     pub docmill: &'a str,
+    /// `--caption-url` and `--caption-model`, when captions are on.
+    pub caption: Option<(&'a str, &'a str)>,
+}
+
+impl Handed<'_> {
+    fn opts(&self) -> Opts {
+        Opts {
+            category: self.category.to_owned(),
+            vendor: self.vendor.to_owned(),
+            tool: self.tool.to_owned(),
+            version: self.version.to_owned(),
+            is_latest: self.is_latest,
+            replace: self.replace,
+            compress: self.compress,
+            reconvert: self.reconvert,
+            markdown_name: self.markdown_name.to_owned(),
+            docmill: self.docmill.to_owned(),
+            caption: self.caption.map(|(u, m)| (u.to_owned(), m.to_owned())),
+            source_url: self.source_url.to_owned(),
+            source_version: self.source_version.to_owned(),
+            graph_identity: self.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),
+            image_digest: String::new(),
+            missing_images: false,
+        }
+    }
 }
 
 /// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
 /// 3) and the sentence `docrag-ingest add` reports.
 pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool, String)> {
-    let o = Opts {
-        category: h.category.to_owned(),
-        vendor: h.vendor.to_owned(),
-        tool: h.tool.to_owned(),
-        version: h.version.to_owned(),
-        is_latest: h.is_latest,
-        replace: h.replace,
-        compress: h.compress,
-        reconvert: h.reconvert,
-        markdown_name: String::new(),
-        docmill: h.docmill.to_owned(),
-        source_url: h.source_url.to_owned(),
-        source_version: h.source_version.to_owned(),
-        graph_identity: h.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),
-        image_digest: String::new(),
-        missing_images: false,
-    };
+    let o = Opts { markdown_name: String::new(), ..h.opts() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
     let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
     let mut current = "the add";
     let outcome = (|| -> Result<Value> {
-        check_converter(&files, h.converter)?;
+        check_converter(&files, h.converter);
         let inputs = if o.replace { vec![h.rel.to_owned()] } else { naming_inputs(&files) };
         recover::recover_add(roots)?;
         let rows = history(roots, &o)?;
         let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
         current = h.rel;
         let name = if h.markdown_name.is_empty() { names[h.rel].clone() } else { h.markdown_name.to_owned() };
-        ingest_path(roots, h.rel, h.path, h.image_root, &Opts { markdown_name: name, ..o.clone() })
+        ingest_path(roots, h.rel, h.path, h.image_root, &Opts { markdown_name: name, ..o.clone() }, None)
     })();
     outcome.map_err(|e| {
-        let message = format!("Could not finish {current}. {}.", describe(&e).trim_end_matches('.'));
+        let message = format!("Could not finish {current}. {}.", describe(&e, &roots.md, current).trim_end_matches('.'));
         (matches!(e, Error::Exists(_)), message.split_whitespace().collect::<Vec<_>>().join(" "))
     })
+}
+
+/// A sync's publication groups (sharepoint.py: one `PublicationBatch` per sync run, `_sync_batches`): each file is
+/// prepared against one naming snapshot, and the prepared ones are published [`PUBLICATION_SIZE`] at a time with one
+/// journal. A step that finds another writer's publication since the snapshot fails with [`BATCH_CHANGED`]; the
+/// sync then starts over (`_retry_sync`).
+pub struct SyncBatch {
+    roots: Roots,
+    batch: Batch,
+    /// Publishing a group failed: the end of the sync must not submit it again.
+    publishing: bool,
+}
+
+/// A failed document as a sync reports it (sharepoint.py: `f"{rel}: {exc}"`, the exception's own text).
+fn sync_error(e: &Error) -> String {
+    match e {
+        e if is_batch_changed(e) => BATCH_CHANGED.to_owned(),
+        Error::Io(io) => wfs::py_os_error(io, None),
+        other => other.to_string(),
+    }
+}
+
+impl SyncBatch {
+    /// The snapshot of one tool (`PublicationBatch(md, raw, IngestOpts(category, vendor, tool, "1"), [])`).
+    pub fn new(roots: &Roots, category: &str, vendor: &str, tool: &str) -> std::result::Result<SyncBatch, String> {
+        let o = Opts {
+            category: category.to_owned(),
+            vendor: vendor.to_owned(),
+            tool: tool.to_owned(),
+            version: "1".into(),
+            is_latest: true,
+            replace: false,
+            compress: true,
+            reconvert: false,
+            markdown_name: String::new(),
+            docmill: String::new(),
+            caption: None,
+            source_url: String::new(),
+            source_version: String::new(),
+            graph_identity: None,
+            image_digest: String::new(),
+            missing_images: false,
+        };
+        let batch = Batch::new(roots, &o, &[]).map_err(|e| sync_error(&e))?;
+        Ok(SyncBatch { roots: roots.clone(), batch, publishing: false })
+    }
+
+    /// Under the writer lock, before reserving SharePoint items: no publication since the snapshot, and the
+    /// reservations are the snapshot's (`_reserve_items`).
+    pub fn check_owners(&self) -> std::result::Result<(), String> {
+        self.batch.check(&self.roots.md).map_err(|e| sync_error(&e))?;
+        if graph_owners(&self.roots.md).map_err(|e| sync_error(&e))? != self.batch.owners {
+            return Err(BATCH_CHANGED.into());
+        }
+        Ok(())
+    }
+
+    /// Record a reservation the sync has just written to `.sharepoint_items.json`.
+    pub fn reserve(&mut self, key: &str, drive: &str, item: &str) {
+        self.batch.owners.insert(key.to_owned(), vec![drive.to_owned(), item.to_owned()]);
+    }
+
+    /// Prepare one file for the current group (ingest.py `ingest_path` with `o.batch`), named `h.markdown_name`.
+    /// Returns its result row, or whether the version exists and the reason, as the sync reports it.
+    pub fn add(&mut self, h: &Handed) -> std::result::Result<Value, (bool, String)> {
+        let o = h.opts();
+        plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
+        check_converter(&[(h.rel.to_owned(), h.path.to_path_buf())], h.converter);
+        ingest_path(&self.roots, h.rel, h.path, h.image_root, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
+    }
+
+    /// `flush_if_full`: publish the group once it holds [`PUBLICATION_SIZE`] documents.
+    pub fn flush_if_full(&mut self) -> std::result::Result<(), String> {
+        if self.batch.plans.len() >= PUBLICATION_SIZE {
+            self.publishing = true;
+            self.batch.finish(&self.roots).map_err(|e| sync_error(&e))?;
+            self.publishing = false;
+        }
+        Ok(())
+    }
+
+    /// The end of the sync: publish the last group, and check even an unchanged snapshot, but never resubmit a
+    /// group whose publication failed.
+    pub fn finish(mut self) -> std::result::Result<(), String> {
+        if self.publishing {
+            return Ok(());
+        }
+        self.batch.finish(&self.roots).map_err(|e| sync_error(&e))
+    }
 }
 
 /// `docrag writer-add`: returns the exit code.
@@ -1292,5 +1711,24 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
             eprintln!("docrag-ingest error: {}", f.message);
             if f.exists { store::EXIT_EXISTS } else { 1 }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn failures_read_as_cli_py_words_them() {
+        let full = Error::Io(io::Error::from_raw_os_error(libc::ENOSPC));
+        // cli.py: `exc.filename or md`; a failed write names no file, so the store folder as given.
+        assert_eq!(describe(&full, Path::new("store/md"), "a.pdf"), "The disk holding store/md is full. Free space and retry.");
+        let denied = Error::Io(io::Error::from_raw_os_error(libc::EACCES));
+        assert_eq!(describe(&denied, Path::new("md"), "a.pdf"),
+                   "Writers need write access to md/, raw/ and archive/. Check permissions for a.pdf and retry. \
+                    [Errno 13] Permission denied");
+        assert_eq!(sync_error(&Error::Io(io::Error::from_raw_os_error(libc::EIO))), "[Errno 5] Input/output error");
+        assert_eq!(sync_error(&Error::Invalid(BATCH_CHANGED.into())), BATCH_CHANGED);
     }
 }

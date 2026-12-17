@@ -307,10 +307,20 @@ fn folders(root: &Path) -> Vec<String> {
                 out.extend(store::rel_of(root, e.path()))
             }
             Ok(_) => {}
-            Err(e) => eprintln!("docrag warning: {}", store::scan_warning(e)),
+            // As search.py `index_store` warns: the writer's prefix and Python's text of the error.
+            Err(e) => eprintln!("docrag-ingest warning: Store scan incomplete. Check permissions and retry. {}", os_error_text(&e)),
         }
     }
     out
+}
+
+/// `str(OSError)` for an unreadable folder, as Python prints the error `os.walk` hands to `onerror`:
+/// `[Errno 13] Permission denied: '/store/md/docs'`.
+fn os_error_text(e: &walkdir::Error) -> String {
+    match e.io_error() {
+        Some(io) => wfs::py_os_error(io, e.path()),
+        None => e.to_string(),
+    }
 }
 
 /// `docrag index-build --md ROOT [FOLDER...]`: refresh the named version folders' indexes, or every one in the

@@ -22,6 +22,43 @@ pub fn not_found(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, msg.into())
 }
 
+/// `str(OSError)` as Python prints an operating system error: `[Errno 28] No space left on device`, with
+/// `: '<path>'` when the path is known (`[WinError 5] Access is denied` on Windows). Errors docrag made itself keep
+/// their own sentence.
+pub fn py_os_error(e: &io::Error, path: Option<&Path>) -> String {
+    let Some(code) = e.raw_os_error() else { return e.to_string() };
+    let message = io::Error::from_raw_os_error(code).to_string();
+    let message = message.strip_suffix(&format!(" (os error {code})")).unwrap_or(&message);
+    let (kind, message) = if cfg!(windows) { ("WinError", message.trim_end_matches('.')) } else { ("Errno", message) };
+    match path {
+        Some(path) => format!("[{kind} {code}] {message}: {}", py_repr(&path.to_string_lossy())),
+        None => format!("[{kind} {code}] {message}"),
+    }
+}
+
+/// Python's `repr()` of a string: single quotes unless it holds one and no double quote, backslashes and control
+/// characters escaped.
+fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let mut out = String::from(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -405,6 +442,17 @@ pub fn remove_file_confirmed(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn os_errors_read_as_python_prints_them() {
+        let full = io::Error::from_raw_os_error(libc::ENOSPC);
+        assert_eq!(py_os_error(&full, None), "[Errno 28] No space left on device");
+        let denied = io::Error::from_raw_os_error(libc::EACCES);
+        assert_eq!(py_os_error(&denied, Some(Path::new("/s/it's"))), "[Errno 13] Permission denied: \"/s/it's\"");
+        assert_eq!(py_os_error(&denied, Some(Path::new("/s/a\tb"))), "[Errno 13] Permission denied: '/s/a\\tb'");
+        assert_eq!(py_os_error(&eio("Could not read it."), None), "Could not read it.");
+    }
 
     #[test]
     fn contained_refuses_a_link_out_of_the_root() {

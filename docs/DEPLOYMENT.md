@@ -13,11 +13,19 @@ Each GitHub release has three bundles:
 
 Each contains the `docrag` binary, `python/docrag_ingest-*.whl`, `constraints.txt`, docs, the plugin,
 `docrag.toml` and the license. Both Linux bundles also hold `install.sh`.
+Each also comes without Python, as `docrag-<ver>-<platform>-no-python` (0.5.0, experimental): the same files minus
+`python/` and `constraints.txt`, for a store written by the Rust writer in `docrag` itself; see
+[Without Python](#without-python-the-rust-writer-experimental).
 Add `docrag` to `PATH` for the plugin. The glibc bundle is built on Rocky Linux 9 and also holds
 `libonnxruntime.so.1` (Microsoft's ONNX Runtime 1.31.0). Keep it in the same folder as `docrag`, which finds it
 there, and link `docrag` into `PATH` rather than copying it alone. It needs OpenSSL 3 at runtime: `openssl-libs`
 on RHEL-family systems (installed by default) and `libssl3` on Debian 12 or Ubuntu 22.04 (`sudo apt install libssl3`;
 slim container images lack it).
+The glibc and Windows bundles also hold pdfium (`libpdfium.so`, `pdfium.dll`), which only `writer = "rust"` uses,
+to read the words a PDF prints inside its figures. It is the library from the pypdfium2 wheel the Python writer
+installs (5.15.2, pinned in `uv.lock`), so both writers read the same words; keep it beside `docrag` as well.
+`DOCRAG_PDFIUM` names another copy, for example in a source build
+`.venv/lib/python3.*/site-packages/pypdfium2_raw/libpdfium.so`. The static bundle cannot load it.
 ONNX Runtime, which runs search embeddings in both programs (and OCR in the writer), sends usage telemetry to
 Microsoft unless `ORT_DISABLE_TELEMETRY` is set. docrag and docrag-ingest set it to `1` at startup unless it is
 already set, so no telemetry leaves the host. Use the glibc bundle for a Linux server with search. The static bundle cannot run
@@ -144,6 +152,57 @@ as far as installing the programs also creates the empty store in `/data/docrag/
 
 The manual steps below do the same with root throughout.
 
+### Without Python: the Rust writer (experimental)
+
+`install.sh --no-python` installs a server whose writer is `docrag` itself: no Python, uv, pip, venv or
+downloads at install time. Use the `-no-python` bundle (the full bundle works too; its wheel is left unused).
+Everything else is as above: the same folder layout, service, permissions, `--check`, `IT-REQUEST.txt`,
+upgrades (all or nothing, refused while docrag runs) and failure reports, and IT never needs to install Python.
+
+```bash
+tar -xzf docrag-<ver>-linux-x86_64-glibc-no-python.tar.gz && cd docrag-<ver>-linux-x86_64-glibc-no-python
+./install.sh --check --no-python /data/docrag
+./install.sh --no-python /data/docrag
+```
+
+The glibc and Windows `-no-python` bundles carry docmill (built from the docmill commit pinned in the release
+workflow, `DOCMILL_COMMIT`, with Docling's pipeline and docling-parse), its `docling-parse-resources/`, its
+notices (`DOCMILL_NOTICES.txt`) and `docling-models.sums`. docmill needs Docling's layout and table models
+(heron and TableFormer as ONNX, about 410 MB, Apache-2.0 and CDLA-Permissive-2.0): they are not in the bundle
+but published beside it, as `docrag-<ver>-docling-models.tar.gz` (in `SHA256SUMS`), exported in release CI from
+the original Hugging Face weights. `install.sh --no-python` downloads that archive once with curl, checks every
+file against `docling-models.sums`, and installs it as `bin/docling-models/`; an upgrade reuses models that still
+match and downloads only when the pins change. Without internet access on the server, download the archive
+elsewhere and point the installer at the copy:
+
+```bash
+DOCRAG_DOCLING_MODELS_URL=file:///srv/media/docrag-<ver>-docling-models.tar.gz ./install.sh --no-python /data/docrag
+```
+
+`--check` says when it would download. The static `linux-x86_64` bundle carries no docmill, as before: pass
+your own with `--docmill PATH`.
+
+- **What it writes.** `docrag.toml` gets `writer = "rust"`, `exporter = "rust"`, `indexer = "rust"`,
+  `converter = "docmill"` and `docmill_binary`, and no `ingest_command`. The first run creates the empty store
+  with `docrag init`, so the service starts before the first document. Later runs never create a
+  store; if `store/md` is empty (an unmounted disk, or a first run that stopped early) they print the command.
+- **Converting.** The Rust writer converts with docmill only. A bundle that carries `docmill` beside `docrag`
+  (glibc and Windows) installs it as `bin/docmill` with its models; otherwise pass your executable with
+  `--docmill`.
+  If docmill moves, re-run with `--docmill` and the new path and set `docmill_binary` to match, as above.
+  On glibc, `libpdfium.so` from the bundle is installed beside `docrag`, so PDFs whose figures carry text are
+  added as by the Python writer; the static bundle refuses a PDF that keeps a figure.
+- **Adding documents.** `(. /data/docrag/env.sh && docrag add handbook.pdf --vendor acme --tool widget
+  --version 4)`: the same arguments, results and exit codes as `docrag-ingest add`. With `--allow-upload`,
+  uploads to the server publish the same way.
+- **Search** (glibc bundle): set `search = true`; each add then indexes its version folder in process, and
+  `bin/docrag index` (from `/data/docrag`, after `. env.sh`) indexes documents already
+  there. The first index build downloads the small search model from huggingface.co into `cache/`.
+- **Limits.** The Rust writer is experimental in 0.5.0 and refuses, with a plain message, what it cannot do yet
+  (see [Experimental Rust exporter](#experimental-rust-exporter)). The mode is fixed per folder: a re-run
+  refuses to switch between `--no-python` and a Python writer; install into a new folder instead. A store written
+  by either writer can be read and written by the other.
+
 ### Rocky Linux 9 (and RHEL or Alma Linux 9)
 
 Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 from AppStream and use the glibc bundle:
@@ -151,7 +210,7 @@ Rocky Linux 9's default `python3` is 3.9, which is too old. Install Python 3.12 
 ```bash
 sudo dnf install -y python3.12
 tar -xzf docrag-0.5.0-linux-x86_64-glibc.tar.gz && cd docrag-0.5.0-linux-x86_64-glibc
-sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 /opt/docrag/
+sudo mkdir -p /opt/docrag && sudo install -m 0755 docrag libonnxruntime.so.1 libpdfium.so /opt/docrag/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
 sudo python3.12 -m venv /opt/venv
 sudo /opt/venv/bin/python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
@@ -300,7 +359,7 @@ docrag serve --host 0.0.0.0 --port 8321
   `/srv/docrag/docrag.toml`. Give the service account access to its store and use the absolute
   path `ingest_command = ["/opt/venv/bin/docrag-ingest"]` above `[paths]`.
   From the extracted Linux bundle, install the service binaries at the paths used below. From the glibc bundle,
-  install `docrag` and `libonnxruntime.so.1` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
+  install `docrag`, `libonnxruntime.so.1` and `libpdfium.so` together as in [Rocky Linux 9](#rocky-linux-9-and-rhel-or-alma-linux-9)
   and skip the first command below: copying `docrag` alone over the link leaves it without ONNX Runtime.
   Use Python 3.11 through 3.13 (replace `python3.13` below with your version). For a new store, confirm the mount first. The
   `init` command creates the empty store as the service account and works with a nologin shell; the service then
@@ -644,10 +703,18 @@ command needs allow_upload. Run it on the writer host for GitHub imports.
 
 ## Experimental docmill converter
 
-Docling remains the default. docmill is a separate project and docrag does not ship it.
-docmill has no public release yet, so there is no upstream link: get a build from its maintainers.
-Operators must build or obtain the **full** binary from the docmill project.
+Docling remains the default. docmill is a separate project. From 0.5.0 the glibc and Windows `-no-python`
+bundles carry a docmill built with Docling's own pipeline (layout and table models, docling-parse), which
+converts as Docling does; see [Without Python](#without-python-the-rust-writer-experimental). Elsewhere, and for
+the Python writer, operators build or obtain the **full** binary from the docmill project.
 The docmill converter is experimental and not yet supported for production.
+
+On Windows, unpack the `-no-python` zip, then keep `docmill.exe`, `docling-parse-resources\` and a
+`docling-models\` folder beside `docrag.exe`: download `docrag-<ver>-docling-models.tar.gz` from the release,
+check it against `SHA256SUMS`, and unpack it with `tar -xzf docrag-<ver>-docling-models.tar.gz -C docling-models`.
+Set `docmill_binary = "docmill.exe"` (relative to `docrag.toml`, so keep the config in the same folder).
+The bundled docmill uses the Microsoft Visual C++ runtime (the "Visual C++ Redistributable", present on most
+machines).
 Use a trusted full build with drawing support and embedded DoclingDocument JSON output on the writer host.
 The geometry-only build can miss drawings. A writer installed with `install.sh --docmill` has no Docling or
 torch; any other writer keeps the normal Python dependencies.
@@ -660,8 +727,8 @@ docmill_binary = "/opt/docmill/bin/docmill"
 
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
-DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0); docrag 0.5.0 was tested with docmill 0.3.4
-(commit f9218fd, default build, schema 1.13.0). Allow temporary space for JSON and
+DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0); docrag 0.5.0 was tested with the
+docmill it ships (commit ec98d55, `docling` feature). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`
@@ -680,7 +747,8 @@ exporter = "rust"   # default "python"
 ```
 
 The writer runs `DOCRAG_BIN` if set, else `docrag` on PATH; `docrag ingest` and `docrag serve` pass their own
-path. Figure captions (`--caption-url`) still need `exporter = "python"`. `scripts/export_parity.py` compares
+path. Figure captions (`--caption-url`) work with either exporter; only the Python one needs the captions
+extra. `scripts/export_parity.py` compares
 the two exporters on any set of documents.
 
 `indexer = "rust"` (default `"python"`) moves the search index to Rust: `docrag-ingest index` and the refresh
@@ -696,22 +764,25 @@ model.
 the Rust port of `docrag-ingest add`: the same arguments, results and exit codes, the same locks and journal, and
 the same store byte for byte (`tests/test_writer_publish_rust.py`), archives included. Both writers can take
 turns on one store. `docrag ingest --from-github` publishes through it too. `docrag-ingest onedrive` and
-`docrag-ingest sharepoint` always use the Python writer, whatever `writer` says; their Rust ports are reachable only
-through the hidden, experimental `docrag writer-sync-onedrive` and `docrag writer-sync-sharepoint`, which take the
-same arguments and publish in the same process. It
-converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling, figure captions, and any PDF that keeps a figure (96 px or more),
-whether or not the figure holds text, because the Python writer reads the words a PDF prints inside each figure
-with pdfium's text layer. With `search = true` it refreshes each touched version folder's index after the add:
+`docrag-ingest sharepoint` always use the Python writer, whatever `writer` says. Every `docrag-ingest` command
+also exists in docrag, done by the Rust writer whatever `writer` says, with the same arguments, output and exit
+codes: `docrag add`, `docrag init`, `docrag clean-stages`, `docrag index` (with the configured `indexer`),
+`docrag onedrive` and `docrag sharepoint` (hidden while experimental). So `ingest_command = ["docrag"]` runs a
+store with no Python. Like Python, an add of several files, and a OneDrive or SharePoint sync run, publishes them
+in groups of up to 500 with one journal each. It converts with docmill: Docling is a Python library, so `converter = "docling"` (the default) and
+`--converter docling` convert with docmill too, and the writer says so once on stderr; the manifest's
+`docling_version` names docmill's schema. `--ocr` is then accepted (docmill reads pages without a text layer
+itself). It imports Markdown with its linked images as Python does. It reads the words a
+PDF prints inside each figure with the pdfium library beside `docrag` (see [Getting it](#getting-it)); without it,
+and always in the static bundle, a PDF that keeps a figure (96 px or more) is refused. With `search = true` it
+refreshes each touched version folder's index after the add:
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by
 running `docrag-ingest index`. A failed refresh is a warning on the result; the documents stay stored. SIGTERM
 or Ctrl+C stops an add as with Python: the running docmill is killed, a publication already begun finishes, and
 the add exits 1 with "Add interrupted. Published N of M files."; rerun the same command to add the rest. The
 syncs and `--from-github` stop the same way at their next file.
 
-Check tables and figure crops against originals. Some ruled tables are fragmented, and rc1
-turned code listings into two-column tables. From rc2, docmill runs its own OCR on pages
-without a text layer: the full build embeds the models, and the default build reads them
-from `DOCMILL_MODELS/ppocr/` (set it in the writer's environment). Words its OCR reads in a
-figure are listed under it as `> [text in figure, read by OCR: …]`. `--ocr` is for Docling,
-which stays the tested path for scans.
+Both exporters write docmill's documents as Docling's: words docmill's OCR reads inside a figure are no
+longer listed under it (stores written before 0.5.0 may hold `> [text in figure, read by OCR: …]` lines).
+Measured against Docling on the 0.5.0 corpus, the bundled docmill matches on every HTML, DOCX, PPTX and XLSX
+file and on 299 of 301 PDFs. `--ocr` is for Docling, which stays the tested path for scans.

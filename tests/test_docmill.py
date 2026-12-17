@@ -137,9 +137,9 @@ def test_remote_converter_override_rejected(tmp_path, env):
     assert r.returncode and "remote server" in r.stderr
 
 
-def test_docmill_ocr_words_and_private_meta(tmp_path, monkeypatch):
+def test_docmill_exports_as_docling_without_private_meta(tmp_path, monkeypatch):
     """docmill's `docmill__*` metadata must not leak into the Markdown (docling-core printed `[2]` and `True`), and
-    words OCR read inside a figure without a text layer are listed under it."""
+    a picture's text children are left out, as docrag exports Docling's documents (docmill runs Docling's pipeline)."""
     import json
 
     from docling_core.types.doc import DocItemLabel, DoclingDocument, ImageRef
@@ -169,5 +169,5 @@ from pathlib import Path
     src = tmp_path / "scan.html"
     src.write_text("original")
     text, _ = pipeline.convert_document(src, tmp_path, "scan.md", converter="docmill")
-    assert "> [text in figure, read by OCR: SCAN 47 · 3.25 mA]" in text
+    assert "SCAN 47" not in text and "read by OCR" not in text
     assert "[2]" not in text and "True" not in text and "[Page 1 has no text layer]" in text

@@ -11,13 +11,57 @@ default writer and the store format is unchanged; everything below is opt-in.
   hands the converted document to `docrag export-md`, which writes the stored Markdown (page markers, figure
   links, captions, figure text), the figure PNGs and the `.md.zst`. The Markdown is byte-identical to the Python
   exporter's, and figures have the same pixels; the 615-page RP2040 datasheet takes 2.6 s instead of
-  6.7 minutes (measured, Docling JSON). Figure captions (`--caption-url`) still need the Python exporter. The serializer is a copy of
+  6.7 minutes (measured, Docling JSON). The serializer is a copy of
   docmill's, with four fixes, each as docling-core does it: an unmarked item in a numbered list is numbered;
   captions and footnotes are written only with their table or picture, without their own formatting, link or
   line breaks; blocks inside a list item (code, tables, paragraphs, a sub-list next to them) are indented
   under the item instead of flush left, at any depth (a block directly in a nested list too); and a table inside
   a table cell is flattened to its cells' text.
+- **Figure captions in Rust.** `--caption-url` and `--caption-model` now work with `exporter = "rust"`,
+  `writer = "rust"` and the Rust syncs instead of being refused. The Rust side asks the vision model exactly as
+  the Python writer's openai client does (same request and prompt, 120 s timeouts, two retries on a connection
+  failure, timeout or 408/409/429/5xx answer, honouring `retry-after`), and writes the same caption or the same
+  `> [figure caption failed: ...]` line, so captioned stores are byte-identical (`tests/test_captions.py`). The
+  captions extra (openai) is needed only by the Python exporter.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
+- **Installs without Python, off by default.** Every platform also ships a `-no-python` bundle (no wheel, no
+  `constraints.txt`), and `install.sh --no-python --docmill PATH` installs a server whose writer is the Rust
+  writer in `docrag`: no Python, uv or pip, the store created with `docrag init`, and `docrag.toml`
+  with `writer`, `exporter` and `indexer` set to `"rust"` and `converter = "docmill"`. Service, permissions,
+  `--check`, `IT-REQUEST.txt` and all-or-nothing upgrades are as for the Python writer. A bundle that carries a
+  `docmill` beside `docrag` installs it as `bin/docmill`, and the glibc and Windows ones carry pdfium as the
+  full bundles do (`install.sh --no-python` installs `libpdfium.so` too). Release CI smoke-tests each one (add, grep, search
+  where the build has it, serve) and on Linux installs, serves, adds and upgrades it with every Python, pip and
+  uv on `PATH` replaced by a stand-in that fails.
+- **docmill in the bundles, converting as Docling.** The glibc and Windows `-no-python` bundles carry docmill,
+  built from one pinned commit (`DOCMILL_COMMIT` in the release workflow) with Docling's own pipeline: the heron
+  layout and TableFormer models as ONNX, and docling-parse, whose resources and licences (with docmill's crates and
+  the C libraries it links) ship beside it in `docling-parse-resources/` and `DOCMILL_NOTICES.txt`. The models
+  (about 410 MB) are exported in release CI from the original Hugging Face weights, checked against
+  `docling-models.sums`, and published beside the bundles as `docrag-<ver>-docling-models.tar.gz`;
+  `install.sh --no-python` downloads and verifies them (`DOCRAG_DOCLING_MODELS_URL` for an offline copy) and
+  `--docmill` may be left out. Both exporters write docmill's documents with Docling's settings, so words docmill's
+  OCR reads in a figure are no longer listed. The Rust exporter now also writes links, checkboxes, headings in
+  table cells, chart tables, hidden sheets, link paths, table column alignment, and inline groups and heading
+  children in lists as docling-core does. Measured end to end against Docling on the 0.5.0 corpus: HTML, DOCX,
+  PPTX and XLSX all identical, PDF 299 of 301 (the two RP2040 and RP2350 datasheets differ, accepted). The models
+  are exported without constant folding, so any x86-64 machine makes the same bytes. The static `linux-x86_64` bundle is
+  unchanged: no docmill.
+- **Every docrag-ingest command in docrag**, done by the Rust writer: `docrag add` (also `writer-add`), `init`,
+  `clean-stages`, `index`, `onedrive` and `sharepoint` take the same arguments and answer with the same output and
+  exit codes (hidden while experimental). With `ingest_command = ["docrag"]`, `docrag ingest` needs no Python. The
+  Rust add publishes several files in groups of up to 500 with one journal and one manifest rewrite each, as the
+  Python writer does, instead of one per document; the Rust OneDrive and SharePoint syncs do the same, one
+  snapshot per run, starting over when another writer publishes meanwhile, as `docrag-ingest`'s syncs do.
+  `converter = "docling"` (the default) converts with docmill in
+  the Rust writer, which says so once on stderr; the manifest names docmill's schema as before. Failures read as
+  docrag-ingest words them: a full disk names the store folder, operating system errors read `[Errno N] ...`, index
+  scan warnings start with `docrag-ingest warning:`, and a caption server's broken JSON gives Python's
+  `json.loads` error.
+- **Fixed (Windows): concurrent adds to a new store could fail** with "Invalid destination ...\.claim.json (or
+  .docrag-owner). Remove links and retry." On Windows, Python's `Path.resolve()` of a file another writer is
+  replacing or deleting at that moment can answer in another form, which was taken for a link. The writer now
+  resolves the folder and only checks whether the file itself is a link, as the Rust writer already did.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
   the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full
@@ -34,14 +78,21 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling, captions and PDFs that keep any figure are refused with a plain message.
-  It unpacks archives, refreshes the search index of each touched version folder (in
+  docmill conversions only (`converter = "docling"` converts with docmill too). It unpacks archives, refreshes the
+  search index of each touched version folder (in
   process with `indexer = "rust"`), and `docrag ingest --from-github` publishes through it in process.
   `docrag-ingest onedrive` and `sharepoint` keep the Python writer; their Rust ports are the hidden, experimental
   `docrag writer-sync-onedrive` and `writer-sync-sharepoint`.
   SIGTERM or Ctrl+C stops it as it stops Python: docmill is killed, a publication already begun finishes, and it
   exits 1 with "Add interrupted. Published N of M files." The Rust syncs and `--from-github` stop the same way at
   their next file and remove their temporary folders, and a signal during the final index refresh is reported.
+- **The Rust writer adds PDFs whose figures carry text.** It reads the words a PDF prints inside each figure
+  (`> [text in figure, from the PDF: …]`) as the Python writer does, with the same pdfium library: the one in the
+  pypdfium2 wheel `uv.lock` pins (5.15.2, pdfium 159.0.8149.0), loaded at run time. The Windows and glibc bundles
+  carry it beside `docrag` (`pdfium.dll`, `libpdfium.so`; `install.sh` installs it), and `DOCRAG_PDFIUM` names
+  another copy. Stores are byte-identical to Python's, on test PDFs and on six real datasheets and reports with 363
+  figures that carry text (measured with docmill). The static `linux-x86_64` bundle cannot load a library, so
+  there a PDF that keeps a figure is still refused with a plain message.
 - **The Rust exporter refuses what docling-core refuses**, with the same reason: a reference that does not
   resolve (a child, parent, caption, footnote or table cell), an inconsistent tree, a table over 1,000,000 cells
   or tables over 5,000,000 cells in all. Nesting deeper than 256 levels is refused instead of cut off. Before,
@@ -83,6 +134,9 @@ default writer and the store format is unchanged; everything below is opt-in.
 - The MIME types the Rust check accepts are Python 3.13's built-in table; Python also reads the system's MIME
   files, so on some machines it accepts a few more. Error reasons name the first failure only, where pydantic
   lists all of them.
+- With `writer = "rust"`, the static `linux-x86_64` bundle refuses a PDF that keeps a figure (it cannot load
+  pdfium); use the glibc bundle. Install `libpdfium.so` (or `pdfium.dll`) with `docrag`: without it the Rust
+  writer refuses such PDFs too, saying where the library goes.
 - The Rust syncs have no per-file timeout, as the Python syncs have none.
 - Tested with docmill 0.3.4 (commit f9218fd, default build).
 
