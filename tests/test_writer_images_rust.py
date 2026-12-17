@@ -43,6 +43,23 @@ def exact_tree(root: Path) -> dict:
     return out
 
 
+def pixels(a, b) -> str:
+    """For two PNG figures: how many pixels differ, and the first one."""
+    if not (isinstance(a, bytes) and a.startswith(b"\x89PNG")):
+        return ""
+    from PIL import Image
+
+    pa, pb = (Image.open(io.BytesIO(x)).convert("RGBA") for x in (a, b))
+    if pa.size != pb.size:
+        return f"; sizes {pa.size} vs {pb.size}"
+    da, db = pa.tobytes(), pb.tobytes()
+    bad = [i // 4 for i in range(0, len(da), 4) if da[i:i + 4] != db[i:i + 4]]
+    if not bad:
+        return "; same pixels"
+    x, y = bad[0] % pa.width, bad[0] // pa.width
+    return f"; {len(bad)} pixels differ, first at ({x}, {y}): {pa.getpixel((x, y))} vs {pb.getpixel((x, y))}"
+
+
 def same_stores(tmp_path: Path) -> dict:
     py, rs = (exact_tree(p) for p in stores(tmp_path).values())
     assert py.keys() == rs.keys()
@@ -52,7 +69,7 @@ def same_stores(tmp_path: Path) -> dict:
         a, b = py[key][0], rs[key][0]
         if py[key] != rs[key]:
             at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-            differ.append(f"{key}: {len(a)} vs {len(b)} bytes, first difference at {at}")
+            differ.append(f"{key}: {len(a)} vs {len(b)} bytes, first difference at {at}{pixels(a, b)}")
     assert differ == []
     return py
 
