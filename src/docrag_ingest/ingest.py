@@ -165,8 +165,6 @@ def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "
     """Use the selected graph producer and a common Markdown and image exporter."""
     if exporter not in ("python", "rust"):
         raise ValueError("Choose python or rust as the exporter.")
-    if exporter == "rust" and caption_url:
-        raise ValueError('Figure captions need exporter = "python". Drop --caption-url or the exporter setting.')
     if converter == "docmill":
         if ocr:
             raise ValueError("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.")
@@ -188,7 +186,8 @@ def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "
                 pdf = pypdfium2.PdfDocument(str(src))
                 stack.callback(_close, pdf)
         if exporter == "rust":
-            return _export_rust(doc, stage, md_name, pdf, stack, ocr_words=converter == "docmill"), version
+            return _export_rust(doc, stage, md_name, pdf, stack, ocr_words=converter == "docmill",
+                                caption_url=caption_url, caption_model=caption_model), version
         return _export(doc, stage, md_name, pdf, stack, caption_url, caption_model,
                        index_pages=converter == "docmill" and src.suffix.lower() == ".pdf",
                        ocr_words=converter == "docmill"), version
@@ -301,7 +300,8 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
     return text
 
 
-def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack, *, ocr_words: bool) -> str:
+def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack, *, ocr_words: bool,
+                 caption_url: str = "", caption_model: str = "") -> str:
     """`_export` done by `docrag export-md` (exporter = "rust"): the same Markdown and figures, the figure PNGs
     with the same pixels. The words a PDF prints inside each figure still come from pypdfium2, passed in."""
     from docling_core.types.doc import ImageRefMode
@@ -320,6 +320,8 @@ def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack
         figure_text.write_text(json.dumps(words), encoding="utf-8")
         cmd = [binary, "export-md", str(graph), "--stage", str(stage), "--name", md_name, "--out", str(out),
                "--figure-text", str(figure_text)] + (["--ocr-words"] if ocr_words else [])
+        if caption_url and caption_model:
+            cmd += [f"--caption-url={caption_url}", f"--caption-model={caption_model}"]
         try:
             run = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                  check=False)

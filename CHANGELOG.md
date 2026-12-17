@@ -11,12 +11,18 @@ default writer and the store format is unchanged; everything below is opt-in.
   hands the converted document to `docrag export-md`, which writes the stored Markdown (page markers, figure
   links, captions, figure text), the figure PNGs and the `.md.zst`. The Markdown is byte-identical to the Python
   exporter's, and figures have the same pixels; the 615-page RP2040 datasheet takes 2.6 s instead of
-  6.7 minutes (measured, Docling JSON). Figure captions (`--caption-url`) still need the Python exporter. The serializer is a copy of
+  6.7 minutes (measured, Docling JSON). The serializer is a copy of
   docmill's, with four fixes, each as docling-core does it: an unmarked item in a numbered list is numbered;
   captions and footnotes are written only with their table or picture, without their own formatting, link or
   line breaks; blocks inside a list item (code, tables, paragraphs, a sub-list next to them) are indented
   under the item instead of flush left, at any depth (a block directly in a nested list too); and a table inside
   a table cell is flattened to its cells' text.
+- **Figure captions in Rust.** `--caption-url` and `--caption-model` now work with `exporter = "rust"`,
+  `writer = "rust"` and the Rust syncs instead of being refused. The Rust side asks the vision model exactly as
+  the Python writer's openai client does (same request and prompt, 120 s timeouts, two retries on a connection
+  failure, timeout or 408/409/429/5xx answer, honouring `retry-after`), and writes the same caption or the same
+  `> [figure caption failed: ...]` line, so captioned stores are byte-identical (`tests/test_captions.py`). The
+  captions extra (openai) is needed only by the Python exporter.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
 - **Installs without Python, off by default.** Every platform also ships a `-no-python` bundle (no wheel, no
   `constraints.txt`), and `install.sh --no-python --docmill PATH` installs a server whose writer is the Rust
@@ -42,7 +48,7 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling, captions, Markdown with image links and PDFs that keep any figure are refused
+  docmill conversions only; Docling, Markdown with image links and PDFs that keep any figure are refused
   with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and `docrag ingest --from-github` publishes through it in process.
   `docrag-ingest onedrive` and `sharepoint` keep the Python writer; their Rust ports are the hidden, experimental

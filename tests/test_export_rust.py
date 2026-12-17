@@ -168,11 +168,6 @@ def test_exporter_rejections(tmp_path, env, monkeypatch):
     write_cfg(tmp_path, md=tmp_path / "md", extra='exporter = "perl"')
     r = docrag(["ls"], tmp_path, env)
     assert r.returncode == 1 and "Set exporter to python or rust." in r.stderr
-    write_cfg(tmp_path, md=tmp_path / "md", extra='exporter = "rust"')
-    (tmp_path / "a.html").write_text("<p>x</p>")
-    r = ingest(["add", "a.html", "--vendor", "v", "--tool", "t", "--version", "1", "--caption-url", "http://127.0.0.1:9",
-                "--caption-model", "m"], tmp_path, env)
-    assert r.returncode == 1 and 'Figure captions need exporter = "python"' in r.stderr
     monkeypatch.setenv("DOCRAG_BIN", str(tmp_path / "missing-docrag"))
     # A missing program is not the document's fault: ConverterMissing is reported without "Check the document".
     with ExitStack() as stack, pytest.raises(pipeline.ConverterMissing, match="Set DOCRAG_BIN to the docrag program"):
