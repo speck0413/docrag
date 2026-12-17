@@ -709,19 +709,24 @@ def check_names(root: Path, rel: str) -> None:
                 parent = None
 
 
-def _without_verbatim_prefix(path: Path) -> Path:
-    """On Windows, Path.resolve() (ntpath.realpath) keeps the \\\\?\\ prefix when a file changes between its two
-    lookups: another writer replacing or deleting it (.claim.json, .docrag-owner) can fail the first with "access
-    denied" and the second with "not found". The prefix alone never means a link."""
-    s = str(path)
-    if s.startswith("\\\\?\\UNC\\"):
-        return Path("\\\\" + s[8:])
-    return Path(s[4:]) if s.startswith("\\\\?\\") else path
+def _is_link(path: Path) -> bool:
+    """A symbolic link, or on Windows any reparse point (a junction too). A file that cannot be looked at now is
+    missing or being replaced or deleted by another writer: no link."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
 def contained(root: Path, rel: str) -> Path:
     path = root / rel
-    base, resolved = (_without_verbatim_prefix(p.resolve()) for p in (root, path))
+    base = root.resolve()
+    # Resolve the folder, and the file itself only when it is a link. On Windows, Path.resolve() of a file another
+    # writer is replacing or deleting at that moment (a first claim's .claim.json and .docrag-owner) can come back
+    # in another form (ntpath.realpath looks it up twice and falls back differently), which read as a link.
+    whole = path.name == ".." or _is_link(path)
+    resolved = path.resolve() if whole else path.parent.resolve() / path.name
     if resolved != base / rel or not resolved.is_relative_to(base):
         raise ValueError(f"Invalid destination {path}. Remove links and retry.")
     return path

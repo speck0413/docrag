@@ -254,10 +254,11 @@ def test_concurrent_ingests_do_not_lose_rows(tmp_path: Path, env: dict) -> None:
 
 def test_a_file_another_writer_replaces_is_still_contained(tmp_path: Path, monkeypatch) -> None:
     """The Windows cause of the flaky "Invalid destination ...\\.claim.json. Remove links and retry." above:
-    ntpath.realpath keeps the \\\\?\\ prefix when the file is replaced or deleted between its two lookups (another
-    writer's claim). That prefix is no link: the path stays contained. A real link out is still refused."""
+    Path.resolve() of a file another writer is replacing or deleting (a first claim) can answer in another form on
+    Windows. contained() resolves the folder and looks at the file itself only to see whether it is a link, so a
+    file in flux stays contained; a real link out, in the folder or as the file, is still refused."""
     md = tmp_path / "md"
-    md.mkdir()
+    (md / "sub").mkdir(parents=True)
     real = Path.resolve
 
     def windows_mid_replace(self, strict=False):
@@ -268,14 +269,18 @@ def test_a_file_another_writer_replaces_is_still_contained(tmp_path: Path, monke
     assert store.contained(md, ".claim.json") == md / ".claim.json"
     assert store.contained(md, "sub/.docrag-owner") == md / "sub" / ".docrag-owner"
     monkeypatch.undo()
+    with pytest.raises(ValueError, match="Remove links and retry"):
+        store.contained(md, "sub/..")
     outside = tmp_path / "outside"
     outside.mkdir()
     try:
         (md / "link").symlink_to(outside, target_is_directory=True)
+        (md / ".claim.json").symlink_to(outside / "x.json")
     except OSError:
         return  # no symlinks without privileges on Windows
-    with pytest.raises(ValueError, match="Remove links and retry"):
-        store.contained(md, "link/.claim.json")
+    for rel in ("link/.claim.json", ".claim.json"):
+        with pytest.raises(ValueError, match="Remove links and retry"):
+            store.contained(md, rel)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the race is in Windows' ntpath.realpath")
