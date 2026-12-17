@@ -670,14 +670,14 @@ def _execute(args, cfg, md, raw, flush, output, archive=None):
         store.validate_roots(md, raw)
         with store.Lock(md / ".ingest.lock"):
             store.check_format(md)
-            store.recover(md.resolve(), raw.resolve())
+            store.recover(store.real(md), store.real(raw))
         rebuilt, fresh = search.index_store(md, cfg.get("indexer", "python"))
         _emit({"indexed": rebuilt, "up_to_date": fresh})
         return 0
 
     if args.cmd == "init":
         store.init_store(md, raw, archive)
-        _emit({"store": str(md.resolve())}, output)
+        _emit({"store": str(store.real(md))}, output)
         return 0
 
     if args.cmd == "clean-stages":

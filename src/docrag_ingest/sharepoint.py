@@ -126,7 +126,7 @@ def sync_onedrive_folder(sync_dir: Path, *, md_root: Path, raw_root: Path, categ
                 if now - st.st_mtime < debounce_minutes * 60:
                     out["waiting"].append(rel)
                     continue
-                url = f"{source_url_base.rstrip('/')}/{urllib.parse.quote(rel)}" if source_url_base else p.resolve().as_uri()
+                url = f"{source_url_base.rstrip('/')}/{urllib.parse.quote(rel)}" if source_url_base else store.real(p).as_uri()
                 key = "\t".join((category, vendor, tool, names[rel].casefold()))
                 current = known.get((key, url))
                 same = current and store.file_hash(p) == current.raw_sha256
@@ -277,7 +277,7 @@ def _reserve_items(batch, items, drive, category, vendor, tool, errors):
     prefix = "\t".join((category, vendor, tool, ""))
     with store.Lock(md / ".ingest.lock"):
         store.check_format(md)
-        store.recover(md.resolve(), raw.resolve())
+        store.recover(store.real(md), store.real(raw))
         batch.check()
         if store.graph_owners(md) != batch.owners:
             raise store.BatchChanged
@@ -347,7 +347,7 @@ def pull_from_sharepoint(sharepoint_url: str, *, token: str, md_root: Path, raw_
 @_retry_sync
 def _pull(sharepoint_url, token, md_root, raw_root, category, vendor, tool, backfill,
           compress, index, state_file, conversion):
-    scope = json.dumps([sharepoint_url, str(md_root.resolve()), category, vendor, tool, backfill])
+    scope = json.dumps([sharepoint_url, str(store.real(md_root)), category, vendor, tool, backfill])
     root = _graph_json(f"{GRAPH}/shares/{_share_id(sharepoint_url)}/driveItem", token)
     drive = root["parentReference"]["driveId"]
     try:
@@ -494,7 +494,7 @@ def _pull(sharepoint_url, token, md_root, raw_root, category, vendor, tool, back
         state[scope] = next_token
         with store.Lock(md_root / ".ingest.lock"):
             store.check_format(md_root)
-            store.recover(md_root.resolve(), raw_root.resolve())
+            store.recover(store.real(md_root), store.real(raw_root))
             store.atomic_write(state_file, json.dumps(state, indent=2).encode())
     return out
 

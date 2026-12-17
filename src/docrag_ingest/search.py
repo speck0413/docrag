@@ -237,7 +237,7 @@ def index_folder(md_root: Path, folder: Path, emb: Embedder) -> bool:
 
 
 def index_store(md_root: Path, indexer: str = "python") -> tuple[list[str], int]:
-    root = md_root.resolve(strict=True)
+    root = store.real(md_root, strict=True)
     emb = embedder(indexer)
     if isinstance(emb, RustIndexer):
         return emb.run(root, [])
@@ -264,7 +264,7 @@ def index_store(md_root: Path, indexer: str = "python") -> tuple[list[str], int]
 
 def refresh_folder(md_root: Path, md_path: str, emb: Embedder | RustIndexer) -> None:
     """Rebuild the index of the version folder holding `md_path` (after an ingest)."""
-    root = md_root.resolve()
+    root = store.real(md_root)
     if isinstance(emb, RustIndexer):
         emb.run(root, ["/".join(md_path.split("/")[:4])])
         return

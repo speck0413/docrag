@@ -314,7 +314,7 @@ def load_all_manifests(md_root: Path, *, depth: int = 4,
     """Read version manifests from a store root or one tool's history."""
     out: dict[str, Meta] = {}
     try:
-        root_abs = md_root.resolve(strict=True)
+        root_abs = real(md_root, strict=True)
     except FileNotFoundError as exc:
         _confirmed_missing(md_root, exc)  # a misreported root must not hide every manifest
         return out
@@ -550,7 +550,7 @@ def version_folder(tool: Path, version: str) -> Path:
 def history(md: Path, raw: Path, category: str, vendor: str, tool: str) -> list[Meta]:
     """Read the tool's published names and versions after any interrupted transaction."""
     check_opts(IngestOpts(category, vendor, tool, "1"))
-    md, raw = md.resolve(), raw.resolve()
+    md, raw = real(md), real(raw)
     with Lock(md / ".ingest.lock"):
         if not _journal_absent(md / ".pending.json"):  # a misreported journal must not hide an unfinished publication
             check_format(md)
@@ -709,26 +709,43 @@ def check_names(root: Path, rel: str) -> None:
                 parent = None
 
 
+_VERBATIM = "\\\\?\\"
+
+
+def real(path: Path, strict: bool = False) -> Path:
+    """Path.resolve() in one form. On Windows, ntpath.realpath keeps the \\\\?\\ prefix when its two lookups of the
+    path fail differently, as they do while another writer creates the store's folders or replaces a file in it;
+    the same path must not read as two."""
+    resolved = path.resolve(strict=strict)
+    s = str(resolved)
+    if not s.startswith(_VERBATIM) or str(path).startswith(_VERBATIM):
+        return resolved
+    return Path("\\\\" + s[8:]) if s.startswith(_VERBATIM + "UNC\\") else Path(s[4:])
+
+
 def _is_link(path: Path) -> bool:
-    """A symbolic link, or on Windows any reparse point (a junction too). A file that cannot be looked at now is
-    missing or being replaced or deleted by another writer: no link."""
+    """A symbolic link, or on Windows a junction or other name-surrogate reparse point (what Rust's is_symlink
+    sees). A file that cannot be looked at now is missing or in another writer's hands: no link."""
     try:
         st = os.lstat(path)
     except OSError:
         return False
-    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0) & 0x20000000)
 
 
 def contained(root: Path, rel: str) -> Path:
+    """root/rel, refused when rel leaves root or passes through a link. Never resolves a path: what the operating
+    system answers for a file or folder another writer is creating, replacing or deleting at that moment must not
+    read as a link (Windows: "Invalid destination ...\\.docrag-owner" in concurrent first adds)."""
     path = root / rel
-    base = root.resolve()
-    # Resolve the folder, and the file itself only when it is a link. On Windows, Path.resolve() of a file another
-    # writer is replacing or deleting at that moment (a first claim's .claim.json and .docrag-owner) can come back
-    # in another form (ntpath.realpath looks it up twice and falls back differently), which read as a link.
-    whole = path.name == ".." or _is_link(path)
-    resolved = path.resolve() if whole else path.parent.resolve() / path.name
-    if resolved != base / rel or not resolved.is_relative_to(base):
+    sub = Path(rel)
+    if sub.anchor or ".." in sub.parts:
         raise ValueError(f"Invalid destination {path}. Remove links and retry.")
+    walk = root
+    for name in sub.parts:
+        walk /= name
+        if _is_link(walk):
+            raise ValueError(f"Invalid destination {path}. Remove links and retry.")
     return path
 
 
@@ -844,7 +861,7 @@ _archive = ContextVar[Path | None]("archive", default=None)
 @contextmanager
 def archive_directory(path: Path):
     """Scope the CLI root to this invocation, including replay and sync callbacks."""
-    token = _archive.set(path.resolve())
+    token = _archive.set(real(path))
     try:
         yield
     finally:
@@ -856,16 +873,16 @@ def archive_root(raw: Path) -> Path:
 
 
 def check_input_folder(folder: Path, md: Path, raw: Path) -> None:
-    source = folder.resolve()
-    raw = raw.resolve()
-    for root in (md.resolve(), raw, archive_root(raw).resolve()):
+    source = real(folder)
+    raw = real(raw)
+    for root in (real(md), raw, real(archive_root(raw))):
         if root.is_relative_to(source):
             raise ValueError(f"Store folder {root} is inside the input tree. Move the store outside the input folder and retry.")
 
 
 def separate_roots(md_root: Path, raw_root: Path) -> None:
-    raw = raw_root.resolve()
-    roots = (md_root.resolve(), raw, archive_root(raw).resolve())
+    raw = real(raw_root)
+    roots = (real(md_root), raw, real(archive_root(raw)))
     for i, root in enumerate(roots):
         for other in roots[:i]:
             if root.is_relative_to(other) or other.is_relative_to(root):
@@ -874,12 +891,12 @@ def separate_roots(md_root: Path, raw_root: Path) -> None:
 
 def validate_roots(md_root: Path, raw_root: Path) -> None:
     separate_roots(md_root, raw_root)
-    ownership(md_root.resolve(), raw_root.resolve())
+    ownership(real(md_root), real(raw_root))
 
 
 def ownership(md: Path, raw: Path, *, claim: bool = False) -> None:
     """Only claim under md's writer lock. Other stores have independent writer locks."""
-    roots = {"md": md, "archive": archive_root(raw).resolve(), "raw": raw}
+    roots = {"md": md, "archive": real(archive_root(raw)), "raw": raw}
     journal = contained(md, ".claim.json")
     paths = {role: str(root) for role, root in roots.items()}
     markers = {role: contained(root, ".docrag-owner") for role, root in roots.items()}
@@ -1065,7 +1082,7 @@ class PublicationBatch:
     """Prepare distinct documents outside the lock, then commit one journal under it."""
 
     def __init__(self, md: Path, raw: Path, o: IngestOpts, inputs: list[str]):
-        self.md, self.raw = md.resolve(), raw.resolve()
+        self.md, self.raw = real(md), real(raw)
         self.by_source = {}
         self.by_slot = {}
         self.plans = []
@@ -1180,7 +1197,7 @@ def ingest_file(md_root: Path, raw_root: Path, rel_name: str, data: bytes | Path
     if ext not in TEXT_EXTS and convert is None:
         raise ValueError(f"no converter given for .{ext}")
     check_opts(o)
-    md_root, raw_root = md_root.resolve(), raw_root.resolve()
+    md_root, raw_root = real(md_root), real(raw_root)
     validate_roots(md_root, raw_root)
     prefix = f"{o.category}/{o.vendor}/{o.tool}/{norm_ver(o.version)}"
     check_names(md_root, prefix)
@@ -2213,7 +2230,7 @@ def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
         _refuse_foreign(roots)
         for root in roots.values():
             root.mkdir(exist_ok=True)
-        md, raw = md_root.resolve(strict=True), raw_root.resolve()
+        md, raw = real(md_root, strict=True), real(raw_root)
         validate_roots(md, raw)
         with Lock(md / ".ingest.lock"):
             # Again under the lock, just before the claim: a check that misread a share earlier cannot let a folder
@@ -2225,7 +2242,7 @@ def init_store(md_root: Path, raw_root: Path, archive: Path) -> None:
 
 
 def recover_add(md: Path, raw: Path) -> None:
-    md, raw = md.resolve(), raw.resolve()
+    md, raw = real(md), real(raw)
     with Lock(md / ".ingest.lock"):
         check_format(md)
         recover(md, raw)
@@ -2234,7 +2251,7 @@ def recover_add(md: Path, raw: Path) -> None:
 
 def clean_stages(md_root: Path, raw_root: Path) -> int:
     """Offline maintenance only. Other hosts must also have stopped their writers."""
-    md, raw = md_root.resolve(strict=True), raw_root.resolve()
+    md, raw = real(md_root, strict=True), real(raw_root)
     validate_roots(md, raw)
     if not (md / ".docrag-format").is_file():
         raise ValueError("Choose an existing 0.4.0 store before cleaning stages.")

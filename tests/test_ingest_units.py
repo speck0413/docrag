@@ -253,24 +253,33 @@ def test_concurrent_ingests_do_not_lose_rows(tmp_path: Path, env: dict) -> None:
 
 
 def test_a_file_another_writer_replaces_is_still_contained(tmp_path: Path, monkeypatch) -> None:
-    """The Windows cause of the flaky "Invalid destination ...\\.claim.json. Remove links and retry." above:
-    Path.resolve() of a file another writer is replacing or deleting (a first claim) can answer in another form on
-    Windows. contained() resolves the folder and looks at the file itself only to see whether it is a link, so a
-    file in flux stays contained; a real link out, in the folder or as the file, is still refused."""
+    """The Windows cause of the flaky "Invalid destination ...\\.claim.json" / "...\\.docrag-owner. Remove links and
+    retry." above: on Windows, Path.resolve() of a file or folder another writer is creating, replacing or deleting
+    can answer in another form (ntpath.realpath keeps the \\\\?\\ prefix when its two lookups fail differently).
+    contained() never resolves, so no such answer can matter; real() gives one form for the store's roots. A link
+    out, as a folder or as the file, and a way out with "..", are still refused."""
     md = tmp_path / "md"
     (md / "sub").mkdir(parents=True)
-    real = Path.resolve
+    resolve = Path.resolve
 
-    def windows_mid_replace(self, strict=False):
-        resolved = real(self, strict)
-        return Path("\\\\?\\" + str(resolved)) if self.name in (".claim.json", ".docrag-owner") else resolved
+    def windows_mid_create(self, strict=False):
+        return Path("\\\\?\\" + str(resolve(self, strict)))
 
-    monkeypatch.setattr(Path, "resolve", windows_mid_replace)
+    monkeypatch.setattr(Path, "resolve", windows_mid_create)
+    assert store.real(md) == resolve(md)
+
+    def no_resolve(self, strict=False):
+        raise AssertionError("contained() resolved a path")
+
+    monkeypatch.setattr(Path, "resolve", no_resolve)
+    monkeypatch.setattr(os.path, "realpath", no_resolve)
     assert store.contained(md, ".claim.json") == md / ".claim.json"
     assert store.contained(md, "sub/.docrag-owner") == md / "sub" / ".docrag-owner"
+    assert store.contained(tmp_path / "not-yet" / "md", ".docrag-owner") == tmp_path / "not-yet" / "md" / ".docrag-owner"
+    for rel in ("sub/..", "../md/x", str(tmp_path / "x")):
+        with pytest.raises(ValueError, match="Remove links and retry"):
+            store.contained(md, rel)
     monkeypatch.undo()
-    with pytest.raises(ValueError, match="Remove links and retry"):
-        store.contained(md, "sub/..")
     outside = tmp_path / "outside"
     outside.mkdir()
     try:
@@ -336,6 +345,7 @@ def test_containment_holds_while_other_writers_create_and_claim_the_store(tmp_pa
                 pass  # another thread removed the store meanwhile, or holds the file for a moment
             shutil.rmtree(folder, ignore_errors=True)
 
+    root = store.real(md)
     writers = [threading.Thread(target=first_add) for _ in range(4)]
     for w in writers:
         w.start()
@@ -345,6 +355,7 @@ def test_containment_holds_while_other_writers_create_and_claim_the_store(tmp_pa
         while time.monotonic() < deadline:
             for name in (".docrag-owner", ".claim.json", ".ingest.lock"):
                 store.contained(md, name)
+            assert store.real(md) == root  # the roots a first claim records, in one form
             checks += 1
     finally:
         stop.set()
