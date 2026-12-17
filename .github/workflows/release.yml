@@ -497,7 +497,7 @@ jobs:
           nopy=(env "PATH=$traps:$PATH")
           dm=(--docmill "$home/docmill-nopy")
           if [ -x ./docmill ]; then  # the bundle's docmill, with the release's models from this run
-            cp docling-models-dl/*-docling-models.tar.gz "$home/docling-models.tar.gz"
+            cp "$GITHUB_WORKSPACE"/docling-models-dl/*-docling-models.tar.gz "$home/docling-models.tar.gz"
             chmod a+r "$home/docling-models.tar.gz"
             nopy+=("DOCRAG_DOCLING_MODELS_URL=file://$home/docling-models.tar.gz")
             dm=()
