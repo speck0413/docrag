@@ -8,7 +8,7 @@ use serde_json::Value as V;
 use std::collections::HashSet;
 
 /// docling-core `settings.max_table_cells`: the most rows, columns or grid cells one table may declare.
-const MAX_TABLE: i128 = 1_000_000;
+pub const MAX_TABLE: i128 = 1_000_000;
 /// docling-core `settings.max_total_table_cells`: the most grid cells all tables of a document may declare.
 pub const MAX_TABLE_CELLS: i128 = 5_000_000;
 /// How deep the exporter follows items. docling-core's own walks stop near this depth with a RecursionError.

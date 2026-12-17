@@ -353,6 +353,43 @@ def test_item_meta_is_written_as_python_writes_it(tmp_path):
     assert rs == py and "<!-- page: 1 -->" in py and "code summary" in py
 
 
+def test_office_charts_cells_and_hidden_layers_as_in_python(tmp_path):
+    """What docmill's Office documents hold: a chart's data as `tabular_chart` meta (a table of its own), a picture
+    with a description in a table cell, a hidden sheet's table (`invisible`), and cells of spaces, which make a
+    column text in docling-core while a header keeps its spaces. Rust writes them as Python does."""
+    from docling_core.types.doc import ContentLayer, DoclingDocument, RichTableCell, TableCell, TableData
+
+    def grid(rows, header=True):
+        return TableData(num_rows=len(rows), num_cols=len(rows[0]), table_cells=[TableCell(
+            text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+            end_col_offset_idx=c + 1, column_header=header and r == 0)
+            for r, row in enumerate(rows) for c, text in enumerate(row)])
+
+    d = DoclingDocument(name="office")
+    d.add_table(data=grid([["Day ", "Total "], ["30", "30"], [" ", ""]]))
+    d.add_table(data=grid([["hidden sheet"]]), content_layer=ContentLayer.INVISIBLE)
+    d.add_picture()
+    cells = grid([["name", "photo"], ["apple", ""]])
+    table = d.add_table(data=cells)
+    photo = d.add_picture(parent=table)
+    cells.table_cells[3] = RichTableCell(**cells.table_cells[3].model_dump(), ref=photo.get_ref())
+    doc = d.export_to_dict()
+    data = json.loads(grid([["first ", "second"], ["1", "5"], ["2", "x"]]).model_dump_json())
+    doc["pictures"][0]["meta"] = {"tabular_chart": {"title": "Sales", "chart_data": data}}
+    doc["pictures"][1]["meta"] = {"description": {"text": "A red square"}}
+    py, rs = export_both(tmp_path, doc)
+    assert rs == py
+    assert "|   first  | second   |" in py and "A red square" in py and "hidden sheet" not in py
+    assert "| Day    |   Total  |" in py and "| 30     |       30 |" in py
+    big = json.loads(json.dumps(doc))
+    big["pictures"][0]["meta"]["tabular_chart"]["chart_data"]["num_rows"] = 2_000_000
+    graph = tmp_path / "big.json"
+    graph.write_text(json.dumps(big))
+    r = subprocess.run([str(RUST), "export-md", str(graph), "--stage", str(tmp_path / "big"), "--name", "x.md",
+                        "--out", str(tmp_path / "big.md")], capture_output=True, text=True)
+    assert r.returncode != 0 and "Table of 2000000x2 cells exceeds the limit of 1000000 cells" in r.stderr
+
+
 def every_item_type() -> dict:
     """A document holding every item type docling-core 2.110 knows, with most optional fields set."""
     from docling_core.types.doc import (BoundingBox, CodeLanguageLabel, DocItemLabel, DoclingDocument, Formatting,

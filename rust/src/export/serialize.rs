@@ -37,6 +37,11 @@ fn string(v: &V) -> &str {
 fn index(v: &V) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
+/// An item outside the body layer (furniture, background, invisible, notes), which docling-core's Markdown leaves
+/// out by default.
+fn hidden(n: &V) -> bool {
+    n["content_layer"].as_str().is_some_and(|l| l != "body")
+}
 fn destination(url: &str) -> String {
     let mut out = String::new();
     for (i, c) in url.char_indices() {
@@ -173,12 +178,15 @@ fn table(rows: &[Vec<String>]) -> String {
     for (i, row) in rows.iter().enumerate() {
         let mut r = vec![String::new(); n];
         for (j, v) in row.iter().enumerate() {
-            r[j] = v.trim().replace(['\r', '\n'], " ").replace('|', "&#124;");
-            widths[j] = widths[j].max(r[j].chars().count() + if i == 0 { 2 } else { 0 });
-            present[j] |= i > 0 && !r[j].is_empty();
-            if i > 0 && !r[j].is_empty() && !numeric(&r[j]) {
+            let raw = v.replace(['\r', '\n'], " ").replace('|', "&#124;");
+            // docling-core types a column by its cells as they are, so a cell of spaces makes it text; tabulate
+            // then strips body cells but pads the header row as it is (`_align_header`), spaces and all.
+            if i > 0 && !raw.is_empty() && !numeric(raw.trim()) {
                 right[j] = false
             }
+            r[j] = if i == 0 { raw } else { raw.trim().to_owned() };
+            widths[j] = widths[j].max(r[j].chars().count() + if i == 0 { 2 } else { 0 });
+            present[j] |= i > 0 && !r[j].is_empty();
         }
         grid.push(r)
     }
@@ -195,6 +203,53 @@ fn table(rows: &[Vec<String>]) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// docling-core's Markdown table: the grid of `data` (TableData), each cell's text from `cell_text`.
+fn grid<'a>(data: &'a V, mut cell_text: impl FnMut(&'a V) -> String) -> String {
+    let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
+    // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
+    if w == 0 || h == 0 {
+        return String::new();
+    }
+    let mut rows = vec![vec![String::new(); w]; h];
+    let mut headers = vec![false; h];
+    let mut body = vec![false; h];
+    let mut flagged_below = false;
+    let first = array(&data["table_cells"]).iter().map(|c| index(&c["start_col_offset_idx"])).min().unwrap_or(0);
+    for c in array(&data["table_cells"]) {
+        let text = cell_text(c);
+        let i = index(&c["start_row_offset_idx"]);
+        let j = index(&c["start_col_offset_idx"]);
+        let end = index(&c["end_col_offset_idx"]).min(w);
+        if j >= end || i >= h {
+            continue;
+        }
+        if c["column_header"] == true {
+            headers[i] = true;
+            flagged_below |= i > 0 && j == first
+        } else if j != first && !string(&c["text"]).trim().is_empty() {
+            body[i] = true
+        }
+        for row in rows.iter_mut().take(index(&c["end_row_offset_idx"])).skip(i) {
+            row[j..end].fill(text.clone());
+        }
+    }
+    let mut count = (0..h).take_while(|&i| headers[i] && (!(flagged_below || i > 0) || !body[i])).count();
+    if count == 0 && !headers[1..].contains(&true) {
+        count = 1
+    }
+    if count != 1 {
+        let head = (0..w)
+            .map(|j| {
+                let mut parts = rows[..count].iter().map(|r| r[j].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+                parts.dedup();
+                parts.join(" - ")
+            })
+            .collect();
+        rows.splice(..count, [head]);
+    }
+    table(&rows)
 }
 
 /// Python's `repr(float)`: the shortest digits that read back, fixed between 1e-4 and 1e16, else `1e-05` style.
@@ -305,7 +360,20 @@ fn meta_text(me: &str, meta: &V) -> Result<String, String> {
                 let mut chars = words.chars();
                 chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect())
             }
-            "language" | "entities" | "tabular_chart" | "code" => return Err(cannot(k)),
+            "tabular_chart" => {
+                // A temporary document's table of `chart_data`, as `TableItem.export_to_markdown(doc)` writes it.
+                // `TableData` refuses an oversized grid as the document's own tables do.
+                let data = &v["chart_data"];
+                let size = |k: &str| data[k].as_i64().unwrap_or(0) as i128;
+                let (rows, cols) = (size("num_rows"), size("num_cols"));
+                let (h, w) = (rows.max(0), cols.max(0));
+                let limit = super::check::MAX_TABLE;
+                if h > limit || w > limit || h * w > limit {
+                    return Err(format!("Table of {rows}x{cols} cells exceeds the limit of {limit} cells"));
+                }
+                grid(data, |c| string(&c["text"]).into()).trim_matches(super::py_space).to_owned()
+            }
+            "language" | "entities" | "code" => return Err(cannot(k)),
             // `str(value or "")`: a string as it is, any other value as Python writes it, nothing for an empty one.
             _ => {
                 let text = match v {
@@ -398,7 +466,7 @@ impl<'a> Writer<'a> {
     }
     /// docling-core's `MarkdownMetaSerializer` after an item's own part: its meta fields, each on its own
     /// paragraph. A caption or footnote written with its item, or an item left out of the page, shows none.
-    /// Meta where docling-core places it differently (in a list, an inline group or a table cell, or a group's
+    /// Meta where docling-core places it differently (in a list or an inline group, or a group's
     /// meta, which docling-core repeats on each page it spans) is refused rather than misplaced.
     fn meta(&mut self, n: &V, place: (Role, bool, bool), sep: &str, page: usize, out: &mut Render) {
         let (role, excluded, inline) = place;
@@ -414,7 +482,7 @@ impl<'a> Writer<'a> {
             return;
         }
         let group = me.starts_with("#/groups/") || me == "#/body";
-        if self.lists > 0 || inline || self.in_cell > 0 || group && self.paged
+        if self.lists > 0 || inline || group && self.paged
             || matches!(string(&n["label"]), "list" | "ordered_list" | "inline")
         {
             return self.fail(format!("Item {me} has meta where docling-core writes it in a way the Rust exporter \
@@ -438,7 +506,7 @@ impl<'a> Writer<'a> {
             self.fail(super::check::too_deep());
             return String::new();
         }
-        if n["content_layer"] == "furniture" {
+        if hidden(n) {
             return String::new();
         }
         let mut parts: Vec<String> = Vec::new();
@@ -503,56 +571,15 @@ impl<'a> Writer<'a> {
         self.doc.pointer(string(&r["$ref"]).strip_prefix('#')?)
     }
     fn grid(&mut self, data: &'a V, depth: usize) -> String {
-        let (h, w) = (index(&data["num_rows"]), index(&data["num_cols"]));
-        // `check::document` refused the document if its grids hold more than `MAX_TABLE_CELLS`.
-        if w == 0 || h == 0 {
-            return String::new();
-        }
-        let mut rows = vec![vec![String::new(); w]; h];
-        let mut headers = vec![false; h];
-        let mut body = vec![false; h];
-        let mut flagged_below = false;
-        let first = array(&data["table_cells"]).iter().map(|c| index(&c["start_col_offset_idx"])).min().unwrap_or(0);
-        for c in array(&data["table_cells"]) {
-            let text = if let Some(group) = self.resolve(&c["ref"]) {
+        grid(data, |c| match self.resolve(&c["ref"]) {
+            Some(group) => {
                 self.in_cell += 1;
                 let text = self.detached(group, depth + 1, false, 0);
                 self.in_cell -= 1;
                 text
-            } else {
-                string(&c["text"]).into()
-            };
-            let i = index(&c["start_row_offset_idx"]);
-            let j = index(&c["start_col_offset_idx"]);
-            let end = index(&c["end_col_offset_idx"]).min(w);
-            if j >= end || i >= h {
-                continue;
             }
-            if c["column_header"] == true {
-                headers[i] = true;
-                flagged_below |= i > 0 && j == first
-            } else if j != first && !string(&c["text"]).trim().is_empty() {
-                body[i] = true
-            }
-            for row in rows.iter_mut().take(index(&c["end_row_offset_idx"])).skip(i) {
-                row[j..end].fill(text.clone());
-            }
-        }
-        let mut count = (0..h).take_while(|&i| headers[i] && (!(flagged_below || i > 0) || !body[i])).count();
-        if count == 0 && !headers[1..].contains(&true) {
-            count = 1
-        }
-        if count != 1 {
-            let head = (0..w)
-                .map(|j| {
-                    let mut parts = rows[..count].iter().map(|r| r[j].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-                    parts.dedup();
-                    parts.join(" - ")
-                })
-                .collect();
-            rows.splice(..count, [head]);
-        }
-        table(&rows)
+            None => string(&c["text"]).into(),
+        })
     }
     fn detached(&mut self, n: &'a V, depth: usize, inline: bool, level: usize) -> String {
         let mut render = Render::default();
@@ -577,7 +604,7 @@ impl<'a> Writer<'a> {
         if depth > super::check::MAX_DEPTH {
             return self.fail(super::check::too_deep());
         }
-        if n["content_layer"] == "furniture"
+        if hidden(n)
             || role == Role::Tree && me.starts_with("#/texts/") && self.attached.contains(me)
             || !self.seen.insert(me)
         {
@@ -739,7 +766,7 @@ impl<'a> Writer<'a> {
                                 .iter()
                                 .take_while(|r| r["$ref"] != p["self_ref"])
                                 .filter_map(|r| self.resolve(r))
-                                .all(|s| s["content_layer"] == "furniture")
+                                .all(hidden)
                     })
             });
             let first = if empty_parent && level > 0 { format!("{}-   ", "    ".repeat(level - 1)) } else { pad.clone() };
