@@ -713,14 +713,39 @@ _VERBATIM = "\\\\?\\"
 
 
 def real(path: Path, strict: bool = False) -> Path:
-    """Path.resolve() in one form. On Windows, ntpath.realpath keeps the \\\\?\\ prefix when its two lookups of the
-    path fail differently, as they do while another writer creates the store's folders or replaces a file in it;
-    the same path must not read as two."""
-    resolved = path.resolve(strict=strict)
-    s = str(resolved)
-    if not s.startswith(_VERBATIM) or str(path).startswith(_VERBATIM):
-        return resolved
-    return Path("\\\\" + s[8:]) if s.startswith(_VERBATIM + "UNC\\") else Path(s[4:])
+    """Path.resolve() as the Rust writer's wfs::resolve does it: absolute, links followed part by part with lstat,
+    the rest kept. Never asks Windows for a final path (ntpath.realpath does): for a folder another writer is
+    creating that answer can keep a \\\\?\\ prefix, and for one being removed it can be C:\\$Extend\\$Deleted\\...,
+    so the same store would read as two."""
+    out = _follow(path if path.is_absolute() else Path.cwd() / path, 0)
+    if strict:
+        os.stat(out)  # FileNotFoundError when it does not exist, as resolve(strict=True)
+    return out
+
+
+def _follow(path: Path, depth: int) -> Path:
+    out = Path(path.anchor)
+    for name in path.parts[1:]:
+        if name == "..":
+            out = out.parent
+            continue
+        step = out / name
+        if not _is_link(step):
+            out = step
+            continue
+        if depth >= 40:
+            raise ValueError(f"Too many levels of links at {step}. Remove the loop and retry.")
+        try:
+            target = os.readlink(step)
+        except OSError:
+            out = step  # replaced by a plain entry meanwhile
+            continue
+        if target.startswith(_VERBATIM + "UNC\\"):
+            target = "\\\\" + target[8:]
+        elif target.startswith(_VERBATIM) and target[5:7] == ":\\":
+            target = target[4:]
+        out = _follow(out / target, depth + 1)
+    return out
 
 
 def _is_link(path: Path) -> bool:

@@ -255,24 +255,31 @@ def test_concurrent_ingests_do_not_lose_rows(tmp_path: Path, env: dict) -> None:
 def test_a_file_another_writer_replaces_is_still_contained(tmp_path: Path, monkeypatch) -> None:
     """The Windows cause of the flaky "Invalid destination ...\\.claim.json" / "...\\.docrag-owner. Remove links and
     retry." above: on Windows, Path.resolve() of a file or folder another writer is creating, replacing or deleting
-    can answer in another form (ntpath.realpath keeps the \\\\?\\ prefix when its two lookups fail differently).
-    contained() never resolves, so no such answer can matter; real() gives one form for the store's roots. A link
+    can answer in another form (a kept \\\\?\\ prefix, or C:\\$Extend\\$Deleted\\... for a folder being removed).
+    contained() never resolves, and real() follows links with lstat as Rust does, so no such answer can matter. A link
     out, as a folder or as the file, and a way out with "..", are still refused."""
     md = tmp_path / "md"
     (md / "sub").mkdir(parents=True)
-    resolve = Path.resolve
-
-    def windows_mid_create(self, strict=False):
-        return Path("\\\\?\\" + str(resolve(self, strict)))
-
-    monkeypatch.setattr(Path, "resolve", windows_mid_create)
-    assert store.real(md) == resolve(md)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (tmp_path / "via").symlink_to(tmp_path, target_is_directory=True)
+        (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    except OSError:
+        pass  # no symlinks without privileges on Windows
+    expected = {p: p.resolve() for p in (md, tmp_path / "via" / "md" / ".." / "md" / "new", tmp_path / "via")}
 
     def no_resolve(self, strict=False):
-        raise AssertionError("contained() resolved a path")
+        raise AssertionError("resolved a path through the operating system")
 
     monkeypatch.setattr(Path, "resolve", no_resolve)
     monkeypatch.setattr(os.path, "realpath", no_resolve)
+    assert {p: store.real(p) for p in expected} == expected
+    with pytest.raises(FileNotFoundError):
+        store.real(md / "missing", strict=True)
+    if (tmp_path / "loop").is_symlink():
+        with pytest.raises(ValueError, match="Remove the loop and retry"):
+            store.real(tmp_path / "loop" / "x")
     assert store.contained(md, ".claim.json") == md / ".claim.json"
     assert store.contained(md, "sub/.docrag-owner") == md / "sub" / ".docrag-owner"
     assert store.contained(tmp_path / "not-yet" / "md", ".docrag-owner") == tmp_path / "not-yet" / "md" / ".docrag-owner"
@@ -280,8 +287,6 @@ def test_a_file_another_writer_replaces_is_still_contained(tmp_path: Path, monke
         with pytest.raises(ValueError, match="Remove links and retry"):
             store.contained(md, rel)
     monkeypatch.undo()
-    outside = tmp_path / "outside"
-    outside.mkdir()
     try:
         (md / "link").symlink_to(outside, target_is_directory=True)
         (md / ".claim.json").symlink_to(outside / "x.json")

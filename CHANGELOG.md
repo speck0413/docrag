@@ -60,9 +60,10 @@ default writer and the store format is unchanged; everything below is opt-in.
   `json.loads` error.
 - **Fixed (Windows): concurrent adds to a new store could fail** with "Invalid destination ...\.claim.json (or
   .docrag-owner). Remove links and retry." On Windows, Python's `Path.resolve()` of a file or folder another
-  writer is creating, replacing or deleting at that moment can answer in another form (with a `\\?\` prefix),
-  which was taken for a link. The containment check no longer resolves paths: it looks at each part with `lstat`
-  and refuses links and `..`, as the Rust writer already did, and the store's roots are resolved in one form.
+  writer is creating, replacing or deleting at that moment can answer in another form (a kept `\\?\` prefix,
+  or `C:\$Extend\$Deleted\...` for a folder being removed), which was taken for a link. The writer no longer
+  asks Windows for final paths: the containment check looks at each part with `lstat` and refuses links and
+  `..`, and the store's roots are resolved by following links with `lstat`, as the Rust writer already did.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
   the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full
