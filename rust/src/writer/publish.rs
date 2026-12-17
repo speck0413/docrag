@@ -10,15 +10,15 @@
 //! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
 //!
 //! `converter = "docling"` converts with docmill (Docling is a Python library), saying so once on stderr.
-//! Not yet here (refused with a plain sentence): Markdown with image links. A PDF that keeps a figure needs pdfium
-//! (`figtext`), so the static build and a missing library refuse it.
+//! A Markdown file's linked images are imported as Python imports them (`mdimages`, re-encoded by `pillow`).
+//! A PDF that keeps a figure needs pdfium (`figtext`), so the static build and a missing library refuse it.
 
 use super::journal::{self, Plan, StageRegistration};
 use super::lock::{Lock, WRITER_WAIT};
 use super::ownership::ownership;
 use super::recover::{self, Recovery};
 use super::rows::{self, Row};
-use super::{check_format, convert, fs as wfs, plan, stop, Error, Result, Roots};
+use super::{check_format, convert, fs as wfs, mdimages, plan, stop, Error, Result, Roots};
 use crate::store;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -96,6 +96,10 @@ struct Opts {
     source_version: String,
     /// The SharePoint drive and item that reserved `markdown_name`.
     graph_identity: Option<(String, String)>,
+    /// `markdown-images-<sha256>` of the images a Markdown file brings ("" for none), and whether a raster image it
+    /// links is missing.
+    image_digest: String,
+    missing_images: bool,
 }
 
 impl Opts {
@@ -191,34 +195,6 @@ fn checksum_matches(path: &Path, row: &Row, digest: &str, retry: bool) -> bool {
     true
 }
 
-/// `store.linked_figures`: the `fig_NNN.png` names the Markdown links in `folder` outside code. (A link the
-/// Python scanner also skips, escaped or in an HTML comment, is counted here: a stricter check, which can only
-/// lead to a reconversion.)
-fn linked_figures(text: &str, folder: &str) -> Vec<String> {
-    static RX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let rx = RX.get_or_init(|| {
-        regex::Regex::new(r"!\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\((<[^<>]*>|[^)]*)\)").unwrap()
-    });
-    let code = store::code_mask(text);
-    let mut names = Vec::new();
-    for m in rx.captures_iter(text) {
-        let whole = m.get(0).unwrap();
-        if code.get(whole.start()).copied().unwrap_or(false) {
-            continue;
-        }
-        let target = m[2].trim();
-        let target = target.strip_prefix('<').and_then(|t| t.strip_suffix('>')).unwrap_or(target);
-        let target = crate::engine::pct_decode(target);
-        if let Some((dir, name)) = target.rsplit_once('/') {
-            let digits = name.strip_prefix("fig_").and_then(|n| n.strip_suffix(".png")).unwrap_or("");
-            if dir == folder && digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_digit()) {
-                names.push(name.to_owned());
-            }
-        }
-    }
-    names
-}
-
 fn not_link(path: &Path) -> bool {
     !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
@@ -237,7 +213,7 @@ fn readable_markdown(path: &Path, row: &Row) -> bool {
         let name = path.file_name().unwrap().to_string_lossy();
         let assets = path.with_file_name(format!("{}_assets", plan::assets_stem(&name)));
         let folder = assets.file_name().unwrap().to_string_lossy().into_owned();
-        return linked_figures(&text, &folder).iter().all(|name| {
+        return mdimages::linked_figures(&text, &folder).iter().all(|name| {
             let fig = assets.join(name);
             not_link(&assets) && not_link(&fig) && fig.is_file() && fs::read(&fig).is_ok_and(|b| store::complete_png(&b))
         });
@@ -432,7 +408,8 @@ impl Batch {
 /// added when it fails.
 #[allow(clippy::too_many_arguments)]
 fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &[String], mut batch: Option<&mut Batch>,
-                 results: &mut Vec<Value>, current: &mut String) -> Result<()> {
+                 image_root: &dyn Fn(&str, &Path) -> Option<PathBuf>, results: &mut Vec<Value>, current: &mut String)
+                 -> Result<()> {
     let names = match &batch {
         Some(b) => b.names.clone(),
         None => plan::markdown_names(inputs, &history(roots, o)?, &o.version, o.replace).map_err(Error::Invalid)?,
@@ -449,7 +426,7 @@ fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &
             }
             current.clone_from(rel);
             let opts = Opts { markdown_name: names[rel].clone(), ..o.clone() };
-            match ingest_path(roots, rel, path, &opts, batch.as_deref_mut()) {
+            match ingest_path(roots, rel, path, image_root(rel, path).as_deref(), &opts, batch.as_deref_mut()) {
                 Ok(res) => prepared.push(res),
                 Err(e) => {
                     outcome = Err(e);
@@ -504,6 +481,9 @@ struct Doc<'a> {
     snapshot: &'a Path,
     sha: String,
     ext: String,
+    /// The images a Markdown file links (Python's Markdown `convert`), and the file's own name.
+    linked: Option<&'a mdimages::Linked>,
+    src_name: String,
 }
 
 impl Doc<'_> {
@@ -566,7 +546,7 @@ impl Doc<'_> {
     fn ingest_once(&self, o: &Opts, mut batch: Option<&mut Batch>) -> Result<Once> {
         let md = &self.roots.md;
         let raw = &self.roots.raw;
-        let convert_body = !store::TEXT_EXTS.contains(&self.ext.as_str());
+        let convert_body = !store::TEXT_EXTS.contains(&self.ext.as_str()) || !o.image_digest.is_empty();
         let tool = wfs::contained(md, &o.tool_rel())?;
         // Resolve aliases under the publication lock, including mixed-case legacy folders.
         let (md_name, ver, name, replacing, md_rel, raw_rel, dest, assets, stage) = {
@@ -680,12 +660,31 @@ impl Doc<'_> {
             }
             Ok(Ok(matches.into_iter().next()))
         };
-        let intact = |m: &Option<Row>| -> bool {
-            let Some(m) = m else { return false };
-            self.same_source(m)
-                && !o.reconvert
+        let readable = |m: &Row| wfs::contained(md, &m.md_path).is_ok_and(|p| readable_markdown(&p, m));
+        let intact = |m: &Option<Row>| -> Result<bool> {
+            // A document with figures never loses them to an import that lacks some of its images: a partial
+            // reimport of the same Markdown, or a replacement (lone file or partial folder) of a figured document.
+            if let Some(m) = m {
+                if m.docling_version.starts_with(IMPORTED) && o.missing_images
+                    && ((!o.image_digest.is_empty() && o.image_digest != m.docling_version) || !self.same_source(m))
+                {
+                    return invalid(format!("Cannot import {} over a document with figures because some linked images \
+                                            are missing. Import the original folder or archive with all its images.",
+                                           self.rel));
+                }
+            }
+            let Some(m) = m.as_ref().filter(|m| self.same_source(m)) else { return Ok(false) };
+            if o.image_digest.is_empty() && m.docling_version.starts_with(IMPORTED) {
+                if o.reconvert || !readable(m) {
+                    return invalid(format!("Cannot rebuild {} from Markdown alone. Import the original folder or \
+                                            archive with its images.", self.rel));
+                }
+                return Ok(true);
+            }
+            Ok(!o.reconvert
+                && (o.image_digest.is_empty() || o.image_digest == m.docling_version)
                 && (!m.md_sha256.is_empty() || !o.replace)
-                && wfs::contained(md, &m.md_path).is_ok_and(|p| readable_markdown(&p, m))
+                && readable(m))
         };
         let unchanged = |ex: &Row| -> Result<Value> {
             ownership(self.roots, true)?;
@@ -705,7 +704,7 @@ impl Doc<'_> {
         let ex = {
             let _lock = Lock::writer(md)?;
             let Ok(ex) = current()? else { return Ok(Once::NameChanged) };
-            if intact(&ex) {
+            if intact(&ex)? {
                 return Ok(Once::Done(unchanged(ex.as_ref().unwrap())?));
             }
             ex
@@ -743,14 +742,16 @@ impl Doc<'_> {
         let body: &mut dyn io::BufRead = if convert_body {
             stop::check()?;
             let captioner = o.caption.as_ref().map(|(url, model)| crate::export::caption::Captioner { url, model });
-            let (text, version) = convert::convert(self.snapshot, &stage, &md_name, &o.docmill, captioner.as_ref())
-                .map_err(|reason| {
+            let (text, version) = match self.linked {
+                Some(linked) if !o.image_digest.is_empty() => linked.convert(&stage, &md_name, &self.src_name)?,
+                _ => convert::convert(self.snapshot, &stage, &md_name, &o.docmill, captioner.as_ref()).map_err(|reason| {
                     if stop::stopping() {
                         return stop::interrupted();
                     }
                     let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
                     Error::Invalid(format!("Cannot convert {}. Check the document and retry. {reason}", self.rel))
-                })?;
+                })?,
+            };
             if let Ok(figures) = fs::read_dir(stage.join(&assets_name)) {
                 for f in figures {
                     wfs::check_names(&assets, &f?.file_name().to_string_lossy())?;
@@ -800,7 +801,7 @@ impl Doc<'_> {
         stop::check()?;
         let _lock = Lock::writer(md)?;
         let Ok(old) = current()? else { return Ok(Once::NameChanged) };
-        if intact(&old) {
+        if intact(&old)? {
             return Ok(Once::Done(unchanged(old.as_ref().unwrap())?));
         }
         if let Some(prior) = &old {
@@ -809,8 +810,10 @@ impl Doc<'_> {
             }
             if self.same_source(prior) {
                 row.is_latest = prior.is_latest;
-                row.source_url = prior.source_url.clone();
-                row.source_version = prior.source_version.clone();
+                if o.image_digest.is_empty() || o.image_digest == prior.docling_version {
+                    row.source_url = prior.source_url.clone();
+                    row.source_version = prior.source_version.clone();
+                }
             }
         }
         fs::create_dir_all(wfs::parent(&dest))?;
@@ -831,6 +834,10 @@ impl Doc<'_> {
                     }
                 }
             }
+        }
+        if let Some(prior) = old.as_ref().filter(|m| m.docling_version.starts_with(IMPORTED)) {
+            keep_imported_figures(self.roots, self.rel, prior, &assets, &stage.join(&assets_name), o.replace,
+                                  &docling_version)?;
         }
         let figures = convert_body || old.as_ref().is_some_and(|m| !m.docling_version.is_empty());
         let plan = Plan {
@@ -946,107 +953,75 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
     Ok(Some((tmp, dest)))
 }
 
-/// ingest.py `_IMAGE`, an inline image link, in the `regex` crate's syntax. Python's possessive whitespace runs
-/// become plain ones (they match the same text here), and a space run inside a destination, which Python requires
-/// to be followed by a character that is neither space nor `)`, is written together with that character.
-const IMAGE_LINK: &str = concat!(
-    r#"!\[((?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*)\]\(\s*(?:<([^<>\n]+)>|((?:\\.|[^()\s\\]|[^\S\n]+(?:\\.|[^()\s\\]|"#,
-    r#"\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))|\((?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*\))+?))"#,
-    r#"(?:\s+("(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'|\((?:\\.|[^()\n\\])*\)))?\s*\)"#
-);
-/// ingest.py's reference-style image (`![alt][label]`), which Python reports and leaves as it is.
-const REFERENCE_IMAGE: &str = r"!\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*\]\[[^\]\n]*\]";
+/// The `docling_version` of a Markdown file imported with its images.
+const IMPORTED: &str = "markdown-images-";
 
-/// `urlsplit(link).scheme` is set: letters, digits, `+`, `-` and `.` before a colon, starting with a letter.
-fn has_scheme(link: &str) -> bool {
-    link.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-    })
-}
-
-/// ingest.py `_multiline_alts`: whether an inline image's alt text runs across a line break in one paragraph.
-fn multiline_alt(text: &str) -> bool {
-    let b = text.as_bytes();
-    let mut pos = 0;
-    while let Some(found) = memchr::memmem::find(&b[pos.min(b.len())..], b"![") {
-        let at = pos + found;
-        let (mut depth, mut i, mut crossed) = (1, at + 2, false);
-        while i < b.len() {
-            match b[i] {
-                b'\\' => i += 1,
-                b'\n' => {
-                    let rest = &b[i + 1..];
-                    let gap = rest.iter().take_while(|c| b" \t\r".contains(c)).count();
-                    if rest.get(gap).is_none_or(|&c| c == b'\n') {
-                        break;
-                    }
-                    crossed = true
+/// `store.keep_imported_figures`: figures imported with Markdown exist only in md/, so a published one never
+/// changes silently: changing one needs --replace, which first archives every old figure beside the archived
+/// original. A published figure that is gone from disk (the stored Markdown still links it) can't be compared, so
+/// supplying it again counts as a change too.
+fn keep_imported_figures(roots: &Roots, rel: &str, old: &Row, assets: &Path, new: &Path, replacing: bool,
+                         marker: &str) -> Result<()> {
+    let mut present: Vec<PathBuf> = Vec::new();
+    if wfs::is_dir(assets)? {
+        for f in fs::read_dir(assets)? {
+            present.push(f?.path());
+        }
+    }
+    present.sort();
+    let name_of = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut changed = std::collections::BTreeSet::new();
+    for f in &present {
+        let fresh = new.join(name_of(f));
+        if !fresh.is_file() || wfs::file_hash(&fresh)? != wfs::file_hash(f)? {
+            changed.insert(name_of(f));
+        }
+    }
+    // Verified against its checksum; missing or damaged Markdown can't say what was published.
+    let text = wfs::contained(&roots.md, &old.md_path).ok().and_then(|p| read_text_maybe_zst(&p, old));
+    match text {
+        // Without the stored Markdown, only the recorded image digest says which images were published.
+        None if marker != old.docling_version => match fs::read_dir(new) {
+            Ok(entries) if new.is_dir() => {
+                for e in entries {
+                    changed.insert(e?.file_name().to_string_lossy().into_owned());
                 }
-                b'[' => depth += 1,
-                b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        if crossed && b.get(i + 1) == Some(&b'(') {
-                            return true;
-                        }
-                        break;
-                    }
-                }
-                _ => {}
             }
-            i += 1;
-        }
-        pos = i + 1;
-    }
-    false
-}
-
-/// ingest.py `_linked_images` for a Markdown file with no image the Rust writer imports. An image link in prose
-/// that points into the folder (one Python would import, or report as missing), a reference-style image and alt
-/// text across lines are refused; a link Python leaves alone is kept. Python reads the file whole only when it
-/// holds `![`, and so does this. Returns the warnings Python adds for links shown inside code.
-fn image_links(snapshot: &Path, src: &Path, rel: &str) -> Result<Vec<String>> {
-    let mut file = fs::File::open(snapshot)?;
-    let mut buf = vec![0u8; 65536];
-    let mut previous = 0u8;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            return Ok(Vec::new());
-        }
-        if previous == b'!' && buf[0] == b'[' || memchr::memmem::find(&buf[..n], b"![").is_some() {
-            break;
-        }
-        previous = buf[n - 1];
-    }
-    let text = String::from_utf8_lossy(&fs::read(snapshot)?).into_owned();
-    let cannot = || invalid(format!("{rel} links images, which the Rust writer cannot import yet. Add it with \
-                                     writer = \"python\" in docrag.toml."));
-    static RX: std::sync::OnceLock<[regex::Regex; 2]> = std::sync::OnceLock::new();
-    let [image, reference] =
-        RX.get_or_init(|| [regex::Regex::new(IMAGE_LINK).unwrap(), regex::Regex::new(REFERENCE_IMAGE).unwrap()]);
-    if reference.is_match(&text) || multiline_alt(&text) {
-        return cannot();
-    }
-    let code = store::code_mask(&text);
-    let name = src.file_name().unwrap_or_default().to_string_lossy();
-    let mut warnings = Vec::new();
-    for m in image.captures_iter(&text) {
-        let link = m.get(2).or(m.get(3)).map_or("", |l| l.as_str());
-        if code.get(m.get(0).map_or(0, |m| m.start())).copied().unwrap_or(false) {
-            if !has_scheme(link) && super::unpack::IMAGE_EXTS.contains(&plan::ext_lower(link).as_str()) {
-                warnings.push(format!("Left image link {link} in {name} unchanged because it is inside code."));
+            _ => {
+                changed.insert("(all figures)".into());
             }
-        } else if !(has_scheme(link) || link.starts_with('/')) {
-            return cannot();
+        },
+        None => {}
+        Some(text) => {
+            let have: std::collections::BTreeSet<String> = present.iter().map(|p| name_of(p)).collect();
+            let folder = name_of(assets);
+            changed.extend(mdimages::linked_figures(&text, &folder).into_iter().filter(|n| !have.contains(n)));
         }
     }
-    Ok(warnings)
+    let Some(first) = changed.first() else { return Ok(()) }; // unchanged, or a completed import that only adds figures
+    if !replacing {
+        return Err(Error::Exists(format!("Importing {rel} would change its published figure {first}. To archive the \
+                                          old figures and replace them, pass --replace, or import it as a new version.")));
+    }
+    let dir = old.raw_path[4..].rsplit_once('/').map_or("", |(d, _)| d);
+    let rel = store::clean_rel_name(&format!("{dir}/{}/{}", name_of(assets), old.docling_version)).map_err(Error::Invalid)?;
+    wfs::check_names(&roots.archive, &rel)?;
+    let folder = wfs::contained(&roots.archive, &rel)?;
+    for figure in &present {
+        let dest = folder.join(name_of(figure));
+        let digest = wfs::file_hash(figure)?;
+        if !(dest.is_file() && wfs::file_hash(&dest)? == digest) {
+            fs::create_dir_all(&folder)?;
+            wfs::atomic_write(&dest, wfs::Data::File(figure), &digest)?;
+        }
+    }
+    Ok(())
 }
 
 /// `store.ingest_file` + `ingest.ingest_path` for one file: snapshot the source, check its name, publish it.
-fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts, mut batch: Option<&mut Batch>) -> Result<Value> {
+/// A Markdown file's image links resolve against `image_root` (none for a file added on its own).
+fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, o: &Opts, mut batch: Option<&mut Batch>)
+               -> Result<Value> {
     let snapshot_dir = crate::handoff::private_dir("docrag-source-")?;
     let snapshot = snapshot_dir.path().join(src.file_name().unwrap_or_default());
     {
@@ -1058,13 +1033,23 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts, mut batch: Option
         let mode = mode_of(&snapshot)? & mode_of(src)? & 0o666;
         wfs::set_mode(&snapshot, mode)?;
     }
+    let linked = if plan::ext_lower(rel) == "md" {
+        mdimages::linked_images(&snapshot, src, image_root, snapshot_dir.path())?
+    } else {
+        None
+    };
+    let mut o = o.clone();
+    if let Some(l) = &linked {
+        o.image_digest = l.marker.clone();
+        o.missing_images = l.missing;
+    }
+    let image_warnings = linked.as_ref().map(|l| l.warnings.clone()).unwrap_or_default();
     let rel = store::clean_rel_name(rel).map_err(Error::Invalid)?;
     let ext = plan::ext_lower(&rel);
     if !store::INGEST_EXTS.contains(&ext.as_str()) {
         let kinds: Vec<&str> = store::INGEST_EXTS.iter().copied().chain(store::ARCHIVE_SUFFIXES).collect();
         return invalid(format!("{rel} has an unsupported file type. Choose one of {}.", kinds.join(", ")));
     }
-    let image_warnings = if ext == "md" { image_links(&snapshot, src, &rel)? } else { Vec::new() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
     super::validate_roots(roots)?;
     wfs::check_names(&roots.md, &format!("{}/{}", o.tool_rel(), store::norm_ver(&o.version)))?;
@@ -1077,7 +1062,8 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, o: &Opts, mut batch: Option
     if folders.iter().any(|p| p.to_lowercase().ends_with("_assets")) {
         return invalid("Reserved figure folder. Rename the _assets directory.");
     }
-    let doc = Doc { roots, rel: &rel, snapshot: &snapshot, sha, ext };
+    let src_name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let doc = Doc { roots, rel: &rel, snapshot: &snapshot, sha, ext, linked: linked.as_ref(), src_name };
     let mut retry = o.clone();
     loop {
         match doc.ingest_once(&retry, batch.as_deref_mut())? {
@@ -1322,6 +1308,8 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         source_url: String::new(),
         source_version: String::new(),
         graph_identity: None,
+        image_digest: String::new(),
+        missing_images: false,
     };
     *started = true;
     let mut files: Vec<(String, PathBuf)> = Vec::new();
@@ -1334,6 +1322,17 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         let limits = super::unpack::Limits { files: cfg.max_archive_files, gb: cfg.max_unpacked_gb };
         let mut unzip = Unzip { dir: unzip_dir.path(), limits, reserved: Default::default(), next: 0 };
         files = collect(&a.paths, a.name.as_deref(), &roots, &mut unzip, &mut errors, warnings)?;
+        // cli.py: a Markdown file's images are looked up beside it, in the folder or archive it came from; a file
+        // given on its own brings none, even with --name subfolders.
+        let image_root = |rel: &str, path: &Path| -> Option<PathBuf> {
+            if a.paths.iter().any(|p| p == path) {
+                None
+            } else if let Ok(inner) = path.strip_prefix(unzip_dir.path()) {
+                inner.components().next().map(|c| unzip_dir.path().join(c))
+            } else {
+                a.paths.iter().find(|p| p.join(rel) == *path).cloned()
+            }
+        };
         let mut seen = std::collections::HashSet::new();
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");
@@ -1349,7 +1348,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
             let mut done = false;
             for _ in 0..2 {
                 let attempt = Batch::new(&roots, &o, &inputs)
-                    .and_then(|mut batch| publish_files(&roots, &o, &files, &inputs, Some(&mut batch), results, &mut current));
+                    .and_then(|mut batch| publish_files(&roots, &o, &files, &inputs, Some(&mut batch), &image_root, results, &mut current));
                 match attempt {
                     Ok(()) => {
                         done = true;
@@ -1360,10 +1359,10 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
                 }
             }
             if !done {
-                publish_files(&roots, &o, &files, &inputs, None, results, &mut current)?;
+                publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut current)?;
             }
         } else if !files.is_empty() {
-            publish_files(&roots, &o, &files, &inputs, None, results, &mut current)?;
+            publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut current)?;
         }
         if !errors.is_empty() {
             return invalid(format!("Folder scan incomplete. Check permissions and retry. {}", errors.join(" | ")));
@@ -1533,6 +1532,8 @@ pub struct Handed<'a> {
     pub source_url: &'a str,
     pub source_version: &'a str,
     pub graph_identity: Option<(&'a str, &'a str)>,
+    /// Folder that a Markdown file's image links resolve against.
+    pub image_root: Option<&'a Path>,
     pub converter: &'a str,
     pub docmill: &'a str,
     /// `--caption-url` and `--caption-model`, when captions are on.
@@ -1556,6 +1557,8 @@ impl Handed<'_> {
             source_url: self.source_url.to_owned(),
             source_version: self.source_version.to_owned(),
             graph_identity: self.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),
+            image_digest: String::new(),
+            missing_images: false,
         }
     }
 }
@@ -1575,7 +1578,7 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
         let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
         current = h.rel;
         let name = if h.markdown_name.is_empty() { names[h.rel].clone() } else { h.markdown_name.to_owned() };
-        ingest_path(roots, h.rel, h.path, &Opts { markdown_name: name, ..o.clone() }, None)
+        ingest_path(roots, h.rel, h.path, h.image_root, &Opts { markdown_name: name, ..o.clone() }, None)
     })();
     outcome.map_err(|e| {
         let message = format!("Could not finish {current}. {}.", describe(&e, &roots.md, current).trim_end_matches('.'));
@@ -1621,6 +1624,8 @@ impl SyncBatch {
             source_url: String::new(),
             source_version: String::new(),
             graph_identity: None,
+            image_digest: String::new(),
+            missing_images: false,
         };
         let batch = Batch::new(roots, &o, &[]).map_err(|e| sync_error(&e))?;
         Ok(SyncBatch { roots: roots.clone(), batch, publishing: false })
@@ -1647,7 +1652,7 @@ impl SyncBatch {
         let o = h.opts();
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
         check_converter(&[(h.rel.to_owned(), h.path.to_path_buf())], h.converter);
-        ingest_path(&self.roots, h.rel, h.path, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
+        ingest_path(&self.roots, h.rel, h.path, h.image_root, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
     }
 
     /// `flush_if_full`: publish the group once it holds [`PUBLICATION_SIZE`] documents.

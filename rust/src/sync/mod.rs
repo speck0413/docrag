@@ -210,6 +210,7 @@ fn handed<'a>(file: &IngestFile<'a>, o: &'a SyncOpts, w: &'a RustWriter) -> publ
         source_url: file.source_url,
         source_version: file.source_version,
         graph_identity: file.graph_identity,
+        image_root: file.image_root,
         converter: &w.converter,
         docmill: &w.docmill,
         caption: o.caption.as_ref().map(|(u, m)| (u.as_str(), m.as_str())),

@@ -772,7 +772,7 @@ store with no Python. Like Python, an add of several files, and a OneDrive or Sh
 in groups of up to 500 with one journal each. It converts with docmill: Docling is a Python library, so `converter = "docling"` (the default) and
 `--converter docling` convert with docmill too, and the writer says so once on stderr; the manifest's
 `docling_version` names docmill's schema. `--ocr` is then accepted (docmill reads pages without a text layer
-itself). It refuses, with a plain message, what it cannot do yet: Markdown that links images. It reads the words a
+itself). It imports Markdown with its linked images as Python does. It reads the words a
 PDF prints inside each figure with the pdfium library beside `docrag` (see [Getting it](#getting-it)); without it,
 and always in the static bundle, a PDF that keeps a figure (96 px or more) is refused. With `search = true` it
 refreshes each touched version folder's index after the add:
