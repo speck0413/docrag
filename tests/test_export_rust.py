@@ -664,3 +664,28 @@ def test_rust_checks_field_items_and_table_cell_text(tmp_path):
     bad["tables"][0]["data"]["table_cells"][0]["bbox"] = {"l": 0, "t": 0, "r": 1, "b": 1, "token": 5}
     wrong = disagreements(tmp_path, [("two keys", doc), ("bbox token", cell), ("token not text", bad)])
     assert not wrong, wrong
+
+
+def test_inline_groups_and_heading_children_in_lists_as_in_python(tmp_path):
+    """tdf32363.docx: docling-core's list serializer appends an inline group in a list to the part before it (after a
+    space when the group belongs to a heading with text), and writes a heading's other children in a list as list
+    parts of their own, one line each at the list's indent."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel
+
+    d = DoclingDocument(name="inline")
+    outer = d.add_group(label=GroupLabel.LIST)
+    item = d.add_list_item(text="first", parent=outer)
+    nested = d.add_group(label=GroupLabel.LIST, parent=item)
+    d.add_text(label=DocItemLabel.TEXT, text="Press F9.", parent=nested, formatting=None)
+    run = d.add_inline_group(parent=nested)
+    d.add_text(label=DocItemLabel.TEXT, text="Then", parent=run)
+    d.add_text(label=DocItemLabel.TEXT, text="save.", parent=run)
+    heading = d.add_heading(text="Thanks", level=1, parent=outer)
+    thanks = d.add_inline_group(parent=heading)
+    d.add_text(label=DocItemLabel.TEXT, text="Special thanks", parent=thanks)
+    d.add_text(label=DocItemLabel.TEXT, text="to all.", parent=thanks)
+    d.add_text(label=DocItemLabel.TEXT, text="A. Author", parent=heading)
+    d.add_text(label=DocItemLabel.TEXT, text="After the list")
+    py, rs = export_both(tmp_path, d.export_to_dict())
+    assert rs == py
+    assert "\n    Press F9.Thensave.\n## Thanks Special thanksto all.\nA. Author\n\nAfter the list" in py

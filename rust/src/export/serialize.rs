@@ -648,6 +648,21 @@ impl<'a> Writer<'a> {
     fn resolve(&self, r: &V) -> Option<&'a V> {
         self.doc.pointer(string(&r["$ref"]).strip_prefix('#')?)
     }
+    /// docling-core's list serializer writes every descendant of a list that is not inside one of its items or a
+    /// group as one of the list's own parts: a child of the list, or of a text item (a heading) in the list.
+    fn in_list(&self, n: &V, owner: Option<&'a V>) -> bool {
+        let mut parent = owner.or_else(|| self.resolve(&n["parent"]));
+        for _ in 0..super::check::MAX_DEPTH {
+            match parent {
+                Some(p) if p["label"] == "list" => return true,
+                Some(p) if string(&p["self_ref"]).starts_with("#/texts/") && p["label"] != "list_item" => {
+                    parent = self.resolve(&p["parent"])
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
     fn grid(&mut self, data: &'a V, depth: usize) -> String {
         grid(data, |c| match self.resolve(&c["ref"]) {
             Some(group) => {
@@ -878,10 +893,7 @@ impl<'a> Writer<'a> {
                 format!("{}{}", "    ".repeat(level - folds.len()), folds.concat())
             };
             value = format!("{first}{m} {}", value.replace('\n', &format!("\n{pad}")))
-        } else if !value.is_empty()
-            && !value.starts_with(' ')
-            && owner.or_else(|| self.resolve(&n["parent"])).is_some_and(|p| p["label"] == "list")
-        {
+        } else if !value.is_empty() && !value.starts_with(' ') && self.in_list(n, owner) {
             // docling-core's list serializer indents every other child of a list (a code block, a table, a
             // paragraph) to the list's level, as `textwrap.indent` does.
             value = indent(&value, &" ".repeat(level * 4))
@@ -915,13 +927,26 @@ impl<'a> Writer<'a> {
             attached.into_iter().map(|c| (c, Role::Attached)).chain(kids.into_iter().map(|c| (c, Role::Tree))).collect();
         let steps_len = steps.len();
         self.lists += usize::from(list);
+        // A text item in a list (a heading) hands its children to the list as parts of their own.
+        let listed = !group && label != "list_item" && me.starts_with("#/texts/") && self.in_list(n, owner);
         for (i, (child, role)) in steps.into_iter().enumerate() {
             if floating && i == own {
                 self.meta(n, place, sep(out), page, out);
             }
             let nested = usize::from(matches!(label, "list" | "list_item") && child["label"] == "list");
             let gap = std::mem::take(&mut self.gap) && list && out.text.len() != start;
-            let before = if gap { "\n\n" } else { sep(out) };
+            let joined = role == Role::Tree && (list || listed) && out.text.len() != start;
+            let before = if joined && child["label"] == "inline" {
+                // The list serializer appends an inline group to the part before it, after a space when the group
+                // belongs to a text item with text.
+                if listed && !string(&n["text"]).is_empty() { " " } else { "" }
+            } else if joined && listed {
+                "\n"
+            } else if gap {
+                "\n\n"
+            } else {
+                sep(out)
+            };
             self.node(child, Scope { inline: label == "inline", level: level + nested, ..inner }, before, role, out)
         }
         if floating && steps_len == own {
