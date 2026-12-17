@@ -347,7 +347,6 @@ def test_rust_writer_refuses_what_it_cannot_do_yet(setup):
     tmp_path, env = setup
     files = write(tmp_path / "in", {"pics.md": "# P\n![x](a.png)\n", "f.pdf": "PDF with a figure\n"})
     for args, message in [
-        ([str(files / "pics.md")], "links images"),
         ([str(files / "f.pdf")], "cannot yet add a PDF with figures"),
         ([str(files / "f.pdf"), "--converter", "docling"], "converts with docmill"),
         ([str(files / "pics.md"), "--caption-url", "http://x", "--caption-model", "m"], "Figure captions"),
@@ -400,8 +399,7 @@ def test_rust_writer_refuses_what_docling_core_repairs(setup):
 
 def test_image_links_in_code_match(setup):
     """`![` shown in inline code or a code block, or an image Python leaves alone (a remote link, `![` that is no
-    link), is stored as Python stores it, with Python's warnings; a prose link into the folder, a reference-style
-    image and alt text across lines are refused."""
+    link), is stored as Python stores it, with Python's warnings (tests/test_writer_images_rust.py imports images)."""
     tmp_path, env = setup
     docs = write(tmp_path / "docs", {
         "inline.md": "# Syntax\n\nWrite `![alt](fig.png)` to show a figure, or `![x](https://e.com/a.png)`.\n",
@@ -415,11 +413,6 @@ def test_image_links_in_code_match(setup):
         "Left image link fig.png in inline.md unchanged because it is inside code."]
     assert len(rows["block.md.zst"]["warnings"]) == 3 and "warnings" not in rows["remote.md.zst"]
     same_stores(tmp_path)
-    refused = write(tmp_path / "refused", {"prose.md": "See ![x](a.png).\n", "ref.md": "`code` ![x][ref]\n",
-                                           "alt.md": "![first\nsecond](a.png)\n"})
-    for name in ("prose.md", "ref.md", "alt.md"):
-        r = add(tmp_path, env, "rs", [str(refused / name), *ARGS, "--version", "2"])
-        assert r.returncode == 1 and "links images, which the Rust writer cannot import yet" in r.stderr, name
 
 
 def test_text_streams_into_the_store(setup):

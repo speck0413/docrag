@@ -697,7 +697,9 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "image-webp",
  "libc",
+ "libz-sys",
  "lzma-rust2",
  "memchr",
  "memmap2",
@@ -716,6 +718,7 @@ dependencies = [
  "url",
  "walkdir",
  "windows-sys 0.61.2",
+ "zlib-rs",
  "zstd",
 ]
 
@@ -1676,6 +1679,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61ff90caf6077a803a240f62fdbe88645a890bbca49ef8174c3cb0404362171d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "libz-sys"
+version = "1.1.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fee3f59f4321dab0c78d828942e7aa09d0bd8ad6e78a501977e6bf3d02938045"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]

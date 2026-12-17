@@ -215,6 +215,7 @@ pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
             source_url: file.source_url,
             source_version: file.source_version,
             graph_identity: file.graph_identity,
+            image_root: file.image_root,
             converter: &w.converter,
             docmill: &w.docmill,
         };
