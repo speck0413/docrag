@@ -728,7 +728,7 @@ docmill_binary = "/opt/docmill/bin/docmill"
 The writer checks `DOCRAG_DOCMILL` first, then `docmill_binary` (relative paths resolve
 beside the config), then `docmill` on PATH. Use a trusted executable supporting embedded
 DoclingDocument JSON. docrag 0.4.0 to 0.4.2 were tested with docmill 0.3.0 rc2 (schema 1.13.0); docrag 0.5.0 was tested with the
-docmill it ships (commit ed16885, `docling` feature). Allow temporary space for JSON and
+docmill it ships (commit f2f7e06, `docling` feature). Allow temporary space for JSON and
 images. The manifest records `docmill/schema-<version>` in `docling_version`.
 
 Local `docrag ingest` and the writer's add and sync commands accept `--converter docling`

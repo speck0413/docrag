@@ -11,7 +11,7 @@ env:
   PYTHONUTF8: "1"
   # The docmill the glibc and Windows no-python bundles carry, and the models export script: speck0413/docmill,
   # branch docrag-0.5.0.
-  DOCMILL_COMMIT: ed1688577e75084ea6ab9e71793df624f7df26ba
+  DOCMILL_COMMIT: f2f7e067adf6e14646fecade3bcb2184b7226720
 
 jobs:
   tests:
@@ -173,6 +173,8 @@ jobs:
 
   # docmill's Docling models (heron layout, TableFormer accurate) exported to ONNX from the original Hugging Face
   # weights by docmill's script, checked against the SHA-256 that docrag pins; published with the release.
+  # The pinned bytes come from AMD CPUs (torch's MKL rounds some folded constants differently on Intel), so the
+  # script refuses an Intel runner: re-run this job until it lands on an AMD one.
   docling-models:
     runs-on: ubuntu-latest
     steps:
