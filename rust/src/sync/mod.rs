@@ -194,41 +194,87 @@ pub fn interrupted() -> IngestError {
     IngestError::Interrupted(INTERRUPTED.into())
 }
 
+fn handed<'a>(file: &IngestFile<'a>, o: &'a SyncOpts, w: &'a RustWriter) -> publish::Handed<'a> {
+    publish::Handed {
+        path: file.path,
+        rel: file.rel,
+        category: &o.category,
+        vendor: &o.vendor,
+        tool: &o.tool,
+        version: file.version,
+        is_latest: file.is_latest,
+        replace: file.replace,
+        reconvert: file.reconvert,
+        compress: o.compress,
+        markdown_name: file.markdown_name,
+        source_url: file.source_url,
+        source_version: file.source_version,
+        graph_identity: file.graph_identity,
+        converter: &w.converter,
+        docmill: &w.docmill,
+        caption: o.caption.as_ref().map(|(u, m)| (u.as_str(), m.as_str())),
+    }
+}
+
+fn writer_error((exists, message): (bool, String)) -> IngestError {
+    if writer::stop::stopping() {
+        interrupted()
+    } else if exists {
+        IngestError::Exists(message)
+    } else {
+        IngestError::Failed(message)
+    }
+}
+
+/// The OneDrive and SharePoint syncs' publication groups with the Rust writer (one snapshot per run, as
+/// sharepoint.py's `PublicationBatch`). None: each file is handed to `docrag-ingest add`, which publishes it alone.
+pub fn batch(o: &SyncOpts) -> Result<Option<publish::SyncBatch>, String> {
+    if o.rust.is_none() {
+        return Ok(None);
+    }
+    let roots = o.roots()?;
+    publish::SyncBatch::new(&roots, &o.category, &o.vendor, &o.tool).map(Some)
+}
+
+/// [`ingest`] into the sync's current group when it has one. A failure reads as Python's sync reports it (the
+/// store's reason alone); [`publish::BATCH_CHANGED`] means another writer published since the snapshot.
+pub fn ingest_batched(file: &IngestFile, o: &SyncOpts, batch: &mut Option<publish::SyncBatch>) -> Result<Value, IngestError> {
+    let (Some(b), Some(w)) = (batch.as_mut(), &o.rust) else { return ingest(file, o) };
+    if writer::stop::stopping() {
+        return Err(interrupted());
+    }
+    b.add(&handed(file, o, w)).map_err(writer_error)
+}
+
+/// sharepoint.py `_sync_batches`: run the sync, then publish its last group (checking even an unchanged
+/// snapshot) unless publishing a group failed. A failure of that last publication wins, as in Python's `finally`.
+pub fn with_batches<T>(mut batch: Option<publish::SyncBatch>, f: impl FnOnce(&mut Option<publish::SyncBatch>) -> Result<T, String>) -> Result<T, String> {
+    let out = f(&mut batch);
+    if let Some(b) = batch {
+        b.finish()?;
+    }
+    out
+}
+
+/// sharepoint.py `_retry_sync`: start the sync over when another writer published since its snapshot.
+pub fn retry_sync<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    for _ in 0..2 {
+        match f() {
+            Err(e) if e == publish::BATCH_CHANGED => continue,
+            other => return other,
+        }
+    }
+    Err("The store changed during sync. Retry when other writers have finished.".into())
+}
+
 /// Publish one file and return its result row (`status`, `path`, `raw_sha256`, ...).
 pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
     if writer::stop::stopping() {
         return Err(interrupted());
     }
     if let Some(w) = &o.rust {
-        let handed = publish::Handed {
-            path: file.path,
-            rel: file.rel,
-            category: &o.category,
-            vendor: &o.vendor,
-            tool: &o.tool,
-            version: file.version,
-            is_latest: file.is_latest,
-            replace: file.replace,
-            reconvert: file.reconvert,
-            compress: o.compress,
-            markdown_name: file.markdown_name,
-            source_url: file.source_url,
-            source_version: file.source_version,
-            graph_identity: file.graph_identity,
-            converter: &w.converter,
-            docmill: &w.docmill,
-            caption: o.caption.as_ref().map(|(u, m)| (u.as_str(), m.as_str())),
-        };
         let roots = o.roots().map_err(IngestError::Failed)?;
-        return publish::add_handed(&roots, &handed).map_err(|(exists, message)| {
-            if writer::stop::stopping() {
-                interrupted()
-            } else if exists {
-                IngestError::Exists(message)
-            } else {
-                IngestError::Failed(message)
-            }
-        });
+        return publish::add_handed(&roots, &handed(file, o, w)).map_err(writer_error);
     }
     let mut c = o.writer_command();
     c.arg("add").arg(file.path);

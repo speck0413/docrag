@@ -258,7 +258,7 @@ fn readable_markdown(path: &Path, row: &Row) -> bool {
 const PUBLICATION_SIZE: usize = 500;
 
 /// The error a batch step returns when another writer published since its snapshot (`store.BatchChanged`).
-const BATCH_CHANGED: &str = "A concurrent writer changed the store. Retry the add.";
+pub const BATCH_CHANGED: &str = "A concurrent writer changed the store. Retry the add.";
 
 fn batch_changed<T>() -> Result<T> {
     invalid(BATCH_CHANGED)
@@ -1532,25 +1532,31 @@ pub struct Handed<'a> {
     pub caption: Option<(&'a str, &'a str)>,
 }
 
+impl Handed<'_> {
+    fn opts(&self) -> Opts {
+        Opts {
+            category: self.category.to_owned(),
+            vendor: self.vendor.to_owned(),
+            tool: self.tool.to_owned(),
+            version: self.version.to_owned(),
+            is_latest: self.is_latest,
+            replace: self.replace,
+            compress: self.compress,
+            reconvert: self.reconvert,
+            markdown_name: self.markdown_name.to_owned(),
+            docmill: self.docmill.to_owned(),
+            caption: self.caption.map(|(u, m)| (u.to_owned(), m.to_owned())),
+            source_url: self.source_url.to_owned(),
+            source_version: self.source_version.to_owned(),
+            graph_identity: self.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),
+        }
+    }
+}
+
 /// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
 /// 3) and the sentence `docrag-ingest add` reports.
 pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool, String)> {
-    let o = Opts {
-        category: h.category.to_owned(),
-        vendor: h.vendor.to_owned(),
-        tool: h.tool.to_owned(),
-        version: h.version.to_owned(),
-        is_latest: h.is_latest,
-        replace: h.replace,
-        compress: h.compress,
-        reconvert: h.reconvert,
-        markdown_name: String::new(),
-        docmill: h.docmill.to_owned(),
-        caption: h.caption.map(|(u, m)| (u.to_owned(), m.to_owned())),
-        source_url: h.source_url.to_owned(),
-        source_version: h.source_version.to_owned(),
-        graph_identity: h.graph_identity.map(|(d, i)| (d.to_owned(), i.to_owned())),
-    };
+    let o = Opts { markdown_name: String::new(), ..h.opts() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
     let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
     let mut current = "the add";
@@ -1568,6 +1574,88 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
         let message = format!("Could not finish {current}. {}.", describe(&e).trim_end_matches('.'));
         (matches!(e, Error::Exists(_)), message.split_whitespace().collect::<Vec<_>>().join(" "))
     })
+}
+
+/// A sync's publication groups (sharepoint.py: one `PublicationBatch` per sync run, `_sync_batches`): each file is
+/// prepared against one naming snapshot, and the prepared ones are published [`PUBLICATION_SIZE`] at a time with one
+/// journal. A step that finds another writer's publication since the snapshot fails with [`BATCH_CHANGED`]; the
+/// sync then starts over (`_retry_sync`).
+pub struct SyncBatch {
+    roots: Roots,
+    batch: Batch,
+    /// Publishing a group failed: the end of the sync must not submit it again.
+    publishing: bool,
+}
+
+fn sync_error(e: &Error) -> String {
+    if is_batch_changed(e) { BATCH_CHANGED.to_owned() } else { describe(e) }
+}
+
+impl SyncBatch {
+    /// The snapshot of one tool (`PublicationBatch(md, raw, IngestOpts(category, vendor, tool, "1"), [])`).
+    pub fn new(roots: &Roots, category: &str, vendor: &str, tool: &str) -> std::result::Result<SyncBatch, String> {
+        let o = Opts {
+            category: category.to_owned(),
+            vendor: vendor.to_owned(),
+            tool: tool.to_owned(),
+            version: "1".into(),
+            is_latest: true,
+            replace: false,
+            compress: true,
+            reconvert: false,
+            markdown_name: String::new(),
+            docmill: String::new(),
+            caption: None,
+            source_url: String::new(),
+            source_version: String::new(),
+            graph_identity: None,
+        };
+        let batch = Batch::new(roots, &o, &[]).map_err(|e| sync_error(&e))?;
+        Ok(SyncBatch { roots: roots.clone(), batch, publishing: false })
+    }
+
+    /// Under the writer lock, before reserving SharePoint items: no publication since the snapshot, and the
+    /// reservations are the snapshot's (`_reserve_items`).
+    pub fn check_owners(&self) -> std::result::Result<(), String> {
+        self.batch.check(&self.roots.md).map_err(|e| sync_error(&e))?;
+        if graph_owners(&self.roots.md).map_err(|e| sync_error(&e))? != self.batch.owners {
+            return Err(BATCH_CHANGED.into());
+        }
+        Ok(())
+    }
+
+    /// Record a reservation the sync has just written to `.sharepoint_items.json`.
+    pub fn reserve(&mut self, key: &str, drive: &str, item: &str) {
+        self.batch.owners.insert(key.to_owned(), vec![drive.to_owned(), item.to_owned()]);
+    }
+
+    /// Prepare one file for the current group (ingest.py `ingest_path` with `o.batch`), named `h.markdown_name`.
+    /// Returns its result row, or whether the version exists and the reason, as the sync reports it.
+    pub fn add(&mut self, h: &Handed) -> std::result::Result<Value, (bool, String)> {
+        let o = h.opts();
+        plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
+        check_converter(&[(h.rel.to_owned(), h.path.to_path_buf())], h.converter);
+        ingest_path(&self.roots, h.rel, h.path, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
+    }
+
+    /// `flush_if_full`: publish the group once it holds [`PUBLICATION_SIZE`] documents.
+    pub fn flush_if_full(&mut self) -> std::result::Result<(), String> {
+        if self.batch.plans.len() >= PUBLICATION_SIZE {
+            self.publishing = true;
+            self.batch.finish(&self.roots).map_err(|e| sync_error(&e))?;
+            self.publishing = false;
+        }
+        Ok(())
+    }
+
+    /// The end of the sync: publish the last group, and check even an unchanged snapshot, but never resubmit a
+    /// group whose publication failed.
+    pub fn finish(mut self) -> std::result::Result<(), String> {
+        if self.publishing {
+            return Ok(());
+        }
+        self.batch.finish(&self.roots).map_err(|e| sync_error(&e))
+    }
 }
 
 /// `docrag writer-add`: returns the exit code.

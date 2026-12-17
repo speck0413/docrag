@@ -156,3 +156,38 @@ def test_docling_converts_with_docmill(setup):
     for args in (["--converter", "docling", str(docs / "c.txt")], ["--converter", "docmill", str(docs / "a.html")]):
         r = docrag(["add", *args, *ARGS, "--version", "2", "--no-index", *roots(tmp_path / "rs")], tmp_path, env)
         assert r.returncode == 0 and "Docling" not in r.stderr, r.stderr
+
+
+def test_a_onedrive_sync_publishes_in_groups_as_python_does(setup):
+    """`docrag onedrive` prepares the run's documents against one snapshot and publishes them together (one journal,
+    as sharepoint.py's PublicationBatch), so no conversion sees an earlier document of the run in the manifest. A
+    failing document is reported as Python's sync reports it (the reason alone), and the others still publish."""
+    from docrag_ingest import sharepoint
+
+    tmp_path, env = setup
+    fake = tmp_path / "logging-docmill.py"
+    fake.write_text(f"#!{sys.executable}\n" + LOGGING + FAKE)
+    fake.chmod(0o700)
+    if os.name == "nt":
+        wrapper = tmp_path / "logging-docmill.cmd"
+        wrapper.write_text(f'@"{sys.executable}" "{fake}" %*')
+        fake = wrapper
+    env["DOCRAG_DOCMILL"] = str(fake)
+    sync = write(tmp_path / "sync", {**{f"d{i}.html": f"Doc {i}\ntext\n" for i in range(3)}, "e.html": "bad document\n"})
+    for f in sync.iterdir():
+        os.utime(f, (1_700_000_000, 1_700_000_000))
+    version = sharepoint.version_label("d0.html", 1_700_000_000)
+    outs = {}
+    for w in ("py", "rs"):
+        (tmp_path / w).mkdir()
+        env["WATCH"] = str(tmp_path / w / f"md/docs/acme/widget/{version}/manifest.tsv")
+        env["LOG"] = str(tmp_path / f"{w}.log")
+        outs[w] = run(tmp_path, env, w, ["onedrive", str(sync), *ARGS, "--source-url-base", "https://sp/x", "--no-index"])
+        assert outs[w].returncode == 1 and "Sync incomplete" in outs[w].stderr, outs[w].stderr
+    assert (tmp_path / "py.log").read_text() == (tmp_path / "rs.log").read_text() == "0\n" * 4
+    assert outs["py"].stdout == outs["rs"].stdout
+    report = json.loads(outs["rs"].stdout)
+    assert len(report["ingested"]) == 3, report
+    error, = report["errors"]
+    assert error.startswith("e.html: Cannot convert e.html. Check the document and retry."), error
+    same_stores(tmp_path)
