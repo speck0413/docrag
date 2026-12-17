@@ -158,7 +158,10 @@ cfg.write_text(cfg.read_text(encoding="utf-8").replace(f"docmill_binary = {docmi
                encoding="utf-8")
 board = subprocess.run([binary, "add", str(args.figures / "board.pdf"), "--vendor", "acme", "--tool", "board",
                         "--version", "1"], capture_output=True, encoding="utf-8")
-if native:
+# A static (MUSL) docrag cannot load pdfium, so it refuses a PDF that keeps a figure; every other build reads the
+# text inside figures. A static Linux program has no ELF interpreter (ld-linux) to name.
+static = os.name != "nt" and b"ld-linux" not in binary.read_bytes()[:8192]
+if not static:
     assert board.returncode == 0, board.stderr
     page = run("read", json.loads(board.stdout)["results"][0]["path"])
     assert "> [text in figure, from the PDF: VIN 3.3 V · GND · ± 5 % 25 °C µA]" in page, page

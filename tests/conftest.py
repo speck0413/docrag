@@ -23,6 +23,12 @@ from pathlib import Path
 
 import pytest
 
+# The goldens record file and folder modes, so every test (and every program it starts) runs under the umask they
+# were recorded with (scripts/record_goldens.py sets the same one), not the machine's.
+UMASK = 0o002
+if os.name != "nt":
+    os.umask(UMASK)
+
 def png_bytes(red=0):
     from PIL import Image
 

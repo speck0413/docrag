@@ -37,6 +37,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    if os.name != "nt":
+        os.umask(0o002)  # the umask tests/conftest.py runs under, since the goldens record modes
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--commit", default="60253f9", help="commit with the Python writer (default 60253f9)")
     parser.add_argument("--python-dir", type=Path, default=Path(tempfile.gettempdir()) / "docrag-python-writer")
