@@ -38,7 +38,9 @@ impl Captioner<'_> {
     }
 
     fn figure_with(&self, img: &Path, source_page: usize, existing_caption: &str, timeout: Duration) -> Result<String, String> {
-        let mut prompt = PROMPT.trim_matches(super::py_space).to_owned();
+        // Python reads the file in text mode: universal newlines (a Windows checkout has CRLF).
+        let prompt = PROMPT.replace("\r\n", "\n").replace('\r', "\n");
+        let mut prompt = prompt.trim_matches(super::py_space).to_owned();
         if !existing_caption.is_empty() {
             prompt += &format!("\nOriginal document caption: {existing_caption}");
         }
