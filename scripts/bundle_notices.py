@@ -6,7 +6,25 @@ import sys
 import zipfile
 
 
-def collect(target, features, wheel=None):
+# The pypdfium2 wheel's license folders that do not apply to the pdfium build docrag ships.
+PDFIUM_SKIP = ("android/", "cibw_musl/", "pbin_musl/", "v8_xfa/")
+
+
+def pdfium_notices(wheel):
+    """The license texts in the pypdfium2 wheel whose pdfium library ships beside docrag."""
+    sections = []
+    with zipfile.ZipFile(wheel) as archive:
+        version = Path(wheel).name.split("-")[1]
+        for name in sorted(archive.namelist()):
+            _, sep, rel = name.partition(".dist-info/licenses/")
+            if sep and not name.endswith("/") and not rel.startswith(tuple("BUILD_LICENSES/" + d for d in PDFIUM_SKIP)):
+                sections.extend([f"pdfium (pypdfium2 {version}) / {rel}", archive.read(name).decode("utf-8-sig", errors="replace")])
+    if not sections:
+        raise ValueError(f"No license files in {wheel}")
+    return sections
+
+
+def collect(target, features, wheel=None, pdfium=None):
     tree = subprocess.check_output([
         "cargo", "tree", "--locked", "--offline", "--target", target, *features,
         "--edges", "normal", "--prefix", "none", "--no-dedupe", "--format", "{p}|{l}",
@@ -64,12 +82,18 @@ def collect(target, features, wheel=None):
                     sections.extend([f.relative_to(root).as_posix(), body])
     if not apache:
         raise ValueError("Missing Apache license")
+    if pdfium:
+        sections.extend(pdfium_notices(pdfium))
     return "\n\n".join([*sections, apache])
 
 
 if __name__ == "__main__":
     output, target, *features = sys.argv[1:]
     wheel = next(Path("ort-notices").glob("onnxruntime-*.whl"), None)
-    notices = collect(target, features, wheel)
+    pdfium = next(Path("pdfium-wheel").glob("pypdfium2-*.whl"), None)
+    if pdfium is None and not target.endswith("-musl"):
+        raise SystemExit("The pypdfium2 wheel with pdfium is missing. Run the release workflow's pdfium step, which "
+                         "downloads it into pdfium-wheel/.")
+    notices = collect(target, features, wheel, pdfium)
     Path(output).write_text(notices, encoding="utf-8")
     print(f"{target}: wrote {output} ({len(notices.splitlines())} lines)")

@@ -65,7 +65,7 @@ fi
 # the lock and before this version's own checks, so nothing this run refuses can leave the old programs out.
 up="$folder/.upgrade"
 venv="$folder/venv"
-programs="docrag libonnxruntime.so.1 docrag-ingest docmill"
+programs="docrag libonnxruntime.so.1 libpdfium.so docrag-ingest docmill"
 restore() {  # put back the previous programs exactly as they were; safe to repeat
   for name in $programs; do
     if [ "$up/prev/$name" -ef "$folder/bin/$name" ]; then rm -f "$up/prev/$name"  # never replaced
@@ -505,6 +505,9 @@ if [ "$glibc_bundle" = 1 ]; then
   cp "$bundle/libonnxruntime.so.1" "$up/new/libonnxruntime.so.1"
   chmod 0644 "$up/new/libonnxruntime.so.1"
   [ "$(sha256sum < "$bundle/libonnxruntime.so.1")" = "$(sha256sum < "$up/new/libonnxruntime.so.1")" ]
+  cp "$bundle/libpdfium.so" "$up/new/libpdfium.so"  # pdfium, for the Rust writer's text inside PDF figures
+  chmod 0644 "$up/new/libpdfium.so"
+  [ "$(sha256sum < "$bundle/libpdfium.so")" = "$(sha256sum < "$up/new/libpdfium.so")" ]
 fi
 if [ "$bundled_docmill" = 1 ]; then
   cp "$bundle/docmill" "$up/new/docmill"
@@ -579,7 +582,7 @@ fi
 for name in $programs; do
   [ ! -e "$up/new/$name" ] || mv -f "$up/new/$name" "$folder/bin/$name"
 done
-[ "$glibc_bundle" = 1 ] || rm -f "$folder/bin/libonnxruntime.so.1"  # left by a glibc bundle; kept in prev/
+[ "$glibc_bundle" = 1 ] || rm -f "$folder/bin/libonnxruntime.so.1" "$folder/bin/libpdfium.so"  # left by a glibc bundle; kept in prev/
 touch "$up/committed"
 trap - ERR INT TERM HUP
 # One rename takes the whole transaction out of reach of recovery before anything in it is deleted.

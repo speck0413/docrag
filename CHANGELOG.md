@@ -29,7 +29,8 @@ default writer and the store format is unchanged; everything below is opt-in.
   writer in `docrag`: no Python, uv or pip, the store created with `docrag writer-store init`, and `docrag.toml`
   with `writer`, `exporter` and `indexer` set to `"rust"` and `converter = "docmill"`. Service, permissions,
   `--check`, `IT-REQUEST.txt` and all-or-nothing upgrades are as for the Python writer. A bundle that carries a
-  `docmill` beside `docrag` installs it as `bin/docmill`. Release CI smoke-tests each one (add, grep, search
+  `docmill` beside `docrag` installs it as `bin/docmill`, and the glibc and Windows ones carry pdfium as the
+  full bundles do (`install.sh --no-python` installs `libpdfium.so` too). Release CI smoke-tests each one (add, grep, search
   where the build has it, serve) and on Linux installs, serves, adds and upgrades it with every Python, pip and
   uv on `PATH` replaced by a stand-in that fails.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
@@ -48,14 +49,20 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling, Markdown with image links and PDFs that keep any figure are refused
-  with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
+  docmill conversions only; Docling and Markdown with image links are refused with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and `docrag ingest --from-github` publishes through it in process.
   `docrag-ingest onedrive` and `sharepoint` keep the Python writer; their Rust ports are the hidden, experimental
   `docrag writer-sync-onedrive` and `writer-sync-sharepoint`.
   SIGTERM or Ctrl+C stops it as it stops Python: docmill is killed, a publication already begun finishes, and it
   exits 1 with "Add interrupted. Published N of M files." The Rust syncs and `--from-github` stop the same way at
   their next file and remove their temporary folders, and a signal during the final index refresh is reported.
+- **The Rust writer adds PDFs whose figures carry text.** It reads the words a PDF prints inside each figure
+  (`> [text in figure, from the PDF: …]`) as the Python writer does, with the same pdfium library: the one in the
+  pypdfium2 wheel `uv.lock` pins (5.15.2, pdfium 159.0.8149.0), loaded at run time. The Windows and glibc bundles
+  carry it beside `docrag` (`pdfium.dll`, `libpdfium.so`; `install.sh` installs it), and `DOCRAG_PDFIUM` names
+  another copy. Stores are byte-identical to Python's, on test PDFs and on six real datasheets and reports with 363
+  figures that carry text (measured with docmill). The static `linux-x86_64` bundle cannot load a library, so
+  there a PDF that keeps a figure is still refused with a plain message.
 - **The Rust exporter refuses what docling-core refuses**, with the same reason: a reference that does not
   resolve (a child, parent, caption, footnote or table cell), an inconsistent tree, a table over 1,000,000 cells
   or tables over 5,000,000 cells in all. Nesting deeper than 256 levels is refused instead of cut off. Before,
@@ -91,6 +98,9 @@ default writer and the store format is unchanged; everything below is opt-in.
 - The MIME types the Rust check accepts are Python 3.13's built-in table; Python also reads the system's MIME
   files, so on some machines it accepts a few more. Error reasons name the first failure only, where pydantic
   lists all of them.
+- With `writer = "rust"`, the static `linux-x86_64` bundle refuses a PDF that keeps a figure (it cannot load
+  pdfium); use the glibc bundle. Install `libpdfium.so` (or `pdfium.dll`) with `docrag`: without it the Rust
+  writer refuses such PDFs too, saying where the library goes.
 - The Rust syncs have no per-file timeout, as the Python syncs have none.
 - Tested with docmill 0.3.4 (commit f9218fd, default build).
 

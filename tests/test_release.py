@@ -6,7 +6,7 @@ import tomllib
 
 import yaml
 
-from conftest import REPO, RUST, INGEST
+from conftest import PDFIUM, REPO, RUST, INGEST
 
 
 def test_release_versions(tmp_path, env):
@@ -173,6 +173,20 @@ def test_bundle_gates_and_fixture():
     assert jobs["bundle"]["container"] == "${{ matrix.container }}"
     ort, = [s["run"] for s in jobs["bundle"]["steps"] if "ORT_LIB_LOCATION=" in s.get("run", "")]
     assert "sha256sum -c" in ort and "onnxruntime-linux-x64-1.31.0.tgz" in ort and "rpath,$ORIGIN" in ort
+    # pdfium ships beside docrag in the Windows and glibc bundles: the library of the very pypdfium2 wheel uv.lock
+    # pins (same URL and SHA-256), so the Rust writer reads figure text as the Python writer does.
+    pdfium, = [s for s in jobs["bundle"]["steps"] if "PDFIUM_LIB=" in s.get("run", "")]
+    assert pdfium["if"] == "matrix.pdfium" and "sha256sum -c" in pdfium["run"]
+    lock = (REPO / "uv.lock").read_text()
+    pinned = re.search(r'name = "pypdfium2"\nversion = "([^"]+)"', lock).group(1)
+    assert {t["platform"] for t in targets if "pdfium" in t} == {"windows-x86_64", "linux-x86_64-glibc"}
+    for t in targets:
+        if "pdfium" in t:
+            assert f'{{ url = "{t["pdfium"]}", hash = "sha256:{t["pdfium_sha256"]}"' in lock
+            assert f"/pypdfium2-{pinned}-" in t["pdfium"]
+    assert pinned == "5.15.2"  # the version smoke_bundle.py checks the notices for
+    bundle_runs = "\n".join(step.get("run", "") for step in jobs["bundle"]["steps"])
+    assert bundle_runs.count('cp "$PDFIUM_LIB"') == 2  # beside the tested binary, and into the bundle
     for job in jobs.values():
         for step in job["steps"]:
             if "uses" in step:
@@ -206,8 +220,12 @@ def test_every_platform_also_ships_a_bundle_without_python():
     assert 'dist/"$BUNDLE".*' in run["Test the documented pip install from each extracted bundle"]
     smoke = next(r for n, r in run.items() if n.startswith("Test each extracted bundle without Python"))
     assert 'dist/"$BUNDLE_NOPY".*' in smoke and "scripts/smoke_bundle_rust.py" in smoke
+    # The copy is made after pdfium and its notices are in the folder, and the smoke adds a PDF with figure text.
+    assert assemble.index('cp "$PDFIUM_LIB" "$d/"') < assemble.index("bundle_notices.py") < assemble.index('cp -r "$d" "$d-no-python"')
+    assert "figures/board.pdf ../../figures/board.json" in smoke
     install = next(r for n, r in run.items() if n.startswith("Install a server with install.sh --no-python"))
-    for needed in ("--no-python", "python-traps", '"${as[@]}" "${nopy[@]}" ./install.sh "$f"', "/v1/search", "add 1.1"):
+    for needed in ("--no-python", "python-traps", '"${as[@]}" "${nopy[@]}" ./install.sh "$f"', "/v1/search", "add 1.1",
+                   'cmp libpdfium.so "$f/bin/libpdfium.so"'):
         assert needed in install
     names = list(run)
     assert names.index(next(n for n in names if n.startswith("Test each extracted bundle without Python"))) \
@@ -273,10 +291,13 @@ def test_bundle_smoke_runs_offline(tmp_path, env, monkeypatch):
     if ort.is_file():
         shutil.copy2(ort, tmp_path / ort.name)
     native = os.name == "nt" or ort.is_file()
+    if native:  # and pdfium, as the Windows and glibc bundles hold it
+        shutil.copy2(PDFIUM, tmp_path / PDFIUM.name)
     for document in ("README.md", "BENCHMARK_REPORT.md"):
         (tmp_path / document).write_text("/tree/fixture/scripts) /tree/fixture/eval)")
     (tmp_path / "THIRD_PARTY_NOTICES.txt").write_text(
-        "zstd/LICENSE musl libc (MIT) Rich Felker ONNX Runtime 1.31.0 / ThirdPartyNotices.txt oniguruma/COPYING")
+        "zstd/LICENSE musl libc (MIT) Rich Felker ONNX Runtime 1.31.0 / ThirdPartyNotices.txt oniguruma/COPYING "
+        "pdfium (pypdfium2 5.15.2) / BUILD_LICENSES/pdfium.txt")
     config = (REPO / "docrag.toml").read_text(encoding="utf-8")
     (tmp_path / "docrag.toml").write_text(f"ingest_command = {json.dumps(INGEST)}\n" + config, encoding="utf-8")
     commands = []
@@ -352,3 +373,21 @@ def test_missing_windows_notice_wheel(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         collect("x86_64-pc-windows-msvc", [])
     assert command in str(exc.value)
+
+
+def test_pdfium_notices(tmp_path):
+    import runpy
+    import zipfile
+
+    notices = runpy.run_path(str(REPO / "scripts/bundle_notices.py"))["pdfium_notices"]
+    wheel = tmp_path / "pypdfium2-5.15.2-py3-none-fixture.whl"
+    lic = "pypdfium2-5.15.2.dist-info/licenses/"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name in ("BUILD_LICENSES/pdfium.txt", "BUILD_LICENSES/pbin_and_sbuild/brotli.txt", "LICENSES/BSD-3-Clause.txt",
+                     "BUILD_LICENSES/android/libunwind.txt", "BUILD_LICENSES/v8_xfa/v8.txt", "BUILD_LICENSES/pbin_musl/musl.txt"):
+            archive.writestr(lic + name, "text of " + name)
+        archive.writestr("pypdfium2_raw/libpdfium.so", "library")
+    sections = notices(wheel)
+    assert sections[::2] == [f"pdfium (pypdfium2 5.15.2) / {n}" for n in (
+        "BUILD_LICENSES/pbin_and_sbuild/brotli.txt", "BUILD_LICENSES/pdfium.txt", "LICENSES/BSD-3-Clause.txt")]
+    assert sections[3] == "text of BUILD_LICENSES/pdfium.txt"

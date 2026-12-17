@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, RUST, add, free_port
+from conftest import PDFIUM, REPO, RUST, add, free_port
 
 pytestmark = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0,
                                 reason="install.sh is for Linux bundles and refuses root; CI's Rocky smoke step runs it as a user")
@@ -23,6 +23,7 @@ def bundle(tmp_path: Path) -> Path:
     shutil.copy(RUST, b / "docrag")
     if (RUST.parent / "libonnxruntime.so.1").is_file():  # the glibc build loads it from beside the binary
         shutil.copy(RUST.parent / "libonnxruntime.so.1", b / "libonnxruntime.so.1")
+        shutil.copy(PDFIUM, b / "libpdfium.so")  # and pdfium, as the glibc bundle holds it
     shutil.copytree(REPO / "templates", b / "templates")
     (b / "python").mkdir()
     (b / "python" / "docrag_ingest-0-py3-none-any.whl").write_bytes(b"placeholder: these tests never pip install")
@@ -1100,3 +1101,64 @@ def test_no_python_upgrade_never_makes_a_store_over_a_missing_mount(tmp_path: Pa
     made = subprocess.run([BASH, "-c", cmd], capture_output=True, text=True, env=env)
     assert made.returncode == 0, made.stderr
     assert run(b, [str(folder)], env).returncode == 0
+
+
+def test_no_python_install_carries_pdfium_for_figure_text(tmp_path: Path, env: dict[str, str]):
+    """A glibc --no-python install puts the bundle's libpdfium.so beside docrag (installed, upgraded and rolled back
+    with the other programs), and the Rust writer reads the words a PDF prints inside its figures from it."""
+    import sys
+
+    import zstandard
+    from test_figtext_rust import STATIC, figure_pdf
+    from test_writer_publish_rust import FAKE
+
+    b, traps, ran = no_python_bundle(tmp_path)
+    if not (b / "libonnxruntime.so.1").is_file():  # this build links ONNX Runtime in; the bundle check only needs the file
+        (b / "libonnxruntime.so.1").write_bytes(b"placeholder: this docrag never loads it")
+        shutil.copy(PDFIUM, b / "libpdfium.so")
+    # The docmill stand-in returns what the fake docmill makes of this PDF (its figure locations); it runs no Python.
+    pdf = tmp_path / "board.pdf"
+    pdf.write_bytes(figure_pdf())
+    fake, made = tmp_path / "fake-docmill.py", tmp_path / "made"
+    fake.write_text(FAKE)
+    made.mkdir()
+    subprocess.run([sys.executable, str(fake), "convert", str(pdf), "--to", "json", "--image-export-mode", "embedded",
+                    "-o", str(made)], check=True)
+    docmill = tmp_path / "docmill-bin" / "docmill"
+    docmill.parent.mkdir()
+    docmill.write_text(f'#!/bin/sh\nfor a; do out=$a; done\ncp "{made}/board.json" "$out/board.json"\n')
+    docmill.chmod(0o755)
+    env = {k: v for k, v in env.items() if k not in ("PYTHONPATH", "DOCRAG_PDFIUM")} | traps  # only the installed copy
+    folder = tmp_path / "docrag"
+    r = run(b, ["--no-python", "--docmill", str(docmill), "--service", "system", str(folder)], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (folder / "bin" / "libpdfium.so").read_bytes() == PDFIUM.read_bytes()
+
+    def figure_words(version: str) -> str:
+        added = writer_add(folder, pdf, version, env)
+        if STATIC:  # the static build cannot load the library: refused, with what to do
+            assert added.returncode == 1 and "linux-x86_64-glibc" in added.stderr, added.stderr
+            return ""
+        assert added.returncode == 0, added.stderr
+        md, = folder.glob(f"store/md/**/v{version}/board.md.zst")
+        return zstandard.ZstdDecompressor().decompressobj().decompress(md.read_bytes()).decode()
+
+    expected = "> [text in figure, from the PDF: VIN 3.3 V · GND · ± 5 % 25 °C µA]"
+    assert expected in figure_words("1") or STATIC
+
+    installed = (folder / "bin" / "docrag").read_bytes()
+    (b / "docrag").write_bytes(installed + b"\0")
+    (b / "libpdfium.so").chmod(0)  # unreadable: copying it fails part-way through the upgrade
+    try:
+        r = run(b, [str(folder)], env)
+        assert r.returncode != 0 and "previous version is still in place" in r.stderr, r.stdout + r.stderr
+        assert (folder / "bin" / "docrag").read_bytes() == installed and not (folder / ".upgrade").exists()
+        assert (folder / "bin" / "libpdfium.so").read_bytes() == PDFIUM.read_bytes()
+    finally:
+        (b / "libpdfium.so").chmod(0o644)
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (folder / "bin" / "docrag").read_bytes() == installed + b"\0"
+    assert (folder / "bin" / "libpdfium.so").read_bytes() == PDFIUM.read_bytes()
+    assert expected in figure_words("2") or STATIC
+    assert not ran.exists(), ran.read_text()

@@ -1,6 +1,8 @@
 """Run from an extracted bundle without Python (the no-python variant): the Rust writer in docrag stores, indexes and
-serves documents with no docrag-ingest. Usage: smoke_bundle_rust.py DOCLING_JSON, where DOCLING_JSON is the document
-the stand-in docmill returns for any input. Uses only the standard library, so the runner's Python is enough."""
+serves documents with no docrag-ingest. Usage: smoke_bundle_rust.py DOCLING_JSON FIGURE_PDF FIGURE_JSON, where
+DOCLING_JSON is the document the stand-in docmill returns for any input, and FIGURE_PDF a PDF that prints text inside
+its figures, which the stand-in then converts to FIGURE_JSON. Uses only the standard library, so the runner's Python
+is enough."""
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,9 @@ notices = Path("THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
 assert "zstd/LICENSE" in notices
 if native:
     assert "ONNX Runtime 1.31.0 / ThirdPartyNotices.txt" in notices
+    # pdfium for the Rust writer's text inside PDF figures, with its licenses, as in the full bundle.
+    assert Path("pdfium.dll" if os.name == "nt" else "libpdfium.so").is_file()
+    assert "pdfium (pypdfium2 5.15.2) / BUILD_LICENSES/pdfium.txt" in notices
 else:
     assert "musl libc (MIT)" in notices
 
@@ -43,14 +48,19 @@ cargo = (Path(__file__).resolve().parents[1] / "Cargo.toml").read_text(encoding=
 assert run("--version").strip() == "docrag " + re.search(r'^version = "(.+)"', cargo, re.M)[1]
 
 # A stand-in docmill: whatever it is asked to convert, it writes the given DoclingDocument.
-graph = Path(sys.argv[1]).resolve()
-if os.name == "nt":
-    docmill = Path("fake-docmill.cmd").resolve()
-    docmill.write_text(f'@copy /y "{graph}" "%~8\\%~n2.json" >nul\n')
-else:
-    docmill = Path("fake-docmill").resolve()
-    docmill.write_text(f'#!/bin/sh\nfor a; do out=$a; done\nname=$(basename "$2")\ncp "{graph}" "$out/${{name%.*}}.json"\n')
-    docmill.chmod(0o755)
+docmill = Path("fake-docmill.cmd" if os.name == "nt" else "fake-docmill").resolve()
+
+
+def returns(graph):
+    graph = Path(graph).resolve()
+    if os.name == "nt":
+        docmill.write_text(f'@copy /y "{graph}" "%~8\\%~n2.json" >nul\n')
+    else:
+        docmill.write_text(f'#!/bin/sh\nfor a; do out=$a; done\nname=$(basename "$2")\ncp "{graph}" "$out/${{name%.*}}.json"\n')
+        docmill.chmod(0o755)
+
+
+returns(sys.argv[1])
 cfg = Path("docrag.toml")
 text = cfg.read_text(encoding="utf-8").replace("search = false", "search = true").replace("allow_upload = false", "allow_upload = true")
 keys = ['writer = "rust"', 'exporter = "rust"', 'indexer = "rust"', 'converter = "docmill"', f"docmill_binary = {json.dumps(str(docmill))}"]
@@ -99,6 +109,19 @@ row = json.loads(run("ingest", "weather.html", "--vendor", "acme", "--tool", "wi
 assert "warning" not in row, row
 assert "Rainfall" in run("read", row["path"])
 assert row["path"] in run("search", "Rainfall")  # indexed in process by the Rust indexer
+
+# A PDF with text printed inside its figures: the glibc and Windows bundles read it with the pdfium beside docrag;
+# the static bundle cannot load a library and refuses, saying which bundle can.
+returns(sys.argv[3])
+add = subprocess.run([binary, "writer-add", sys.argv[2], "--vendor", "acme", "--tool", "board", "--version", "1"],
+                     capture_output=True, encoding="utf-8")
+if native:
+    assert add.returncode == 0, add.stderr
+    board = json.loads(add.stdout)["results"][0]["path"]
+    page = subprocess.check_output([binary, "read", board], encoding="utf-8")  # docrag prints UTF-8 on every platform
+    assert "> [text in figure, from the PDF: VIN 3.3 V · GND · ± 5 % 25 °C µA]" in page, page
+else:
+    assert add.returncode == 1 and "linux-x86_64-glibc" in add.stderr, add.stderr
 
 
 def remote(url):

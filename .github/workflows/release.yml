@@ -74,6 +74,10 @@ jobs:
             features: ""
             bin: docrag.exe
             platform: windows-x86_64
+            # pdfium for the Rust writer's text inside PDF figures: the library of the pypdfium2 wheel uv.lock pins.
+            pdfium: https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl
+            pdfium_sha256: 74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd
+            pdfium_lib: pdfium.dll
           # glibc 2.34 or later (RHEL, Rocky and Alma 9, Ubuntu 22.04, Debian 12) with local search. Built on Rocky Linux 9
           # against Microsoft's ONNX Runtime shared library, which ships beside the binary: the static library that
           # ort-sys downloads needs glibc 2.38.
@@ -83,6 +87,9 @@ jobs:
             features: ""
             bin: docrag
             platform: linux-x86_64-glibc
+            pdfium: https://files.pythonhosted.org/packages/c8/e5/2e668bc1bc6fe22f9006694b5571a2dd2c9b874d6a21d16ee839c8f7f6ea/pypdfium2-5.15.2-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+            pdfium_sha256: dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37
+            pdfium_lib: libpdfium.so
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
@@ -114,6 +121,17 @@ jobs:
           echo "ORT_LIB_LOCATION=$RUNNER_TEMP/onnxruntime-linux-x64-1.31.0/lib" >> "$GITHUB_ENV"
           echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
           echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
+      - name: Fetch pdfium from the pinned pypdfium2 wheel (the static MUSL build cannot load it)
+        if: matrix.pdfium
+        shell: bash
+        run: |
+          mkdir -p pdfium-wheel
+          wheel="pdfium-wheel/$(basename "${{ matrix.pdfium }}")"
+          curl -sSfL -o "$wheel" "${{ matrix.pdfium }}"
+          echo "${{ matrix.pdfium_sha256 }}  $wheel" | sha256sum -c -
+          python -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("pypdfium2_raw/" + sys.argv[3]))' \
+            "$wheel" "pdfium-wheel/${{ matrix.pdfium_lib }}" "${{ matrix.pdfium_lib }}"
+          echo "PDFIUM_LIB=$PWD/pdfium-wheel/${{ matrix.pdfium_lib }}" >> "$GITHUB_ENV"
       - run: cargo build --locked --release --target ${{ matrix.target }} ${{ matrix.features }}
       - name: Run integration tests against the target binary
         shell: bash
@@ -123,6 +141,7 @@ jobs:
           mkdir -p target/release
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" target/release/
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" target/release/; fi
+          if [ -n "${PDFIUM_LIB:-}" ]; then cp "$PDFIUM_LIB" target/release/; fi
           uv sync --locked --extra dev --extra search --extra captions --python 3.12
           cargo fetch --locked
           uv run --frozen --offline pytest tests -q
@@ -140,6 +159,7 @@ jobs:
           mkdir -p "$d/python"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$d/"
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" "$d/"; fi
+          if [ -n "${PDFIUM_LIB:-}" ]; then cp "$PDFIUM_LIB" "$d/"; fi
           cp wheel/*.whl "$d/python/"
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin templates "$d/"
@@ -202,6 +222,8 @@ jobs:
         run: |
           # The document the stand-in docmill returns, made here with docling-core; the bundle runs no Python.
           uv run --frozen --offline python -c 'from docling_core.types.doc import DoclingDocument as D; d = D(name="weather"); d.add_heading(text="Weather"); d.add_text(label="text", text="Rainfall"); import json; print(json.dumps(d.export_to_dict()))' > weather.json
+          # A PDF that prints text inside its figures, and what the stand-in docmill returns for it (the tests' fake).
+          uv run --frozen --offline python -c 'import subprocess, sys; sys.path.insert(0, "tests"); from pathlib import Path; from test_figtext_rust import figure_pdf; from test_writer_publish_rust import FAKE; Path("figures").mkdir(); Path("figures/board.pdf").write_bytes(figure_pdf()); Path("figures/fake.py").write_text(FAKE); subprocess.run([sys.executable, "figures/fake.py", "convert", "figures/board.pdf", "--to", "json", "--image-export-mode", "embedded", "-o", "figures"], check=True)'
           for archive in dist/"$BUNDLE_NOPY".*; do
             dest="smoke-$(basename "$archive")"
             mkdir -p "$dest"
@@ -209,7 +231,7 @@ jobs:
               *.zip) 7z x "$archive" "-o$dest" > /dev/null ;;
               *) tar -xf "$archive" -C "$dest" ;;
             esac
-            (cd "$dest/$BUNDLE_NOPY" && python ../../scripts/smoke_bundle_rust.py ../../weather.json)
+            (cd "$dest/$BUNDLE_NOPY" && python ../../scripts/smoke_bundle_rust.py ../../weather.json ../../figures/board.pdf ../../figures/board.json)
           done
       - name: Install a server with install.sh from the extracted Linux bundle, as an ordinary user
         if: runner.os == 'Linux'
@@ -300,6 +322,7 @@ jobs:
           grep -q "without Python" <<< "$check"
           "${as[@]}" "${nopy[@]}" ./install.sh --no-python --docmill "$home/docmill-nopy" --service system --port 18322 "$f"
           [ ! -e "$f/venv" ] && [ ! -e "$f/bin/docrag-ingest" ] && [ -f "$f/store/md/.docrag-owner" ]
+          if [ -f libpdfium.so ]; then cmp libpdfium.so "$f/bin/libpdfium.so"; fi  # pdfium for text inside PDF figures
           grep -q '^writer = "rust"' "$f/docrag.toml" && grep -q '^indexer = "rust"' "$f/docrag.toml"
           # Search where the bundle has it: the Rust writer indexes each add in process.
           if [ -f libonnxruntime.so.1 ]; then "${as[@]}" sed -i 's/^search = false/search = true/' "$f/docrag.toml"; fi
@@ -322,6 +345,7 @@ jobs:
           # An upgrade: re-run the installer, then the writer must still work.
           "${as[@]}" "${nopy[@]}" ./install.sh "$f"
           [ ! -e "$f/.upgrade" ] && [ ! -e "$f/.upgrade.done" ]
+          if [ -f libpdfium.so ]; then cmp libpdfium.so "$f/bin/libpdfium.so"; fi
           add 1.1
           "${as[@]}" bash "$f/start.sh" & pid=$!
           health

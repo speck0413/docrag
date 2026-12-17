@@ -50,7 +50,7 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 Download the bundle for your platform from the GitHub release. It contains the `docrag` binary, the
 `docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
 - **Linux with search** (`linux-x86_64-glibc`, `.tar.gz` or `.tar.zst`): for glibc 2.34 or later, such as Rocky,
-  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` beside `docrag`.
+  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` and `libpdfium.so` beside `docrag`.
   Both Linux bundles hold `install.sh`, which installs a server into a folder you own and lists the few root steps for IT; see
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#a-server-in-your-own-folder-with-the-fewest-root-steps-linux).
 - **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search

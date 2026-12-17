@@ -40,7 +40,7 @@ fn py_space(c: char) -> bool {
 }
 
 /// Python's `" ".join(s.split())`.
-fn words(s: &str) -> String {
+pub(crate) fn words(s: &str) -> String {
     s.split(py_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 

@@ -31,6 +31,9 @@ notices = Path("THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
 assert "zstd/LICENSE" in notices
 if native:
     assert "ONNX Runtime 1.31.0 / ThirdPartyNotices.txt" in notices and "oniguruma/COPYING" in notices
+    # pdfium for the Rust writer's text inside PDF figures, with its licenses.
+    assert Path("pdfium.dll" if os.name == "nt" else "libpdfium.so").is_file()
+    assert "pdfium (pypdfium2 5.15.2) / BUILD_LICENSES/pdfium.txt" in notices
 else:
     assert "musl libc (MIT)" in notices and "Rich Felker" in notices
 assert run("--version").strip() == f"docrag {__version__}"

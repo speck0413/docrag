@@ -9,8 +9,8 @@
 //!
 //! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
 //!
-//! Not yet here (each refused with a plain sentence): Docling conversion (docmill only), figure captions,
-//! Markdown with image links, and PDFs whose figures carry text.
+//! Not yet here (each refused with a plain sentence): Docling conversion (docmill only) and Markdown with image
+//! links. A PDF that keeps a figure needs pdfium (`figtext`), so the static build and a missing library refuse it.
 
 use super::journal::{self, Plan, StageRegistration};
 use super::lock::{Lock, WRITER_WAIT};

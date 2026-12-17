@@ -7,6 +7,7 @@
 
 pub mod fs;
 pub mod convert;
+pub mod figtext;
 pub mod init;
 pub mod journal;
 pub mod lock;
