@@ -18,6 +18,12 @@ default writer and the store format is unchanged; everything below is opt-in.
   under the item instead of flush left, at any depth (a block directly in a nested list too); and a table inside
   a table cell is flattened to its cells' text.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
+- **Every docrag-ingest command in docrag**, done by the Rust writer: `docrag add` (also `writer-add`), `init`,
+  `clean-stages`, `index`, `onedrive` and `sharepoint` take the same arguments and answer with the same output and
+  exit codes (hidden while experimental). With `ingest_command = ["docrag"]`, `docrag ingest` needs no Python. The
+  Rust add publishes several files in groups of up to 500 with one journal and one manifest rewrite each, as the
+  Python writer does, instead of one per document. `converter = "docling"` (the default) converts with docmill in
+  the Rust writer, which says so once on stderr; the manifest names docmill's schema as before.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
   the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full

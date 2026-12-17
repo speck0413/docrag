@@ -62,7 +62,7 @@ def test_copyable_commands_name_this_release(document):
 def test_sync_commands_say_which_writer_they_use():
     text = " ".join((REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8").split())
     assert "`docrag-ingest onedrive` and `docrag-ingest sharepoint` always use the Python writer" in text
-    assert "`docrag writer-sync-onedrive`" in text and "`docrag writer-sync-sharepoint`" in text
+    assert "`docrag onedrive`" in text and "`docrag sharepoint`" in text and "whatever `writer` says" in text
     assert "until you run a full `docrag-ingest index`" in text
 
 
