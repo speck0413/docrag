@@ -1,0 +1,3101 @@
+{
+ "test_a_folder_and_its_reruns_match": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/bad\\u00e9.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-9982a8c3047b/bad\\u00e9.txt\",\n      \"raw_sha256\": \"9982a8c3047bf9d89aa9c289f30243d38795884a752451517654adde6c2bad71\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\",\n      \"warning\": \"Invalid UTF-8 bytes were replaced. Save the source as UTF-8 and ingest again.\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-eba8457de218/guide.html\",\n      \"raw_sha256\": \"eba8457de21802fb4b39dc469edfadf8ecc3f3e91177357cc3f6963684507564\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/notes.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-10ea446aeff2/notes.txt\",\n      \"raw_sha256\": \"10ea446aeff2b3144fe612785d3569039d86cd4f7ed31ee73f984a2c6092e76e\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/r.docx.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-37422c365fa4/r.docx\",\n      \"raw_sha256\": \"37422c365fa433d95a6cd9a9f6ce6b03eddc3518577565a034166cc0e824d0b2\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/r.html.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-a5a59a8b35f2/r.html\",\n      \"raw_sha256\": \"a5a59a8b35f28c1b50fef426998e9339bd0c9f4ab4658dcf9d0bb1d5f01d943a\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/readme.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-54146ccb3fdd/readme.md\",\n      \"raw_sha256\": \"54146ccb3fdd4b0496b51ffa6a6db7e9b68c9bdd5b06acb42c9bcf2eee0d7a5b\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/scan.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-e6d5093b5baf/scan.pdf\",\n      \"raw_sha256\": \"e6d5093b5baf89ec9e91cf61e2d19cd15c2fb38358360282069d000a75bc515a\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/sub/api.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-66e22dff2b82/sub/api.html\",\n      \"raw_sha256\": \"66e22dff2b82e3d445ba21fd2fd52d98abafa5ca009f9a6ef72048c8e4e96056\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/table.csv.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-492d5ea49605/table.csv\",\n      \"raw_sha256\": \"492d5ea496056f1a6a6592241032fab764c321596317930b4fa0e1e8bc3b7470\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0/badé.txt.zst": [
+    {
+     "base64": "KLUv/QRYyQAAY2Fm77+9IGxhdGluLTEKIyBoZWFkaW5nCh2hPI8="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYlQIAZAQjIyBJbnN0YWxsIGd1aWRlCgpTdGVwIG9udHdvIHdpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPF9hc3NldHMvLnBuZz4pAwA6k49Vc/UtYwL2LVw="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/guide_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0/guide_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "ab9e42fd7c37b83f9dc4031a24ec2b4f69050f84700c1217a0bcdcfd8a35b634",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1.0/manifest.tsv": [
+    {
+     "sha256": "580197d8dc329a1cc6c0ea4d4e7d6eb6e7c003189d881c409f0d91c57cf5d3b6",
+     "size": 2685
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/notes.txt.zst": [
+    {
+     "base64": "KLUv/QRYmQAAIyBOb3RlcwpwbGFpbiB0ZXh0CtmQtLE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/r.docx.md.zst": [
+    {
+     "base64": "KLUv/QRYiQAAIyMgUmVwb3J0IGFzIFdvcmRdidOM"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/r.html.md.zst": [
+    {
+     "base64": "KLUv/QRYiQAAIyMgUmVwb3J0IGFzIEhUTUz5RDU8"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/readme.md.zst": [
+    {
+     "base64": "KLUv/QRY2QAAIyBSZWFkIG1lCgojIyBTZWN0aW9uCnRleHQKPmAeWg=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/scan.md.zst": [
+    {
+     "base64": "KLUv/QRYYQEAPCEtLSBwYWdlOiAxIC0tPgoKIyMgU2Nhbm5lZCBQREYKClBhZ2UgdGV4dAqVtb78"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/sub": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0/sub/api.md.zst": [
+    {
+     "base64": "KLUv/QRY4QAAIyMgQVBJIHJlZmVyZW5jZQoKR0VUIC9pdGVtc42BhMk="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/table.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAYSxiCjEsMgo158rO"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-10ea446aeff2": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-10ea446aeff2/notes.txt": [
+    {
+     "text": "# Notes\nplain text\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-37422c365fa4": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-37422c365fa4/r.docx": [
+    {
+     "text": "Report as Word\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-492d5ea49605": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-492d5ea49605/table.csv": [
+    {
+     "text": "a,b\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-54146ccb3fdd": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-54146ccb3fdd/readme.md": [
+    {
+     "text": "# Read me\n\n## Section\ntext\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-66e22dff2b82": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-66e22dff2b82/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-66e22dff2b82/sub/api.html": [
+    {
+     "text": "API reference\nGET /items\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-9982a8c3047b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-9982a8c3047b/badé.txt": [
+    {
+     "base64": "Y2Fm6SBsYXRpbi0xCiMgaGVhZGluZwo="
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-a5a59a8b35f2": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-a5a59a8b35f2/r.html": [
+    {
+     "text": "Report as HTML\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-e6d5093b5baf": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-e6d5093b5baf/scan.pdf": [
+    {
+     "text": "Scanned PDF\nPage text\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-eba8457de218": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-eba8457de218/guide.html": [
+    {
+     "text": "Install guide\nStep one\nStep two with a figure\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"path\": \"docs/acme/widget/v1.0/bad\\u00e9.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-9982a8c3047b/bad\\u00e9.txt\",\n      \"raw_sha256\": \"9982a8c3047bf9d89aa9c289f30243d38795884a752451517654adde6c2bad71\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-eba8457de218/guide.html\",\n      \"raw_sha256\": \"eba8457de21802fb4b39dc469edfadf8ecc3f3e91177357cc3f6963684507564\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/notes.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-10ea446aeff2/notes.txt\",\n      \"raw_sha256\": \"10ea446aeff2b3144fe612785d3569039d86cd4f7ed31ee73f984a2c6092e76e\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/r.docx.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-37422c365fa4/r.docx\",\n      \"raw_sha256\": \"37422c365fa433d95a6cd9a9f6ce6b03eddc3518577565a034166cc0e824d0b2\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/r.html.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-a5a59a8b35f2/r.html\",\n      \"raw_sha256\": \"a5a59a8b35f28c1b50fef426998e9339bd0c9f4ab4658dcf9d0bb1d5f01d943a\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/readme.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-54146ccb3fdd/readme.md\",\n      \"raw_sha256\": \"54146ccb3fdd4b0496b51ffa6a6db7e9b68c9bdd5b06acb42c9bcf2eee0d7a5b\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/scan.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-e6d5093b5baf/scan.pdf\",\n      \"raw_sha256\": \"e6d5093b5baf89ec9e91cf61e2d19cd15c2fb38358360282069d000a75bc515a\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/sub/api.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-66e22dff2b82/sub/api.html\",\n      \"raw_sha256\": \"66e22dff2b82e3d445ba21fd2fd52d98abafa5ca009f9a6ef72048c8e4e96056\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1.0/table.csv.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-492d5ea49605/table.csv\",\n      \"raw_sha256\": \"492d5ea496056f1a6a6592241032fab764c321596317930b4fa0e1e8bc3b7470\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1.0\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1.0/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1.0-eba8457de218/guide.html\",\n      \"raw_sha256\": \"eba8457de21802fb4b39dc469edfadf8ecc3f3e91177357cc3f6963684507564\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0/badé.txt.zst": [
+    {
+     "base64": "KLUv/QRYyQAAY2Fm77+9IGxhdGluLTEKIyBoZWFkaW5nCh2hPI8="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYlQIAZAQjIyBJbnN0YWxsIGd1aWRlCgpTdGVwIG9udHdvIHdpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPF9hc3NldHMvLnBuZz4pAwA6k49Vc/UtYwL2LVw="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/guide_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0/guide_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "ab9e42fd7c37b83f9dc4031a24ec2b4f69050f84700c1217a0bcdcfd8a35b634",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1.0/manifest.tsv": [
+    {
+     "sha256": "580197d8dc329a1cc6c0ea4d4e7d6eb6e7c003189d881c409f0d91c57cf5d3b6",
+     "size": 2685
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/notes.txt.zst": [
+    {
+     "base64": "KLUv/QRYmQAAIyBOb3RlcwpwbGFpbiB0ZXh0CtmQtLE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/r.docx.md.zst": [
+    {
+     "base64": "KLUv/QRYiQAAIyMgUmVwb3J0IGFzIFdvcmRdidOM"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/r.html.md.zst": [
+    {
+     "base64": "KLUv/QRYiQAAIyMgUmVwb3J0IGFzIEhUTUz5RDU8"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/readme.md.zst": [
+    {
+     "base64": "KLUv/QRY2QAAIyBSZWFkIG1lCgojIyBTZWN0aW9uCnRleHQKPmAeWg=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/scan.md.zst": [
+    {
+     "base64": "KLUv/QRYYQEAPCEtLSBwYWdlOiAxIC0tPgoKIyMgU2Nhbm5lZCBQREYKClBhZ2UgdGV4dAqVtb78"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/sub": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1.0/sub/api.md.zst": [
+    {
+     "base64": "KLUv/QRY4QAAIyMgQVBJIHJlZmVyZW5jZQoKR0VUIC9pdGVtc42BhMk="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1.0/table.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAYSxiCjEsMgo158rO"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-10ea446aeff2": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-10ea446aeff2/notes.txt": [
+    {
+     "text": "# Notes\nplain text\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-37422c365fa4": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-37422c365fa4/r.docx": [
+    {
+     "text": "Report as Word\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-492d5ea49605": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-492d5ea49605/table.csv": [
+    {
+     "text": "a,b\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-54146ccb3fdd": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-54146ccb3fdd/readme.md": [
+    {
+     "text": "# Read me\n\n## Section\ntext\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-66e22dff2b82": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-66e22dff2b82/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-66e22dff2b82/sub/api.html": [
+    {
+     "text": "API reference\nGET /items\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-9982a8c3047b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-9982a8c3047b/badé.txt": [
+    {
+     "base64": "Y2Fm6SBsYXRpbi0xCiMgaGVhZGluZwo="
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-a5a59a8b35f2": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-a5a59a8b35f2/r.html": [
+    {
+     "text": "Report as HTML\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-e6d5093b5baf": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-e6d5093b5baf/scan.pdf": [
+    {
+     "text": "Scanned PDF\nPage text\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1.0-eba8457de218": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1.0-eba8457de218/guide.html": [
+    {
+     "text": "Install guide\nStep one\nStep two with a figure\n"
+    },
+    292
+   ]
+  }
+ ],
+ "test_a_signal_stops_the_add_as_python_does[SIGINT]": [
+  {
+   "code": 1,
+   "message": true,
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/0.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e01c1f928ab5/0.md\",\n      \"raw_sha256\": \"e01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/1.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-7d26415ec1cb/1.md\",\n      \"raw_sha256\": \"7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/2.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-ab10d130e8b4/2.md\",\n      \"raw_sha256\": \"ab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/0.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBEb2MgMAqIvaW5"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/1.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBEb2MgMQqm8kL7"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/2.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBEb2MgMgog+Uyf"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/0.md.zst\traw/docs/acme/widget/v1-e01c1f928ab5/0.md\te01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tDoc 0\tDoc 0\te01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\ndocs/acme/widget/v1/1.md.zst\traw/docs/acme/widget/v1-7d26415ec1cb/1.md\t7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tDoc 1\tDoc 1\t7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\ndocs/acme/widget/v1/2.md.zst\traw/docs/acme/widget/v1-ab10d130e8b4/2.md\tab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tDoc 2\tDoc 2\tab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\n"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-7d26415ec1cb": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-7d26415ec1cb/1.md": [
+    {
+     "text": "# Doc 1\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-ab10d130e8b4": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-ab10d130e8b4/2.md": [
+    {
+     "text": "# Doc 2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e01c1f928ab5": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e01c1f928ab5/0.md": [
+    {
+     "text": "# Doc 0\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"path\": \"docs/acme/widget/v1/0.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e01c1f928ab5/0.md\",\n      \"raw_sha256\": \"e01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/1.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-7d26415ec1cb/1.md\",\n      \"raw_sha256\": \"7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/2.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-ab10d130e8b4/2.md\",\n      \"raw_sha256\": \"ab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  }
+ ],
+ "test_a_signal_stops_the_add_as_python_does[SIGTERM]": [
+  {
+   "code": 1,
+   "message": true,
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/0.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e01c1f928ab5/0.md\",\n      \"raw_sha256\": \"e01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/1.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-7d26415ec1cb/1.md\",\n      \"raw_sha256\": \"7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/2.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-ab10d130e8b4/2.md\",\n      \"raw_sha256\": \"ab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/0.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBEb2MgMAqIvaW5"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/1.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBEb2MgMQqm8kL7"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/2.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBEb2MgMgog+Uyf"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/0.md.zst\traw/docs/acme/widget/v1-e01c1f928ab5/0.md\te01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tDoc 0\tDoc 0\te01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\ndocs/acme/widget/v1/1.md.zst\traw/docs/acme/widget/v1-7d26415ec1cb/1.md\t7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tDoc 1\tDoc 1\t7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\ndocs/acme/widget/v1/2.md.zst\traw/docs/acme/widget/v1-ab10d130e8b4/2.md\tab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tDoc 2\tDoc 2\tab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\n"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-7d26415ec1cb": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-7d26415ec1cb/1.md": [
+    {
+     "text": "# Doc 1\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-ab10d130e8b4": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-ab10d130e8b4/2.md": [
+    {
+     "text": "# Doc 2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e01c1f928ab5": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e01c1f928ab5/0.md": [
+    {
+     "text": "# Doc 0\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"path\": \"docs/acme/widget/v1/0.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e01c1f928ab5/0.md\",\n      \"raw_sha256\": \"e01c1f928ab50461af530c42075ae6d6846812d53fb0753870aa2b41ac9ce351\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/1.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-7d26415ec1cb/1.md\",\n      \"raw_sha256\": \"7d26415ec1cbc6940254321fb38de3cba9ee4c6884a700436a0378c88ab5ee0b\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/2.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-ab10d130e8b4/2.md\",\n      \"raw_sha256\": \"ab10d130e8b49ee12f78d0abaa12c961411c4accff8ec1e857bfe1de75807e80\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  }
+ ],
+ "test_archives_match": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/intro.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-3bf33314d684/intro.html\",\n      \"raw_sha256\": \"3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/ref/api.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt\",\n      \"raw_sha256\": \"d171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/plain.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-909163fd5f79/plain.txt\",\n      \"raw_sha256\": \"909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/sub/z.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt\",\n      \"raw_sha256\": \"e8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/sub/a.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-aa1237b773c3/sub/a.md\",\n      \"raw_sha256\": \"aa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/sub/b/c.csv.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv\",\n      \"raw_sha256\": \"81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/intro.md.zst\traw/docs/acme/widget/v1-3bf33314d684/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v1/plain.txt.zst\traw/docs/acme/widget/v1-909163fd5f79/plain.txt\t909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tplain\t\t909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\ndocs/acme/widget/v1/ref/api.txt.zst\traw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\ndocs/acme/widget/v1/sub/a.md.zst\traw/docs/acme/widget/v1-aa1237b773c3/sub/a.md\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tA\tA\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\ndocs/acme/widget/v1/sub/b/c.csv.zst\traw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tc\t\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\ndocs/acme/widget/v1/sub/z.txt.zst\traw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt\te8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tz\t\te8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/plain.txt.zst": [
+    {
+     "base64": "KLUv/QRYoQAAYmVzaWRlIHRoZSBhcmNoaXZlcwrL8TI5"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/a.md.zst": [
+    {
+     "base64": "KLUv/QRYIQAAIyBBCoN2o/M="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub/b": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/b/c.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAeCx5CjEsMgokh5vk"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub/z.txt.zst": [
+    {
+     "base64": "KLUv/QRYWQAAenN0IG1lbWJlcgpv7Aq7"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3bf33314d684/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv": [
+    {
+     "text": "x,y\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-909163fd5f79": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-909163fd5f79/plain.txt": [
+    {
+     "text": "beside the archives\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3/sub/a.md": [
+    {
+     "text": "# A\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt": [
+    {
+     "text": "zst member\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"path\": \"docs/acme/widget/v1/intro.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-3bf33314d684/intro.html\",\n      \"raw_sha256\": \"3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/ref/api.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt\",\n      \"raw_sha256\": \"d171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/plain.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-909163fd5f79/plain.txt\",\n      \"raw_sha256\": \"909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/sub/z.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt\",\n      \"raw_sha256\": \"e8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/sub/a.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-aa1237b773c3/sub/a.md\",\n      \"raw_sha256\": \"aa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"path\": \"docs/acme/widget/v1/sub/b/c.csv.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv\",\n      \"raw_sha256\": \"81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v2/deep/intro.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v2-3bf33314d684/deep/intro.html\",\n      \"raw_sha256\": \"3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\",\n      \"status\": \"ingested\",\n      \"version\": \"v2\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v2/deep/ref/api.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v2-d171794c5c1f/deep/ref/api.txt\",\n      \"raw_sha256\": \"d171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\",\n      \"status\": \"ingested\",\n      \"version\": \"v2\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v3/intro.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v3-3bf33314d684/intro.html\",\n      \"raw_sha256\": \"3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\",\n      \"status\": \"ingested\",\n      \"version\": \"v3\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v3/ref/api.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v3-d171794c5c1f/ref/api.txt\",\n      \"raw_sha256\": \"d171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\",\n      \"status\": \"ingested\",\n      \"version\": \"v3\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v3/a.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v3-aa1237b773c3/a.md\",\n      \"raw_sha256\": \"aa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\",\n      \"status\": \"ingested\",\n      \"version\": \"v3\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v3/b/c.csv.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v3-81bf9fa83c6f/b/c.csv\",\n      \"raw_sha256\": \"81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\",\n      \"status\": \"ingested\",\n      \"version\": \"v3\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/intro.md.zst\traw/docs/acme/widget/v1-3bf33314d684/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv1\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v1/plain.txt.zst\traw/docs/acme/widget/v1-909163fd5f79/plain.txt\t909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tplain\t\t909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\ndocs/acme/widget/v1/ref/api.txt.zst\traw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv1\tfalse\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\ndocs/acme/widget/v1/sub/a.md.zst\traw/docs/acme/widget/v1-aa1237b773c3/sub/a.md\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tA\tA\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\ndocs/acme/widget/v1/sub/b/c.csv.zst\traw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tc\t\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\ndocs/acme/widget/v1/sub/z.txt.zst\traw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt\te8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tz\t\te8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/plain.txt.zst": [
+    {
+     "base64": "KLUv/QRYoQAAYmVzaWRlIHRoZSBhcmNoaXZlcwrL8TI5"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/a.md.zst": [
+    {
+     "base64": "KLUv/QRYIQAAIyBBCoN2o/M="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub/b": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/b/c.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAeCx5CjEsMgokh5vk"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub/z.txt.zst": [
+    {
+     "base64": "KLUv/QRYWQAAenN0IG1lbWJlcgpv7Aq7"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/deep/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v2/deep/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v2/deep/intro.md.zst\traw/docs/acme/widget/v2-3bf33314d684/deep/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv2\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v2/deep/ref/api.txt.zst\traw/docs/acme/widget/v2-d171794c5c1f/deep/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv2\ttrue\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/a.md.zst": [
+    {
+     "base64": "KLUv/QRYIQAAIyBBCoN2o/M="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/b": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/b/c.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAeCx5CjEsMgokh5vk"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v3/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v3/a.md.zst\traw/docs/acme/widget/v3-aa1237b773c3/a.md\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\tdocs\tacme\twidget\tv3\ttrue\t1.0\t\t\t\tA\tA\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\ndocs/acme/widget/v3/b/c.csv.zst\traw/docs/acme/widget/v3-81bf9fa83c6f/b/c.csv\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\tdocs\tacme\twidget\tv3\ttrue\t1.0\t\t\t\tc\t\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\ndocs/acme/widget/v3/intro.md.zst\traw/docs/acme/widget/v3-3bf33314d684/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv3\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v3/ref/api.txt.zst\traw/docs/acme/widget/v3-d171794c5c1f/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv3\ttrue\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3bf33314d684/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv": [
+    {
+     "text": "x,y\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-909163fd5f79": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-909163fd5f79/plain.txt": [
+    {
+     "text": "beside the archives\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3/sub/a.md": [
+    {
+     "text": "# A\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt": [
+    {
+     "text": "zst member\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-3bf33314d684/deep": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-3bf33314d684/deep/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f/deep": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f/deep/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f/deep/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-3bf33314d684/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-81bf9fa83c6f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-81bf9fa83c6f/b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-81bf9fa83c6f/b/c.csv": [
+    {
+     "text": "x,y\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-aa1237b773c3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-aa1237b773c3/a.md": [
+    {
+     "text": "# A\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-d171794c5c1f/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-d171794c5c1f/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Cannot unpack archive. Check the archive and retry. File is not a zip file"
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Could not finish the add. Duplicate input paths. Rename one file or remove repeated inputs and retry. Published 0 of 2 files. Rerunning the same command skips files already in the store."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: invalid file name: ../escape.txt (in slip.zip). Repack with relative names without parent references."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: manual.zip is too large once unpacked. Split the archive and retry (limits: 2 entries, 64 GB)."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/intro.md.zst\traw/docs/acme/widget/v1-3bf33314d684/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv1\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v1/plain.txt.zst\traw/docs/acme/widget/v1-909163fd5f79/plain.txt\t909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tplain\t\t909163fd5f79ebb717351ec760398824a7143105bbd046f3e7b531a6bb9345cf\ndocs/acme/widget/v1/ref/api.txt.zst\traw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv1\tfalse\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\ndocs/acme/widget/v1/sub/a.md.zst\traw/docs/acme/widget/v1-aa1237b773c3/sub/a.md\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tA\tA\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\ndocs/acme/widget/v1/sub/b/c.csv.zst\traw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tc\t\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\ndocs/acme/widget/v1/sub/z.txt.zst\traw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt\te8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tz\t\te8e0a95a7041a5fdb7183bc5825e518b6a0a77cdfe8d7ce5461a30c09a9eb99d\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/plain.txt.zst": [
+    {
+     "base64": "KLUv/QRYoQAAYmVzaWRlIHRoZSBhcmNoaXZlcwrL8TI5"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/a.md.zst": [
+    {
+     "base64": "KLUv/QRYIQAAIyBBCoN2o/M="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub/b": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/b/c.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAeCx5CjEsMgokh5vk"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub/z.txt.zst": [
+    {
+     "base64": "KLUv/QRYWQAAenN0IG1lbWJlcgpv7Aq7"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/deep/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v2/deep/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/deep/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v2/deep/intro.md.zst\traw/docs/acme/widget/v2-3bf33314d684/deep/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv2\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v2/deep/ref/api.txt.zst\traw/docs/acme/widget/v2-d171794c5c1f/deep/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv2\ttrue\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/a.md.zst": [
+    {
+     "base64": "KLUv/QRYIQAAIyBBCoN2o/M="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/b": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/b/c.csv.zst": [
+    {
+     "base64": "KLUv/QRYQQAAeCx5CjEsMgokh5vk"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/intro.md.zst": [
+    {
+     "base64": "KLUv/QRY+QEAIyMgSW50cm8KCndpdGggYSBmaWd1cmUKCiFbZmlnXzAwMV0oPGludHJvX2Fzc2V0cy9maWdfMDAxLnBuZz4puKVUpw=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/intro_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/intro_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "198f9f52abd57e7f3916e3fe91fe0c92800f200dffe6fcbf98bb9e28cdf64180",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v3/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v3/a.md.zst\traw/docs/acme/widget/v3-aa1237b773c3/a.md\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\tdocs\tacme\twidget\tv3\ttrue\t1.0\t\t\t\tA\tA\taa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80\ndocs/acme/widget/v3/b/c.csv.zst\traw/docs/acme/widget/v3-81bf9fa83c6f/b/c.csv\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\tdocs\tacme\twidget\tv3\ttrue\t1.0\t\t\t\tc\t\t81bf9fa83c6f7f151bd491a98cd7d933de3965289e3ebd77c6c425f7eaa16392\ndocs/acme/widget/v3/intro.md.zst\traw/docs/acme/widget/v3-3bf33314d684/intro.html\t3bf33314d6842cc6e4dde863be3e750f895d8eef7b0597f9903222613f7be95d\tdocs\tacme\twidget\tv3\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tIntro\tIntro\t7426947a1e3872d2e5582bb4873c5041ed613037f57ea57afa48e63122836daf\ndocs/acme/widget/v3/ref/api.txt.zst\traw/docs/acme/widget/v3-d171794c5c1f/ref/api.txt\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\tdocs\tacme\twidget\tv3\ttrue\t1.0\t\t\t\tapi\t\td171794c5c1f7a50aeb8f7056ab84a4fbcd6fbd594b1999bddaefdd03efc0591\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v3/ref": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v3/ref/api.txt.zst": [
+    {
+     "base64": "KLUv/QRYIQAAYXBpCkZggkE="
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3bf33314d684/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-81bf9fa83c6f/sub/b/c.csv": [
+    {
+     "text": "x,y\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-909163fd5f79": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-909163fd5f79/plain.txt": [
+    {
+     "text": "beside the archives\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-aa1237b773c3/sub/a.md": [
+    {
+     "text": "# A\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-d171794c5c1f/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e8e0a95a7041/sub/z.txt": [
+    {
+     "text": "zst member\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-3bf33314d684/deep": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-3bf33314d684/deep/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f/deep": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f/deep/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-d171794c5c1f/deep/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-3bf33314d684": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-3bf33314d684/intro.html": [
+    {
+     "text": "Intro\nwith a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-81bf9fa83c6f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-81bf9fa83c6f/b": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-81bf9fa83c6f/b/c.csv": [
+    {
+     "text": "x,y\n1,2\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-aa1237b773c3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-aa1237b773c3/a.md": [
+    {
+     "text": "# A\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v3-d171794c5c1f": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-d171794c5c1f/ref": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v3-d171794c5c1f/ref/api.txt": [
+    {
+     "text": "api\n"
+    },
+    292
+   ]
+  }
+ ],
+ "test_broken_conversions_are_refused_as_python_refuses": [
+  {
+   "reason": "list index out of range.",
+   "refused": true
+  },
+  {
+   "reason": "list index out of range.",
+   "refused": true
+  },
+  {
+   "reason": "'DoclingDocument' object has no attribute 'foo'.",
+   "refused": true
+  },
+  {
+   "reason": "list index out of range.",
+   "refused": true
+  },
+  {
+   "reason": "1 validation error for DoclingDocument Value error, Document hierarchy is inconsistent. #/body has child #/texts/1 with parent #/texts/0 [type=value_error, input_value={'schema_name': 'DoclingD...items': [], 'pages': {}}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/value_error.",
+   "refused": true
+  },
+  {
+   "reason": "list index out of range.",
+   "refused": true
+  },
+  {
+   "reason": "list index out of range.",
+   "refused": true
+  },
+  {
+   "reason": "list index out of range.",
+   "refused": true
+  },
+  {
+   "reason": "1 validation error for DoclingDocument body.children.3.$ref String should match pattern '^#(?:/([\\w-]+)(?:/(\\d+))?)?$' [type=string_pattern_mismatch, input_value='texts/0', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch.",
+   "refused": true
+  },
+  {
+   "reason": "1 validation error for DoclingDocument tables.0.data Value error, Table of 100001x50 cells exceeds the limit of 1000000 cells [type=value_error, input_value={'table_cells': [{'row_sp...e, 'fillable': False}]]}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/value_error.",
+   "refused": true
+  },
+  {
+   "reason": "15 validation errors for DoclingDocument texts.1.TitleItem.label Input should be <DocItemLabel.TITLE: 'title'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.TitleItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.SectionHeaderItem.label Input should be <DocItemLabel.SECTION_HEADER: 'section_header'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.SectionHeaderItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.ListItem.label Input should be <DocItemLabel.LIST_ITEM: 'list_item'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.ListItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.CodeItem.label Input should be <DocItemLabel.CODE: 'code'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.CodeItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.FormulaItem.label Input should be <DocItemLabel.FORMULA: 'formula'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.FormulaItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.FieldHeadingItem.label Input should be <DocItemLabel.FIELD_HEADING: 'field_heading'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.FieldHeadingItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.FieldValueItem.label Input should be <DocItemLabel.FIELD_VALUE: 'field_value'> [type=literal_error, input_value='paragraph', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.1.FieldValueItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing texts.1.TextItem.text Field required [type=missing, input_value={'self_ref': '#/texts/1',...'prov': [], 'orig': 'p'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing.",
+   "refused": true
+  },
+  {
+   "reason": "3 validation errors for DoclingDocument tables.0.prov.0.page_no Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='one', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/int_parsing tables.0.prov.0.bbox Field required [type=missing, input_value={'page_no': 'one'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing tables.0.prov.0.charspan Field required [type=missing, input_value={'page_no': 'one'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.14/v/missing.",
+   "refused": true
+  },
+  {
+   "reason": "21 validation errors for DoclingDocument texts.0.TitleItem.label Input should be <DocItemLabel.TITLE: 'title'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.TitleItem.level Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.TitleItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.SectionHeaderItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.ListItem.label Input should be <DocItemLabel.LIST_ITEM: 'list_item'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.ListItem.level Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.ListItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.CodeItem.label Input should be <DocItemLabel.CODE: 'code'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.CodeItem.level Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.CodeItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.FormulaItem.label Input should be <DocItemLabel.FORMULA: 'formula'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.FormulaItem.level Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.FormulaItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.FieldHeadingItem.label Input should be <DocItemLabel.FIELD_HEADING: 'field_heading'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.FieldHeadingItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.FieldValueItem.label Input should be <DocItemLabel.FIELD_VALUE: 'field_value'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.FieldValueItem.level Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.FieldValueItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.TextItem.label Input should be <DocItemLabel.CAPTION: 'caption'>, <DocItemLabel.CHECKBOX_SELECTED: 'checkbox_selected'>, <DocItemLabel.CHECKBOX_UNSELECTED: 'checkbox_unselected'>, <DocItemLabel.FOOTNOTE: 'footnote'>, <DocItemLabel.PAGE_FOOTER: 'page_footer'>, <DocItemLabel.PAGE_HEADER: 'page_header'>, <DocItemLabel.PARAGRAPH: 'paragraph'>, <DocItemLabel.REFERENCE: 'reference'>, <DocItemLabel.TEXT: 'text'>, <DocItemLabel.EMPTY_VALUE: 'empty_value'>, <DocItemLabel.FIELD_KEY: 'field_key'>, <DocItemLabel.FIELD_HINT: 'field_hint'>, <DocItemLabel.MARKER: 'marker'> or <DocItemLabel.HANDWRITTEN_TEXT: 'handwritten_text'> [type=literal_error, input_value='section_header', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/literal_error texts.0.TextItem.level Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden texts.0.TextItem.colour Extra inputs are not permitted [type=extra_forbidden, input_value='red', input_type=str] For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden.",
+   "refused": true
+  },
+  {
+   "reason": "maximum recursion depth exceeded.",
+   "refused": true
+  }
+ ],
+ "test_image_links_in_code_match": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/block.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e4e9d278efd7/block.md\",\n      \"raw_sha256\": \"e4e9d278efd75d81cc975c1020684e261ba3e809d4f78ba1af062d32f66998ff\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\",\n      \"warnings\": [\n        \"Left image link a.png in block.md unchanged because it is inside code.\",\n        \"Left image link b.jpg in block.md unchanged because it is inside code.\",\n        \"Left image link c.gif in block.md unchanged because it is inside code.\"\n      ]\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/inline.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-80211718e76c/inline.md\",\n      \"raw_sha256\": \"80211718e76cc6a6110fb628822eeacbdd549b69093fcf7741009192e9e6fb00\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\",\n      \"warnings\": [\n        \"Left image link fig.png in inline.md unchanged because it is inside code.\"\n      ]\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/remote.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-f62687ce6736/remote.md\",\n      \"raw_sha256\": \"f62687ce67362679befd260f8a110810abca28496a8ce7ba7f50b70974aa7359\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/block.md.zst": [
+    {
+     "base64": "KLUv/QRYdQIAIoUSGICnOiA7EUlYJBxbf8o3BWF2tdDJg55LD2oAAndWSa3FgETj/1V3Vw2R5A4OTlFST4nGGasbx/Cokho3Gsqz2YuqsLuqbzWB+BAATMWfkQ=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/inline.md.zst": [
+    {
+     "base64": "KLUv/QRYoQIAIyBTeW50YXgKCldyaXRlIGAhW2FsdF0oZmlnLnBuZylgIHRvIHNob3cgYSBmaWd1cmUsIG9yIGAhW3hdKGh0dHBzOi8vZS5jb20vYS5wbmcpYC4KKFqUzg=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/block.md.zst\traw/docs/acme/widget/v1-e4e9d278efd7/block.md\te4e9d278efd75d81cc975c1020684e261ba3e809d4f78ba1af062d32f66998ff\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tBlock\tBlock\te4e9d278efd75d81cc975c1020684e261ba3e809d4f78ba1af062d32f66998ff\ndocs/acme/widget/v1/inline.md.zst\traw/docs/acme/widget/v1-80211718e76c/inline.md\t80211718e76cc6a6110fb628822eeacbdd549b69093fcf7741009192e9e6fb00\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tSyntax\tSyntax\t80211718e76cc6a6110fb628822eeacbdd549b69093fcf7741009192e9e6fb00\ndocs/acme/widget/v1/remote.md.zst\traw/docs/acme/widget/v1-f62687ce6736/remote.md\tf62687ce67362679befd260f8a110810abca28496a8ce7ba7f50b70974aa7359\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tRemote\tRemote\tf62687ce67362679befd260f8a110810abca28496a8ce7ba7f50b70974aa7359\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/remote.md.zst": [
+    {
+     "base64": "KLUv/QRYnQIAUoUSGIAnbsCChIScUghGbzjGpNnwVfz5RQIXAsN0y+Z73yHHrG0vwIPEgvpvh1yB5RWJrXm6wnWCUbUrD4oI4O02FPR0dcgY2l8qOCIBAEAKMwoyEObG"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-80211718e76c": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-80211718e76c/inline.md": [
+    {
+     "text": "# Syntax\n\nWrite `![alt](fig.png)` to show a figure, or `![x](https://e.com/a.png)`.\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e4e9d278efd7": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e4e9d278efd7/block.md": [
+    {
+     "text": "# Block\n\n```markdown\n![one](a.png) and ![two](b.jpg \"t\")\n```\n\n    ![three](c.gif)\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-f62687ce6736": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-f62687ce6736/remote.md": [
+    {
+     "text": "# Remote\n\n![logo](https://example.com/logo.png) and ![root](/abs.png); press ![ to start.\n"
+    },
+    292
+   ]
+  }
+ ],
+ "test_names_compression_and_errors_match": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/sub/renamed.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-06f961b802bc/sub/renamed.html\",\n      \"raw_sha256\": \"06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/b.md\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-a81d3fbddd44/b.md\",\n      \"raw_sha256\": \"a81d3fbddd441e2d690b9c03c18251323a295c8eb8ebbfb81ca45b63bf8d5a06\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Could not finish bad.html. Cannot convert bad.html. Check the document and retry. docmill exited with status 1. broken document."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Choose a version without commas. The -V filter separates versions with commas."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Unknown category 'nope'. Configured categories: docs, src, internal, feedback. Pass --category with a configured name or add it to categories above [paths] in docrag.toml."
+   ],
+   "stdout": ""
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: File or folder not found: <tmp>/in/missing.html. Check the path and retry."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Could not finish the add. The source path differs only by case. Use its stored spelling."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: invalid vendor: bad/vendor"
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 1,
+   "errors": [
+    "docrag error: Could not finish the add. Duplicate input paths. Rename one file or remove repeated inputs and retry. Published 0 of 2 files. Rerunning the same command skips files already in the store."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/.plain-3bf7264501fceed83073f8a0d190830c69d596a07212bbd12f5389a188f25ff4.sha256": [
+    {
+     "text": "a81d3fbddd441e2d690b9c03c18251323a295c8eb8ebbfb81ca45b63bf8d5a06"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/b.md": [
+    {
+     "text": "# B\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/b.md\traw/docs/acme/widget/v1-a81d3fbddd44/b.md\ta81d3fbddd441e2d690b9c03c18251323a295c8eb8ebbfb81ca45b63bf8d5a06\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tB\tB\ta81d3fbddd441e2d690b9c03c18251323a295c8eb8ebbfb81ca45b63bf8d5a06\ndocs/acme/widget/v1/sub/renamed.md.zst\traw/docs/acme/widget/v1-06f961b802bc/sub/renamed.html\t06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tA\tA\tbe8641c446d19e235e66cf8fab33fe1d88fe510c67094e0c729af93cb070d7be\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/sub": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/sub/renamed.md.zst": [
+    {
+     "base64": "KLUv/QRYIQAAIyMgQVpdvT0="
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-06f961b802bc": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-06f961b802bc/sub": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-06f961b802bc/sub/renamed.html": [
+    {
+     "text": "A\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-a81d3fbddd44": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-a81d3fbddd44/b.md": [
+    {
+     "text": "# B\n"
+    },
+    292
+   ]
+  }
+ ],
+ "test_text_streams_into_the_store": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/long.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-e3ce9ed196f4/long.md\",\n      \"raw_sha256\": \"e3ce9ed196f48336f9fd00c1407e4a781b915a3d14ec69c22a1ec30e2af75747\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\",\n      \"warning\": \"Invalid UTF-8 bytes were replaced. Save the source as UTF-8 and ingest again.\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/notes.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-13750ce58b9a/notes.txt\",\n      \"raw_sha256\": \"13750ce58b9aa8f25d19a492bf7f6f8c1edf34b43f94217f65838b9155b9b703\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\",\n      \"warning\": \"Invalid UTF-8 bytes were replaced. Save the source as UTF-8 and ingest again.\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/long.md.zst": [
+    {
+     "base64": "KLUv/QRYZAAAICMgw6kBAPn/5Y4ITAAACMMBAPz/ORACTAAACMMBAPz/ORACdAAAIMMKeHgCAHiBf/y0B1cCAA94AgAQeKwAAFB4w6nigqzwn5iAAgBysfznpz24AkwAAAjiAQD83zkQAkwAAAjwAQD8/zkQAkwAAAipAQD8/zkQAkwAAAifAQD8/zkQAv0AALjiCmJhZCDvv70gYnl0ZXMKIyBMYXN0CgEAbrc5EAIFvC6l"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "sha256": "4a316e3068ff201647d51ebf1ed5b6e7da45bbe525886b85a39bf84aff154382",
+     "size": 400881
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/notes.txt.zst": [
+    {
+     "base64": "KLUv/QRYbAAAKO+/vcO8AQD4/+VOC0wAAAi8AQD8/zkQAkwAAAi8AQD8/zkQAkwAAAi8AQD8/zkQAk0AAAi8AQC/JzkQAnXbRsk="
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-13750ce58b9a": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-13750ce58b9a/notes.txt": [
+    {
+     "sha256": "13750ce58b9aa8f25d19a492bf7f6f8c1edf34b43f94217f65838b9155b9b703",
+     "size": 600001
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-e3ce9ed196f4": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-e3ce9ed196f4/long.md": [
+    {
+     "sha256": "e3ce9ed196f48336f9fd00c1407e4a781b915a3d14ec69c22a1ec30e2af75747",
+     "size": 1292167
+    },
+    292
+   ]
+  }
+ ],
+ "test_versions_latest_replace_and_archive_match": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-3da7352a89d5/guide.html\",\n      \"raw_sha256\": \"3da7352a89d52b773328fff7685adbb9366cc50fc5bc05f411d1bb11922ae8bb\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/keep.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-78051faade05/keep.txt\",\n      \"raw_sha256\": \"78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v2/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v2-1b2c56c28704/guide.html\",\n      \"raw_sha256\": \"1b2c56c287049a28ca6669f244575a2cf14576710e3dcc309b923341dc83166a\",\n      \"status\": \"ingested\",\n      \"version\": \"v2\"\n    }\n  ]\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": false,\n      \"path\": \"docs/acme/widget/v0/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v0-c33b8f663ff3/guide.html\",\n      \"raw_sha256\": \"c33b8f663ff344d7c2cd115ea180fb8793ae8865026602f401afb75ab4e954f7\",\n      \"status\": \"ingested\",\n      \"version\": \"v0\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v0": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v0/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYWQAAIyMgR3VpZGUgdjAz9aJu"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v0/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v0/guide.md.zst\traw/docs/acme/widget/v0-c33b8f663ff3/guide.html\tc33b8f663ff344d7c2cd115ea180fb8793ae8865026602f401afb75ab4e954f7\tdocs\tacme\twidget\tv0\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v0\tGuide v0\t3f2e8750845b4c82deb3777f8ed97889e91879a67938bd9532426e88aa48936a\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYCQIAIyMgR3VpZGUgdjEKCmZpcnN0IGZpZ3VyZQoKIVtmaWdfMDAxXSg8Z3VpZGVfYXNzZXRzL2ZpZ18wMDEucG5nPikjY239"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/guide_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/guide_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "42a76eba3f088ac6937a3cbc45775b44a8c3d15aa42db836de6aa1e13ad27262",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1/keep.txt.zst": [
+    {
+     "base64": "KLUv/QRYKQAAa2VwdAqNvfbG"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/guide.md.zst\traw/docs/acme/widget/v1-3da7352a89d5/guide.html\t3da7352a89d52b773328fff7685adbb9366cc50fc5bc05f411d1bb11922ae8bb\tdocs\tacme\twidget\tv1\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v1\tGuide v1\t19e26714fb0db031f08ea89f9089fbf59d75c3a9eae136fe338ec8e46d725fe7\ndocs/acme/widget/v1/keep.txt.zst\traw/docs/acme/widget/v1-78051faade05/keep.txt\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tkeep\t\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYmQAAIyMgR3VpZGUgdjIKCnNlY29uZN+iS/k="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v2/guide.md.zst\traw/docs/acme/widget/v2-1b2c56c28704/guide.html\t1b2c56c287049a28ca6669f244575a2cf14576710e3dcc309b923341dc83166a\tdocs\tacme\twidget\tv2\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v2\tGuide v2\t2dfbf62de84a76f72415c293ad9d56288f97b3b33b3246a78ff823c9f656224a\n"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v0-c33b8f663ff3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v0-c33b8f663ff3/guide.html": [
+    {
+     "text": "Guide v0\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-3da7352a89d5": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-3da7352a89d5/guide.html": [
+    {
+     "text": "Guide v1\nfirst figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-78051faade05": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-78051faade05/keep.txt": [
+    {
+     "text": "kept\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-1b2c56c28704": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-1b2c56c28704/guide.html": [
+    {
+     "text": "Guide v2\nsecond\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 3,
+   "errors": [
+    "docrag error: Could not finish guide.html. v1 of guide.html already exists with a different source name or content. To replace it, pass --replace."
+   ],
+   "stdout": "{\n  \"results\": []\n}\n"
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-cc0dc7324bbc/guide.html\",\n      \"raw_sha256\": \"cc0dc7324bbc68119fdc9eaaa51811e6d8be4e32bbcd362afc02889887ea362d\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "archive/docs": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme/widget/v1-3da7352a89d5": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme/widget/v1-3da7352a89d5/guide.html": [
+    {
+     "text": "Guide v1\nfirst figure\n"
+    },
+    292
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v0": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v0/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYWQAAIyMgR3VpZGUgdjAz9aJu"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v0/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v0/guide.md.zst\traw/docs/acme/widget/v0-c33b8f663ff3/guide.html\tc33b8f663ff344d7c2cd115ea180fb8793ae8865026602f401afb75ab4e954f7\tdocs\tacme\twidget\tv0\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v0\tGuide v0\t3f2e8750845b4c82deb3777f8ed97889e91879a67938bd9532426e88aa48936a\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYsQAAIyMgR3VpZGUgdjEsIGNvcnJlY3RlZPAHuxE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/keep.txt.zst": [
+    {
+     "base64": "KLUv/QRYKQAAa2VwdAqNvfbG"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/guide.md.zst\traw/docs/acme/widget/v1-cc0dc7324bbc/guide.html\tcc0dc7324bbc68119fdc9eaaa51811e6d8be4e32bbcd362afc02889887ea362d\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v1, corrected\tGuide v1, corrected\ta276970ae479118570e152b78abd18a6e5cd5a392354401781ca154006fa6ea1\ndocs/acme/widget/v1/keep.txt.zst\traw/docs/acme/widget/v1-78051faade05/keep.txt\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tkeep\t\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYmQAAIyMgR3VpZGUgdjIKCnNlY29uZN+iS/k="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v2/guide.md.zst\traw/docs/acme/widget/v2-1b2c56c28704/guide.html\t1b2c56c287049a28ca6669f244575a2cf14576710e3dcc309b923341dc83166a\tdocs\tacme\twidget\tv2\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v2\tGuide v2\t2dfbf62de84a76f72415c293ad9d56288f97b3b33b3246a78ff823c9f656224a\n"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v0-c33b8f663ff3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v0-c33b8f663ff3/guide.html": [
+    {
+     "text": "Guide v0\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-78051faade05": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-78051faade05/keep.txt": [
+    {
+     "text": "kept\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-cc0dc7324bbc": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-cc0dc7324bbc/guide.html": [
+    {
+     "text": "Guide v1, corrected\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-1b2c56c28704": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-1b2c56c28704/guide.html": [
+    {
+     "text": "Guide v2\nsecond\n"
+    },
+    292
+   ]
+  },
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/guide.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-78051faade05/guide.txt\",\n      \"raw_sha256\": \"78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "archive/docs": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme/widget/v1-3da7352a89d5": [
+    "dir",
+    509
+   ],
+   "archive/docs/acme/widget/v1-3da7352a89d5/guide.html": [
+    {
+     "text": "Guide v1\nfirst figure\n"
+    },
+    292
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v0": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v0/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYWQAAIyMgR3VpZGUgdjAz9aJu"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v0/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v0/guide.md.zst\traw/docs/acme/widget/v0-c33b8f663ff3/guide.html\tc33b8f663ff344d7c2cd115ea180fb8793ae8865026602f401afb75ab4e954f7\tdocs\tacme\twidget\tv0\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v0\tGuide v0\t3f2e8750845b4c82deb3777f8ed97889e91879a67938bd9532426e88aa48936a\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYsQAAIyMgR3VpZGUgdjEsIGNvcnJlY3RlZPAHuxE="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/guide.txt.zst": [
+    {
+     "base64": "KLUv/QRYKQAAa2VwdAqNvfbG"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/keep.txt.zst": [
+    {
+     "base64": "KLUv/QRYKQAAa2VwdAqNvfbG"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/guide.md.zst\traw/docs/acme/widget/v1-cc0dc7324bbc/guide.html\tcc0dc7324bbc68119fdc9eaaa51811e6d8be4e32bbcd362afc02889887ea362d\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v1, corrected\tGuide v1, corrected\ta276970ae479118570e152b78abd18a6e5cd5a392354401781ca154006fa6ea1\ndocs/acme/widget/v1/guide.txt.zst\traw/docs/acme/widget/v1-78051faade05/guide.txt\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tguide\t\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\ndocs/acme/widget/v1/keep.txt.zst\traw/docs/acme/widget/v1-78051faade05/keep.txt\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tkeep\t\t78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v2/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYmQAAIyMgR3VpZGUgdjIKCnNlY29uZN+iS/k="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v2/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v2/guide.md.zst\traw/docs/acme/widget/v2-1b2c56c28704/guide.html\t1b2c56c287049a28ca6669f244575a2cf14576710e3dcc309b923341dc83166a\tdocs\tacme\twidget\tv2\tfalse\t1.0\tdocmill/schema-1.13.0\t\t\tGuide v2\tGuide v2\t2dfbf62de84a76f72415c293ad9d56288f97b3b33b3246a78ff823c9f656224a\n"
+    },
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v0-c33b8f663ff3": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v0-c33b8f663ff3/guide.html": [
+    {
+     "text": "Guide v0\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-78051faade05": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-78051faade05/guide.txt": [
+    {
+     "text": "kept\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-78051faade05/keep.txt": [
+    {
+     "text": "kept\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-cc0dc7324bbc": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-cc0dc7324bbc/guide.html": [
+    {
+     "text": "Guide v1, corrected\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v2-1b2c56c28704": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v2-1b2c56c28704/guide.html": [
+    {
+     "text": "Guide v2\nsecond\n"
+    },
+    292
+   ]
+  }
+ ]
+}

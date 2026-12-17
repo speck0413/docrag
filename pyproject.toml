@@ -1,48 +1,14 @@
-[project]
-name = "docrag-ingest"
-version = "0.5.0-dev"
-license = "MIT"
-description = "Ingestion pipeline for docrag: converts documents with Docling into the store the Rust docrag client reads"
-requires-python = ">=3.11,<3.14"
-dependencies = [
-    "docling>=2.157.0",
-    "docling-core>=2.110.0",  # imported directly; a docmill-only writer needs it without Docling
-    "torch==2.15.0+cpu; sys_platform == 'linux'",
-    "torchvision==0.29.2+cpu; sys_platform == 'linux'",
-    "pypdfium2",
-    "zstandard>=0.23.0",
-    "pillow>=10.0.0",
-]
-
-[project.optional-dependencies]
-search = [
-    "fastembed>=0.5.0",
-]
-captions = [
-    "openai>=1.60.0",
-]
+# The test harness only: docrag itself has no Python. pytest drives the docrag binary as a black box (tests/), and
+# the stand-in converters and fixtures build their documents with these libraries. `uv sync` installs them.
+[dependency-groups]
 dev = [
     "pytest>=8.0.0",
+    "pillow>=10.0.0",
+    "zstandard>=0.23.0",
+    "docling-core>=2.110.0",  # the stand-in docmills write DoclingDocument JSON with it
+    "pypdfium2",              # its pdfium library, which the writer loads for the text inside PDF figures
     "python-docx>=1.1.0",
     "python-pptx>=1.0.0",
     "openpyxl>=3.1.0",
+    "pyyaml",
 ]
-
-[project.scripts]
-docrag-ingest = "docrag_ingest.cli:main"
-
-[build-system]
-requires = ["hatchling>=1.25"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/docrag_ingest"]
-
-[tool.uv.sources]
-torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
-torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true

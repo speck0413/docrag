@@ -269,7 +269,7 @@ pub fn document(doc: &V) -> Result<(), String> {
 /// (`validate_misplaced_list_items`), `annotations` move into `meta`, and documents older than schema 1.11 get
 /// spaces between inline runs (1.0.0: page headers and footers move to the furniture).
 pub fn repaired(doc: &V) -> Result<(), String> {
-    let refuse = |what: String| Err(format!("{what} Add it with writer = \"python\" in docrag.toml."));
+    let refuse = |what: String| Err(format!("{what} Report this document and this message to the docrag maintainers."));
     let mut stack: Vec<&V> = vec![&doc["body"]];
     while let Some(node) = stack.pop() {
         for r in array(&node["children"]) {

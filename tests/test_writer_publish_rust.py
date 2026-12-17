@@ -1,10 +1,10 @@
-"""The Rust writer's add (`docrag writer-add`, writer = "rust") writes the store `docrag-ingest add` writes.
+"""`docrag add` writes the store docrag 0.4's `docrag-ingest add` wrote (tests/goldens/, recorded from it).
 
-Each test runs the same commands against two stores, one per writer, with the same converter (a fake docmill that
-builds a DoclingDocument from the input; the real one too when DOCRAG_DOCMILL names it), and compares the stores
-byte for byte: Markdown, manifests, originals and their permissions, the archive. Only what the format says varies
-is masked: the store ID in `.docrag-owner`, the `.publication` token and lock-file owners. Figures are compared by
-pixels (the Python exporter re-saves them through Pillow; the Rust one keeps docmill's PNG)."""
+Each test runs its commands with a fake docmill that builds a DoclingDocument from the input (the real one too when
+DOCRAG_DOCMILL names it) and compares the answers (exit code, stdout, error sentences) and the store with the
+Python writer's, byte for byte: Markdown, manifests, originals and their permissions, the archive. Only what the
+format says varies is masked: the store ID in `.docrag-owner`, the `.publication` token and lock-file owners.
+Figures are compared by pixels (the Python exporter re-saved them through Pillow; docrag keeps docmill's PNG)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, docrag, ingest, write_cfg
+from conftest import REPO, docrag, py_ingest, write_cfg
 
 FAKE = r'''
 import json
@@ -81,12 +81,12 @@ def setup(tmp_path, env):
         program = tmp_path / "fake-docmill.cmd"
         program.write_text(f'@"{sys.executable}" "{tmp_path / "fake-docmill.py"}" %*')
     env["DOCRAG_DOCMILL"] = str(program)
-    write_cfg(tmp_path, extra='converter = "docmill"', ingest_command=None)
+    write_cfg(tmp_path)
     return tmp_path, env
 
 
 @pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")
-def test_real_docmill_conversions_match(setup):
+def test_real_docmill_conversions_match(setup, golden):
     tmp_path, env = setup
     env["DOCRAG_DOCMILL"] = os.environ["DOCRAG_DOCMILL"]
     docs = write(tmp_path / "docs", {
@@ -95,32 +95,43 @@ def test_real_docmill_conversions_match(setup):
         "notes.md": "# Notes\n\ntext\n",
         "stations.pdf": (REPO / "tests/fixtures/stations.pdf").read_bytes(),
     })
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
-    same_stores(tmp_path)
-
-
-def stores(tmp_path):
-    return {"py": tmp_path / "py", "rs": tmp_path / "rs"}
+    same_stores(tmp_path, golden)
 
 
 def add(tmp_path, env, writer, args):
+    """`docrag add` into the store tmp_path/rs, or (writer "py", while recording) docrag-ingest into tmp_path/py."""
     store = tmp_path / writer
     roots = ["--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive"), "--no-index"]
     if writer == "py":
-        return ingest(["add", *args, *roots], tmp_path, env)
-    return docrag(["writer-add", *args, *roots], tmp_path, env)
+        return py_ingest(["add", *args, *roots], tmp_path, env)
+    return docrag(["add", *args, *roots], tmp_path, env)
 
 
-def both(tmp_path, env, *args, writers=("py", "rs")):
-    """Run one add with each writer; both must answer the same way."""
-    runs = {w: add(tmp_path, env, w, list(args)) for w in writers}
-    py, rs = runs[writers[0]], runs[writers[1]]
-    assert (py.returncode, py.stdout) == (rs.returncode, rs.stdout), (py.stderr, rs.stderr)
-    errors = [[line.replace(str(tmp_path / w), "STORE") for line in r.stderr.splitlines() if "error:" in line]
-              for w, r in runs.items()]
-    assert errors[0] == errors[1], (py.stderr, rs.stderr)
-    return py
+def answer(r, store: Path) -> dict:
+    """What an add answers: exit code, stdout and its error sentences (the store's path masked)."""
+    errors = [line.replace(str(store), "STORE") for line in r.stderr.splitlines() if "error:" in line]
+    return {"code": r.returncode, "stdout": r.stdout, "errors": errors}
+
+
+def both(tmp_path, env, golden, *args):
+    """Run one add; it must answer as docrag-ingest did. Returns the run."""
+    rs = add(tmp_path, env, "rs", list(args))
+    golden.check(answer(rs, tmp_path / "rs"), lambda: answer(add(tmp_path, env, "py", list(args)), tmp_path / "py"),
+                 normalize=portable)
+    return rs
+
+
+def portable(value):
+    """On Windows, paths in messages use backslashes and file modes are not POSIX ones: compare what holds there."""
+    if os.name != "nt":
+        return value
+    if isinstance(value, dict) and value.keys() >= {"code", "stdout", "errors"}:
+        return json.loads(json.dumps(value).replace("\\\\\\\\", "/").replace("\\\\", "/"))
+    if isinstance(value, dict):
+        return {k: v[0] for k, v in value.items()}  # store trees: contents without modes
+    return value
 
 
 def pixels(path: Path):
@@ -149,12 +160,11 @@ def tree(root: Path) -> dict:
     return out
 
 
-def same_stores(tmp_path):
-    py, rs = (tree(p) for p in stores(tmp_path).values())
-    assert py.keys() == rs.keys()
-    for key in py:
-        assert py[key] == rs[key], key
-    return py
+def same_stores(tmp_path, golden):
+    """The store the adds wrote is the one docrag-ingest wrote. Returns its tree."""
+    rs = tree(tmp_path / "rs")
+    golden.check(rs, lambda: tree(tmp_path / "py"), normalize=portable)
+    return rs
 
 
 def write(folder: Path, files: dict[str, str | bytes]) -> Path:
@@ -168,7 +178,7 @@ def write(folder: Path, files: dict[str, str | bytes]) -> Path:
 ARGS = ["--vendor", "acme", "--tool", "widget"]
 
 
-def test_a_folder_and_its_reruns_match(setup):
+def test_a_folder_and_its_reruns_match(setup, golden):
     tmp_path, env = setup
     docs = write(tmp_path / "docs", {
         "guide.html": "Install guide\nStep one\nStep two with a figure\n",
@@ -183,116 +193,99 @@ def test_a_folder_and_its_reruns_match(setup):
         ".hidden.txt": "skipped",
         "image.png": b"\x89PNG not added",
     })
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1.0")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1.0")
     assert r.returncode == 0, r.stderr
     results = json.loads(r.stdout)["results"]
     assert {x["path"] for x in results} >= {"docs/acme/widget/v1.0/r.html.md.zst", "docs/acme/widget/v1.0/r.docx.md.zst"}
     assert any("Invalid UTF-8" in x.get("warning", "") for x in results)
-    store = same_stores(tmp_path)
+    store = same_stores(tmp_path, golden)
     assert any(k.endswith("guide_assets/fig_001.png") for k in store)
     # Unchanged: already ingested. Then --reconvert converts again.
-    assert all(x["status"] == "already_ingested" for x in json.loads(both(tmp_path, env, str(docs), *ARGS, "--version", "1.0").stdout)["results"])
-    both(tmp_path, env, str(docs / "guide.html"), *ARGS, "--version", "1.0", "--reconvert")
-    same_stores(tmp_path)
+    assert all(x["status"] == "already_ingested" for x in json.loads(both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1.0").stdout)["results"])
+    both(tmp_path, env, golden, str(docs / "guide.html"), *ARGS, "--version", "1.0", "--reconvert")
+    same_stores(tmp_path, golden)
 
 
-def test_versions_latest_replace_and_archive_match(setup):
+def test_versions_latest_replace_and_archive_match(setup, golden):
     tmp_path, env = setup
     one = write(tmp_path / "one", {"guide.html": "Guide v1\nfirst figure\n", "keep.txt": "kept\n"})
     two = write(tmp_path / "two", {"guide.html": "Guide v2\nsecond\n"})
     old = write(tmp_path / "old", {"guide.html": "Guide v0\n"})
     changed = write(tmp_path / "changed", {"guide.html": "Guide v1, corrected\n"})
-    both(tmp_path, env, str(one), *ARGS, "--version", "1")
-    both(tmp_path, env, str(two / "guide.html"), *ARGS, "--version", "2")
-    both(tmp_path, env, str(old / "guide.html"), *ARGS, "--version", "0", "--not-latest")
-    store = same_stores(tmp_path)
+    both(tmp_path, env, golden, str(one), *ARGS, "--version", "1")
+    both(tmp_path, env, golden, str(two / "guide.html"), *ARGS, "--version", "2")
+    both(tmp_path, env, golden, str(old / "guide.html"), *ARGS, "--version", "0", "--not-latest")
+    store = same_stores(tmp_path, golden)
     manifest = store["md/docs/acme/widget/v1/manifest.tsv"][0].decode()
     assert "\tfalse\t" in manifest  # version 2 is the latest now
     # Different content at an existing version: exit 3 with the same message, then --replace archives the old one.
-    r = both(tmp_path, env, str(changed / "guide.html"), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(changed / "guide.html"), *ARGS, "--version", "1")
     assert r.returncode == 3 and "pass --replace" in r.stderr
-    both(tmp_path, env, str(changed / "guide.html"), *ARGS, "--version", "1", "--replace")
-    store = same_stores(tmp_path)
+    both(tmp_path, env, golden, str(changed / "guide.html"), *ARGS, "--version", "1", "--replace")
+    store = same_stores(tmp_path, golden)
     assert any(k.startswith("archive/docs/acme/widget/v1-") and k.endswith("/guide.html") for k in store)
     # A text file replacing a converted one in its slot retires the old figures.
-    both(tmp_path, env, str(one / "keep.txt"), *ARGS, "--version", "1", "--name", "guide.txt")
-    same_stores(tmp_path)
+    both(tmp_path, env, golden, str(one / "keep.txt"), *ARGS, "--version", "1", "--name", "guide.txt")
+    same_stores(tmp_path, golden)
 
 
-def test_names_compression_and_errors_match(setup):
+def test_names_compression_and_errors_match(setup, golden):
     tmp_path, env = setup
     files = write(tmp_path / "in", {"a.html": "A\n", "b.md": "# B\n", "bad.html": "bad document\n", "x.zip": "PK",
                                     "Dup.txt": "x\n"})
-    both(tmp_path, env, str(files / "a.html"), *ARGS, "--version", "1", "--name", "sub/renamed.html")
-    both(tmp_path, env, str(files / "b.md"), *ARGS, "--version", "1", "--no-compress")
-    r = both(tmp_path, env, str(files / "bad.html"), *ARGS, "--version", "1")
+    both(tmp_path, env, golden, str(files / "a.html"), *ARGS, "--version", "1", "--name", "sub/renamed.html")
+    both(tmp_path, env, golden, str(files / "b.md"), *ARGS, "--version", "1", "--no-compress")
+    r = both(tmp_path, env, golden, str(files / "bad.html"), *ARGS, "--version", "1")
     assert r.returncode == 1 and "broken document" in r.stderr
-    both(tmp_path, env, str(files / "a.html"), *ARGS, "--version", "1,2")
-    both(tmp_path, env, str(files / "a.html"), *ARGS, "--version", "1", "--category", "nope")
-    both(tmp_path, env, str(files / "missing.html"), *ARGS, "--version", "1")
-    both(tmp_path, env, str(files / "Dup.txt"), *ARGS, "--version", "1", "--name", "sub/renamed.HTML")
-    both(tmp_path, env, str(files / "a.html"), "--vendor", "bad/vendor", "--tool", "t", "--version", "1")
+    both(tmp_path, env, golden, str(files / "a.html"), *ARGS, "--version", "1,2")
+    both(tmp_path, env, golden, str(files / "a.html"), *ARGS, "--version", "1", "--category", "nope")
+    both(tmp_path, env, golden, str(files / "missing.html"), *ARGS, "--version", "1")
+    both(tmp_path, env, golden, str(files / "Dup.txt"), *ARGS, "--version", "1", "--name", "sub/renamed.HTML")
+    both(tmp_path, env, golden, str(files / "a.html"), "--vendor", "bad/vendor", "--tool", "t", "--version", "1")
     # A failure before any one file is named speaks of "the add", a word users know.
-    r = both(tmp_path, env, str(files / "b.md"), str(files / "b.md"), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(files / "b.md"), str(files / "b.md"), *ARGS, "--version", "1")
     assert "Could not finish the add. Duplicate input paths." in r.stderr, r.stderr
-    store = same_stores(tmp_path)
+    store = same_stores(tmp_path, golden)
     assert any(k.startswith("md/docs/acme/widget/v1/.plain-") for k in store)
 
 
-def test_writers_continue_each_others_store(setup):
-    """Python, then Rust, then Python on one store gives the store Python alone writes."""
-    tmp_path, env = setup
-    inputs = [write(tmp_path / f"in{i}", {"guide.html": f"Guide {i}\nwith a figure\n", "n.txt": f"{i}\n"}) for i in range(3)]
-    for i, folder in enumerate(inputs):
-        assert add(tmp_path, env, "py", [str(folder), *ARGS, "--version", str(i)]).returncode == 0
-        # The mixed store ("rs" here) has version 1 written by Rust, the others by Python.
-        writer = "rs" if i == 1 else "py"
-        roots = ["--md", str(tmp_path / "rs/md"), "--raw", str(tmp_path / "rs/raw"),
-                 "--archive", str(tmp_path / "rs/archive"), "--no-index"]
-        args = [str(folder), *ARGS, "--version", str(i), *roots]
-        r = docrag(["writer-add", *args], tmp_path, env) if writer == "rs" else ingest(["add", *args], tmp_path, env)
-        assert r.returncode == 0, r.stderr
-    same_stores(tmp_path)
-
-
-def test_docrag_ingest_hands_over_to_the_rust_writer(tmp_path, env):
-    """writer = "rust": `docrag ingest` runs `docrag writer-add`, never docrag-ingest."""
-    write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, ingest_command=["false"],
-              extra='writer = "rust"')
+def test_docrag_ingest_hands_over_to_docrag_add(tmp_path, env):
+    """`docrag ingest` publishes with this program's own `docrag add`; the keys that chose docrag 0.4's Python
+    writer are refused with a sentence saying what to do."""
+    write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True)
     (tmp_path / "a.txt").write_text("# Hello\n")
     r = docrag(["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "1"], tmp_path, env)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["results"][0]["status"] == "ingested"
     assert "\tHello\t" in (tmp_path / "md/docs/v/t/v1/manifest.tsv").read_text()
-    # Both programs accept the key, and only its two values.
-    write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, extra='writer = "java"')
-    r = docrag(["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "1"], tmp_path, env)
-    assert r.returncode == 1 and "Set writer to python or rust." in r.stderr
-    from docrag_ingest import cli
+    for key, value in [("writer", '"rust"'), ("writer", '"python"'), ("ingest_command", '["docrag-ingest"]'),
+                       ("converter", '"docmill"'), ("exporter", '"rust"'), ("indexer", '"python"')]:
+        write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, extra=f"{key} = {value}")
+        for args in (["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "2"], ["add", "a.txt",
+                     "--vendor", "v", "--tool", "t", "--version", "2"], ["ls"]):
+            r = docrag(args, tmp_path, env)
+            assert r.returncode == 1, (key, args, r.stdout)
+            assert f"Remove {key} from docrag.toml. docrag converts with docmill and writes and " \
+                   "indexes the store itself since 0.5.0" in r.stderr, r.stderr
+    assert not (tmp_path / "md/docs/v/t/v2").exists()
+    # ingest_command under [paths], where 0.4 still moved it from.
+    (tmp_path / "docrag.toml").write_text(f'[paths]\nmd_dir = {json.dumps(str(tmp_path / "md"))}\n'
+                                          'ingest_command = ["docrag-ingest"]\n')
+    r = docrag(["ls"], tmp_path, env)
+    assert r.returncode == 1 and "Remove ingest_command from" in r.stderr, r.stderr
 
-    cli.validate_config({"writer": "rust"})
-    with pytest.raises(ValueError, match="Set writer to python or rust"):
-        cli.validate_config({"writer": "java"})
 
-
-def test_writer_in_the_other_place_says_where_it_goes(tmp_path, env):
-    """`writer` above [paths] picks the program, inside [paths] allows local writes: each in the other's place gets
-    an error that points to the right one, from both programs."""
-    from docrag_ingest import cli
-
+def test_writer_in_the_wrong_place_says_where_it_goes(tmp_path, env):
+    """`writer` inside [paths] allows local writes beside other sources; above [paths] it chose 0.4's writer."""
     (tmp_path / "a.txt").write_text("# Hello\n")
     md = json.dumps(str(tmp_path / "md"))
-    for text, cfg, message in [
-        (f'allow_upload = true\n[paths]\nmd_dir = {md}\nwriter = "rust"\n',
-         {"paths": {"md_dir": "md", "writer": "rust"}}, 'put writer = "rust" above [paths]'),
-        (f"allow_upload = true\nwriter = true\n[paths]\nmd_dir = {md}\n",
-         {"writer": True, "paths": {"md_dir": "md"}}, "put writer = true in [paths]"),
+    for text, message in [
+        (f'allow_upload = true\n[paths]\nmd_dir = {md}\nwriter = "rust"\n', "Set writer in [paths] to true or false."),
+        (f"allow_upload = true\nwriter = true\n[paths]\nmd_dir = {md}\n", "put writer = true in [paths]"),
     ]:
         (tmp_path / "docrag.toml").write_text(text)
         r = docrag(["ingest", "a.txt", "--vendor", "v", "--tool", "t", "--version", "1"], tmp_path, env)
         assert r.returncode == 1 and message in r.stderr, r.stderr
-        with pytest.raises(ValueError, match=re.escape(message)):
-            cli.validate_config(cfg)
 
 
 def broken_documents() -> dict[str, tuple[dict, bool]]:
@@ -340,26 +333,32 @@ def broken_documents() -> dict[str, tuple[dict, bool]]:
     }
 
 
-def test_broken_conversions_are_refused_as_python_refuses(setup):
-    """Neither writer publishes a document docling-core refuses, and both give its reason."""
+def test_broken_conversions_are_refused_as_python_refuses(setup, golden):
+    """docrag publishes no document docling-core refuses, and gives its reason: the fixed sentence Python wrapped
+    in pydantic's field path and input where docling-core has one."""
     tmp_path, env = setup
     for name, (doc, exact) in broken_documents().items():
         files = write(tmp_path / "in", {f"{name}.html": json.dumps(doc)})
-        runs = {w: add(tmp_path, env, w, [str(files / f"{name}.html"), *ARGS, "--version", "1"]) for w in ("py", "rs")}
-        for r in runs.values():
-            assert r.returncode == 1 and f"Cannot convert {name}.html. Check the document and retry." in r.stderr, \
-                (name, r.stderr)
-        reason = {w: r.stderr.split("Check the document and retry. ", 1)[1].strip() for w, r in runs.items()}
+        rs = add(tmp_path, env, "rs", [str(files / f"{name}.html"), *ARGS, "--version", "1"])
+        assert rs.returncode == 1 and f"Cannot convert {name}.html. Check the document and retry." in rs.stderr, \
+            (name, rs.stderr)
+        reason = rs.stderr.split("Check the document and retry. ", 1)[1].strip()
+
+        def python():
+            py = add(tmp_path, env, "py", [str(files / f"{name}.html"), *ARGS, "--version", "1"])
+            assert py.returncode == 1 and f"Cannot convert {name}.html. Check the document and retry." in py.stderr
+            return py.stderr.split("Check the document and retry. ", 1)[1].strip()
+
+        py_reason = golden.check({"refused": True}, lambda: {"refused": True, "reason": python()},
+                                 normalize=lambda v: {"refused": v["refused"]})["reason"]
         if exact:
-            # Python adds pydantic's field path and input around docling-core's sentence.
-            assert reason["rs"] and reason["rs"].rstrip(".") in reason["py"], (name, reason)
-    for store in stores(tmp_path).values():
-        assert not list(store.rglob("manifest.tsv")) and not list(store.rglob("*.md*"))
+            assert reason and reason.rstrip(".") in py_reason, (name, reason, py_reason)
+    assert not list((tmp_path / "rs").rglob("manifest.tsv")) and not list((tmp_path / "rs").rglob("*.md*"))
 
 
 def test_rust_writer_refuses_what_docling_core_repairs(setup):
-    """docling-core quietly rewrites some documents as it reads them; the Rust writer refuses them with a reason
-    instead of writing different Markdown, and Python still adds them."""
+    """docling-core quietly rewrote some documents as it read them; docrag refuses them with a reason instead of
+    writing different Markdown (docmill writes none of them: every measured corpus converts)."""
     from docling_core.types.doc import DocItemLabel, DoclingDocument
 
     tmp_path, env = setup
@@ -393,12 +392,11 @@ def test_rust_writer_refuses_what_docling_core_repairs(setup):
     files = write(tmp_path / "in", {name: json.dumps(doc) for name, (doc, _) in cases.items()})
     for name, (_, message) in cases.items():
         r = add(tmp_path, env, "rs", [str(files / name), *ARGS, "--version", "1"])
-        assert r.returncode == 1 and message in r.stderr and 'writer = "python"' in r.stderr, (name, r.stderr)
-        r = add(tmp_path, env, "py", [str(files / name), *ARGS, "--version", "1"])
-        assert r.returncode == 0, (name, r.stderr)
+        assert r.returncode == 1 and message in r.stderr and "Report this document and this message" in r.stderr, \
+            (name, r.stderr)
 
 
-def test_image_links_in_code_match(setup):
+def test_image_links_in_code_match(setup, golden):
     """`![` shown in inline code or a code block, or an image Python leaves alone (a remote link, `![` that is no
     link), is stored as Python stores it, with Python's warnings (tests/test_writer_images_rust.py imports images)."""
     tmp_path, env = setup
@@ -407,25 +405,25 @@ def test_image_links_in_code_match(setup):
         "block.md": "# Block\n\n```markdown\n![one](a.png) and ![two](b.jpg \"t\")\n```\n\n    ![three](c.gif)\n",
         "remote.md": "# Remote\n\n![logo](https://example.com/logo.png) and ![root](/abs.png); press ![ to start.\n",
     })
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
     rows = {Path(row["path"]).name: row for row in json.loads(r.stdout)["results"]}
     assert rows["inline.md.zst"]["warnings"] == [
         "Left image link fig.png in inline.md unchanged because it is inside code."]
     assert len(rows["block.md.zst"]["warnings"]) == 3 and "warnings" not in rows["remote.md.zst"]
-    same_stores(tmp_path)
+    same_stores(tmp_path, golden)
 
 
-def test_text_streams_into_the_store(setup):
+def test_text_streams_into_the_store(setup, golden):
     """A text member is copied in pieces, as Python streams it: the stores match across piece boundaries (a long
     heading, characters split between pieces, invalid UTF-8), and the Rust writer's memory does not grow with it."""
     tmp_path, env = setup
     long_heading = "# " + "é" * 200_000 + "\n"
     data = (long_heading + "x" * 262_143 + "é€😀" * 70_000 + "\n").encode() + b"bad \xe2\x82 bytes\n# Last\n"
     docs = write(tmp_path / "docs", {"long.md": data, "notes.txt": b"\xff" + ("ü" * 300_000).encode()})
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
-    same_stores(tmp_path)
+    same_stores(tmp_path, golden)
     if os.name == "nt":
         return
     big = tmp_path / "big" / "big.txt"
@@ -436,7 +434,7 @@ def test_text_streams_into_the_store(setup):
     probe = ("import resource, subprocess, sys; subprocess.run(sys.argv[1:], check=True, stdout=subprocess.DEVNULL); "
              "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)")
     from conftest import RUST
-    out = subprocess.run([sys.executable, "-c", probe, str(RUST), "writer-add", str(big), *ARGS, "--version", "3",
+    out = subprocess.run([sys.executable, "-c", probe, str(RUST), "add", str(big), *ARGS, "--version", "3",
                           "--md", str(tmp_path / "rs/md"), "--raw", str(tmp_path / "rs/raw"), "--archive",
                           str(tmp_path / "rs/archive"), "--no-index"], cwd=tmp_path, env=env, capture_output=True,
                          text=True)
@@ -477,7 +475,7 @@ def tar_bytes(members: dict[str, bytes], kind: str) -> bytes:
     return zstandard.ZstdCompressor(write_checksum=True).compress(raw)
 
 
-def test_archives_match(setup):
+def test_archives_match(setup, golden):
     """Archives unpack into the batch as cli.py `_collect` does: members under the archive's folder, figures and
     unsupported files skipped, `--name` placing a single archive, and both writers refusing the same broken ones."""
     tmp_path, env = setup
@@ -490,19 +488,19 @@ def test_archives_match(setup):
         "sub/more.tar.zst": tar_bytes({"z.txt": b"zst member\n"}, "zst"),
         "plain.txt": b"beside the archives\n",
     })
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
     paths = {x["path"] for x in json.loads(r.stdout)["results"]}
     assert {"docs/acme/widget/v1/intro.md.zst", "docs/acme/widget/v1/ref/api.txt.zst",
             "docs/acme/widget/v1/sub/a.md.zst", "docs/acme/widget/v1/sub/b/c.csv.zst",
             "docs/acme/widget/v1/sub/z.txt.zst", "docs/acme/widget/v1/plain.txt.zst"} == paths
-    same_stores(tmp_path)
+    same_stores(tmp_path, golden)
     # Rerun: already in the store. A single archive placed with --name, and two archives in one batch.
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert {x["status"] for x in json.loads(r.stdout)["results"]} == {"already_ingested"}
-    both(tmp_path, env, str(docs / "manual.zip"), *ARGS, "--version", "2", "--name", "deep/m.zip")
-    both(tmp_path, env, str(docs / "manual.zip"), str(docs / "sub/notes.tar.gz"), *ARGS, "--version", "3")
-    store = same_stores(tmp_path)
+    both(tmp_path, env, golden, str(docs / "manual.zip"), *ARGS, "--version", "2", "--name", "deep/m.zip")
+    both(tmp_path, env, golden, str(docs / "manual.zip"), str(docs / "sub/notes.tar.gz"), *ARGS, "--version", "3")
+    store = same_stores(tmp_path, golden)
     assert "md/docs/acme/widget/v2/deep/intro.md.zst" in store
     # Broken, clashing and oversized archives fail the same way, before anything is published.
     bad = write(tmp_path / "bad", {
@@ -512,12 +510,12 @@ def test_archives_match(setup):
         "slip.zip": zip_bytes({"../escape.txt": b"x\n"}),
     })
     for args in ([str(bad / "broken.zip")], [str(bad / "clash")], [str(bad / "slip.zip")]):
-        r = both(tmp_path, env, *args, *ARGS, "--version", "4")
+        r = both(tmp_path, env, golden, *args, *ARGS, "--version", "4")
         assert r.returncode == 1 and "error:" in r.stderr, r.stderr
-    write_cfg(tmp_path, extra='converter = "docmill"\nmax_archive_files = 2', ingest_command=None)
-    r = both(tmp_path, env, str(docs / "manual.zip"), *ARGS, "--version", "5")
+    write_cfg(tmp_path, extra="max_archive_files = 2")
+    r = both(tmp_path, env, golden, str(docs / "manual.zip"), *ARGS, "--version", "5")
     assert r.returncode == 1 and "(limits: 2 entries, 64 GB)" in r.stderr, r.stderr
-    store = same_stores(tmp_path)
+    store = same_stores(tmp_path, golden)
     assert not any("/v4/" in k or "/v5/" in k for k in store)
 
 
@@ -536,50 +534,28 @@ def no_leftovers(root: Path) -> bool:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
-def test_a_signal_during_the_index_refresh_is_reported(tmp_path, env):
-    """As docrag-ingest, whose signal raises KeyboardInterrupt inside the refresh: the documents stay stored, the
-    refresh (`docrag-ingest index` here) is stopped, no results are printed and the add exits 1 with the message."""
-    import time
-
-    indexer = tmp_path / "fake-index.py"
-    indexer.write_text(f"#!{sys.executable}\nimport os, signal, sys, time\nfrom pathlib import Path\n"
-                       "Path(os.environ['TMPDIR'], 'docmill.pid').write_text(str(os.getpid()))\n"
-                       "os.kill(os.getppid(), signal.SIGTERM)\ntime.sleep(60)\n")
-    indexer.chmod(0o700)
-    cfg = write_cfg(tmp_path, md=tmp_path / "store/md", search=True, ingest_command=[str(indexer)],
-                    extra='writer = "rust"\nindexer = "python"')
-    docs = write(tmp_path / "in", {"a.txt": "text\n"})
-    start = time.monotonic()
-    r = docrag(["writer-add", str(docs), *ARGS, "--version", "1"], cfg, env)
-    assert time.monotonic() - start < 30 and docmill_gone(env)
-    assert r.returncode == 1 and r.stdout == "", r.stdout + r.stderr
-    assert "Add interrupted. Rerun the command to skip published files." in r.stderr.splitlines()
-    assert (tmp_path / "store/md/docs/acme/widget/v1/a.txt.zst").is_file()
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
 @pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT"])
-def test_a_signal_stops_the_add_as_python_does(setup, signal_name):
+def test_a_signal_stops_the_add_as_python_does(setup, golden, signal_name):
     """A signal during a conversion kills docmill, discards that document, keeps the ones published before it and
     reports them, then exits 1 with Python's message; a rerun skips what is stored."""
     import time
 
     tmp_path, env = setup
     src = write(tmp_path / "src", {**{f"{i}.md": f"# Doc {i}\n" for i in range(3)}, "stop.html": f"signal {signal_name}\n"})
-    runs = {}
-    for w in ("py", "rs"):
+
+    def run(w):
         start = time.monotonic()
-        runs[w] = add(tmp_path, env, w, [str(src), *ARGS, "--version", "1"])
+        r = add(tmp_path, env, w, [str(src), *ARGS, "--version", "1"])
         assert time.monotonic() - start < 30 and docmill_gone(env), w
         assert no_leftovers(tmp_path / w), w
-    py, rs = runs["py"], runs["rs"]
-    assert (py.returncode, py.stdout) == (rs.returncode, rs.stdout) and rs.returncode == 1
-    assert len(json.loads(rs.stdout)["results"]) == 3
-    message = "Add interrupted. Published 3 of 4 files. Rerunning the same command skips files already in the store."
-    assert message in py.stderr.splitlines() and message in rs.stderr.splitlines(), (py.stderr, rs.stderr)
-    same_stores(tmp_path)
+        message = "Add interrupted. Published 3 of 4 files. Rerunning the same command skips files already in the store."
+        return {"code": r.returncode, "stdout": r.stdout, "message": message in r.stderr.splitlines()}
+
+    rs = golden.check(run("rs"), lambda: run("py"))
+    assert rs["code"] == 1 and rs["message"] and len(json.loads(rs["stdout"])["results"]) == 3
+    same_stores(tmp_path, golden)
     (src / "stop.html").unlink()
-    r = both(tmp_path, env, str(src), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(src), *ARGS, "--version", "1")
     assert [x["status"] for x in json.loads(r.stdout)["results"]] == ["already_ingested"] * 3
 
 
@@ -618,7 +594,7 @@ def test_a_signal_waits_for_the_publication_in_progress(setup):
     src = write(tmp_path / "src", {f"{i:03}.txt": f"text {i}\n" for i in range(300)})
     store = tmp_path / "rs"
     roots = ["--md", str(store / "md"), "--raw", str(store / "raw"), "--archive", str(store / "archive"), "--no-index"]
-    run = subprocess.Popen([str(RUST), "writer-add", str(src), *ARGS, "--version", "1", *roots], cwd=tmp_path, env=env,
+    run = subprocess.Popen([str(RUST), "add", str(src), *ARGS, "--version", "1", *roots], cwd=tmp_path, env=env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     output = {}
     reader = threading.Thread(target=lambda: output.update(zip(("out", "err"), run.communicate())))

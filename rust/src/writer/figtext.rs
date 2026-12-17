@@ -359,8 +359,8 @@ mod ffi {
     impl Pdfium {
         pub fn get() -> Result<&'static Pdfium, String> {
             Err("This static Linux build of docrag cannot read the text a PDF prints inside its figures (it cannot \
-                 load pdfium), so it cannot add a PDF that keeps a figure. Use the linux-x86_64-glibc bundle, or add \
-                 this PDF with writer = \"python\" in docrag.toml."
+                 load pdfium), so it cannot add a PDF that keeps a figure. Add it with the linux-x86_64-glibc bundle \
+                 or a build from source."
                 .into())
         }
 

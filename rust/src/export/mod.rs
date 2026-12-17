@@ -116,7 +116,7 @@ fn picture_png(pic: &V, number: usize) -> Result<Option<(Vec<u8>, u32, u32)>, St
     let Some(uri) = pic["image"]["uri"].as_str() else {
         return Ok(None);
     };
-    let fail = |why: &str| format!("Picture {number} has {why}. Export this document with exporter = \"python\".");
+    let fail = |why: &str| format!("Picture {number} has {why}. Report this document and this message to the docrag maintainers.");
     let encoded = uri.strip_prefix("data:").and_then(|u| u.split_once(',')).map(|(_, data)| data);
     let encoded = encoded.ok_or_else(|| fail("an image that is not embedded in the JSON"))?;
     let png = base64::engine::general_purpose::STANDARD
@@ -200,8 +200,8 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
             if pic["prov"].as_array().is_some_and(|p| !p.is_empty())
                 && doc["pages"][page.to_string()]["image"]["uri"].is_string()
             {
-                return Err(format!("Picture {number} has no image of its own, only its page does. Export this \
-                                    document with exporter = \"python\"."));
+                return Err(format!("Picture {number} has no image of its own, only its page does. Report this \
+                                    document and this message to the docrag maintainers."));
             }
             blocks.push((page, String::new()));
             continue;

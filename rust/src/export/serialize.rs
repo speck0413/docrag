@@ -403,8 +403,8 @@ const META_FIELDS: [&str; 10] =
 /// docling-core `MarkdownMetaSerializer.serialize` without `mark_meta`: each field's text, blank lines between.
 fn meta_text(me: &str, meta: &V) -> Result<String, String> {
     let cannot = |k: &str| {
-        format!("Item {me} has meta field {k}, which the Rust exporter cannot write yet. Export this document with \
-                 exporter = \"python\".")
+        format!("Item {me} has meta field {k}, which docrag cannot write yet. Report this document \
+                 and this message to the docrag maintainers.")
     };
     let Some(map) = meta.as_object() else { return Ok(String::new()) };
     let custom = map.keys().map(String::as_str).filter(|k| !META_FIELDS.contains(k));
@@ -470,8 +470,8 @@ fn meta_text(me: &str, meta: &V) -> Result<String, String> {
     }
     // Python writes custom fields in the order the JSON gives them, which the parsed document no longer holds.
     if custom_parts > 1 {
-        return Err(format!("Item {me} has more than one custom meta field, which the Rust exporter cannot write in \
-                            order yet. Export this document with exporter = \"python\"."));
+        return Err(format!("Item {me} has more than one custom meta field, which docrag cannot write in order \
+                            yet. Report this document and this message to the docrag maintainers."));
     }
     Ok(parts.join("\n\n"))
 }
@@ -563,8 +563,8 @@ impl<'a> Writer<'a> {
         if in_list || inline || group && self.paged
             || matches!(string(&n["label"]), "list" | "ordered_list" | "inline")
         {
-            return self.fail(format!("Item {me} has meta where docling-core writes it in a way the Rust exporter \
-                                      does not copy yet. Export this document with exporter = \"python\"."));
+            return self.fail(format!("Item {me} has meta where docling-core writes it in a way docrag does not \
+                                      copy yet. Report this document and this message to the docrag maintainers."));
         }
         out.emit(sep, &text, page);
     }
