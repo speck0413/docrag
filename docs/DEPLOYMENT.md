@@ -700,7 +700,7 @@ turns on one store. `docrag ingest --from-github` publishes through it too. `doc
 through the hidden, experimental `docrag writer-sync-onedrive` and `docrag writer-sync-sharepoint`, which take the
 same arguments and publish in the same process. It
 converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling, figure captions, Markdown that links images, and any PDF that keeps a figure (96 px or more),
+yet: Docling, figure captions, and any PDF that keeps a figure (96 px or more),
 whether or not the figure holds text, because the Python writer reads the words a PDF prints inside each figure
 with pdfium's text layer. With `search = true` it refreshes each touched version folder's index after the add:
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by

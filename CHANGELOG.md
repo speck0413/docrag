@@ -34,8 +34,8 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling, captions, Markdown with image links and PDFs that keep any figure are refused
-  with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
+  docmill conversions only; Docling, captions and PDFs that keep any figure are refused with a plain message.
+  It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and `docrag ingest --from-github` publishes through it in process.
   `docrag-ingest onedrive` and `sharepoint` keep the Python writer; their Rust ports are the hidden, experimental
   `docrag writer-sync-onedrive` and `writer-sync-sharepoint`.
@@ -59,6 +59,12 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Rust writer fixes:** a text, Markdown or CSV file streams into the store instead of being read whole; only the
   last 64 KiB of docmill's error output is kept; and an image link inside inline code or a code block is left
   alone with Python's warning instead of refusing the file.
+- **The Rust writer imports Markdown with its linked images** (folders, archives, `--from-github`) as Python
+  does: the same links imported, figures renamed, Markdown rewritten, warnings, refusals and `--replace` rules,
+  and the same figure files byte for byte. It decodes PNG, JPEG (baseline, progressive, arithmetic, lossless),
+  GIF, BMP and WebP as Pillow does and writes Pillow's PNG with the same zlib (`tests/test_writer_images_rust.py`).
+  Known limits: a damaged WebP whose bitstream libwebp still decodes can come out with different pixels, and a
+  Python whose Pillow uses another zlib build (some Linux distributions' zlib-ng) writes different PNG bytes.
 - **TAR metadata is bounded** in both writers: a GNU long name or PAX header over 1 MiB, more than 32 of them
   before one member, or global PAX data over 1 MiB in all is refused before it is read into memory.
 
