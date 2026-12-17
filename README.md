@@ -56,6 +56,10 @@ Download the bundle for your platform from the GitHub release. It contains the `
 - **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search
   locally, but it can search through a docrag server.
 - **Windows** (`.zip`).
+- **Without Python** (each platform, `-no-python` in the name; experimental in 0.5.0): the same bundle minus
+  the wheel, for a store written by the Rust writer in `docrag` with docmill. On Linux, `install.sh --no-python
+  --docmill PATH` sets it up; see [deployment](docs/DEPLOYMENT.md#without-python-the-rust-writer-experimental).
+  The steps below for machines that add documents are then not needed.
 
 Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 `sha256sum --check --ignore-missing SHA256SUMS` on Linux and confirm the bundle says `OK`.

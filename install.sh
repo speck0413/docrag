@@ -8,21 +8,23 @@
 # Options: --reader-only (no Python writer: read-only server), --docmill PATH (convert with your docmill
 #          executable; installs the writer without Docling or torch), --allow-upload (accept uploads from
 #          clients; off by default), --host ADDR (default 127.0.0.1), --port N (default 8321),
-#          --service user|system (default user).
+#          --service user|system (default user), --no-python (the Rust writer in docrag itself: no Python, uv
+#          or pip; converts with docmill, from --docmill PATH or the bundle; experimental in 0.5.0).
 # Run it again from a newer bundle to upgrade, with the service and writers stopped. It reuses the choices
 # above and keeps env.sh, start.sh and docrag.toml as you edited them.
 set -euo pipefail
 umask 027  # documents can be private: nothing here is world-readable
 args=("$@")
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-check=0 reader_only='' host='' port='' service='' folder='' docmill='' upload=''
+check=0 reader_only='' rust='' host='' port='' service='' folder='' docmill='' upload=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --reader-only) reader_only=1 ;;
+    --no-python) rust=1 ;;
     --allow-upload) upload=true ;;
     --docmill) [ $# -ge 2 ] || fail "Pass the docmill executable after --docmill, for example --docmill /opt/docmill/docmill."; docmill=$2; shift ;;
     --host) [ $# -ge 2 ] || fail "Pass an address after --host, for example --host 0.0.0.0."; host=$2; shift ;;
@@ -63,7 +65,7 @@ fi
 # the lock and before this version's own checks, so nothing this run refuses can leave the old programs out.
 up="$folder/.upgrade"
 venv="$folder/venv"
-programs="docrag libonnxruntime.so.1 docrag-ingest"
+programs="docrag libonnxruntime.so.1 docrag-ingest docmill"
 restore() {  # put back the previous programs exactly as they were; safe to repeat
   for name in $programs; do
     if [ "$up/prev/$name" -ef "$folder/bin/$name" ]; then rm -f "$up/prev/$name"  # never replaced
@@ -109,13 +111,16 @@ if [ -f "$state" ]; then
   case "$was_mode:$was_upload:$was_service" in
     full:true:user|full:true:system|full:false:user|full:false:system|reader:false:user|reader:false:system) ;;
     docmill:true:user|docmill:true:system|docmill:false:user|docmill:false:system) ;;
+    rust:true:user|rust:true:system|rust:false:user|rust:false:system) ;;
     *) fail "$state is damaged (mode=$was_mode, upload=$was_upload, service=$was_service). Restore it or install into a new folder." ;;
   esac
-  [ "$was_mode" != docmill ] || [ -n "${was_docmill:-}" ] || fail "$state is damaged (docmill mode without a docmill path). Restore it or install into a new folder."
+  case "$was_mode" in docmill|rust) [ -n "${was_docmill:-}" ] || fail "$state is damaged ($was_mode mode without a docmill path). Restore it or install into a new folder." ;; esac
   differs() {  # option name, value given, value recorded, how to change it
     [ -z "$2" ] || [ "$2" = "$3" ] || fail "$folder was installed with $1 ${3:-unset}. ${4:-Edit start.sh or docrag.toml to change it, or install into a new folder.}"
   }
   given_mode=; [ "$reader_only" != 1 ] || given_mode=reader; [ -z "$docmill" ] || given_mode=docmill
+  # --no-python names the Rust writer; on a Rust install, --docmill alone only moves docmill.
+  if [ "$rust" = 1 ] || { [ "$was_mode" = rust ] && [ -n "$docmill" ] && [ "$reader_only" != 1 ]; }; then given_mode=rust; fi
   [ -z "$docmill" ] || docmill=$(realpath -m -- "$docmill")
   differs "mode" "$given_mode" "${was_mode:-}"
   differs "--host" "$host" "${was_host:-}"; differs "--port" "$port" "${was_port:-}"
@@ -124,12 +129,13 @@ if [ -f "$state" ]; then
   docmill_moved=; [ -z "$docmill" ] || [ "$docmill" = "${was_docmill:-}" ] || docmill_moved=1
   differs "--allow-upload" "$upload" "${was_upload:-}"
   reader_only=0; [ "${was_mode:-}" != reader ] || reader_only=1
+  rust=0; [ "${was_mode:-}" != rust ] || rust=1
   host=${was_host:-127.0.0.1} port=${was_port:-8321} service=${was_service:-user}
   docmill=${docmill:-${was_docmill:-}} upload=${was_upload:-false}
 elif [ -e "$folder" ] && { [ ! -d "$folder" ] || foreign_files "$folder"; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
-reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
+reader_only=${reader_only:-0} rust=${rust:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
 refuse_if_busy() {  # an upgrade (or settling one) needs nothing of this install running
   [ -e "$folder/bin/docrag" ] || [ -e "$up" ] || return 0
   if [ ! -d "${DOCRAG_SYSTEMD_RUN:-/run/systemd/system}" ]; then active=inactive  # not booted with systemd (a container): no service runs
@@ -167,6 +173,7 @@ case "$host" in ''|*[!A-Za-z0-9.:-]*) fail "--host must be an address such as 12
 case "$port" in ''|*[!0-9]*) fail "--port must be a number from 1024 to 65535, not '$port'." ;; esac
 [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "--port must be from 1024 to 65535 so no root is needed, not $port."
 case "$service" in user|system) ;; *) fail "--service must be user or system, not '$service'." ;; esac
+[ "$rust" = 0 ] || [ "$reader_only" = 0 ] || fail "--no-python installs the Rust writer and --reader-only no writer at all (neither needs Python); leave out one of them."
 if [ -n "$docmill" ]; then
   [ "$reader_only" = 0 ] || fail "--docmill is for the writer; leave out --reader-only."
   docmill=$(realpath -m -- "$docmill")
@@ -181,10 +188,19 @@ bundle=$(cd "$(dirname "$0")" && pwd)
 version=$("$bundle/docrag" --version 2>&1) && [ "${version%% *}" = docrag ] \
   || fail "The bundled docrag doesn't run on this machine: ${version:-no output}. Check that you have the right bundle."
 version=${version#docrag }
+# The Rust writer converts with docmill: the operator's (--docmill) or, when the bundle carries one, the bundle's,
+# installed as bin/docmill with the other programs.
+bundled_docmill=0
+if [ "$rust" = 1 ] && { [ -z "$docmill" ] || [ "$docmill" = "$folder/bin/docmill" ]; }; then
+  [ -f "$bundle/docmill" ] && [ -x "$bundle/docmill" ] \
+    || fail "--no-python converts with docmill, and this bundle has none. Pass your docmill executable with --docmill PATH."
+  docmill=$folder/bin/docmill bundled_docmill=1
+fi
+[ "$rust" = 0 ] || mode=rust
 wheel=
-if [ "$reader_only" = 0 ]; then
+if [ "$reader_only" = 0 ] && [ "$rust" = 0 ]; then
   for found in "$bundle"/python/docrag_ingest-*.whl; do [ ! -f "$found" ] || { wheel=$found; break; }; done
-  [ -n "$wheel" ] || fail "The bundle has no Python wheel in $bundle/python. Extract the whole bundle and retry."
+  [ -n "$wheel" ] || fail "The bundle has no Python wheel in $bundle/python. Extract the whole bundle and retry, or pass --no-python to install the Rust writer instead."
 fi
 me=$(id -un) group=$(id -gn)
 glibc_bundle=0; [ -f "$bundle/libonnxruntime.so.1" ] && glibc_bundle=1
@@ -207,7 +223,7 @@ if [ "$glibc_bundle" = 1 ]; then
 fi
 
 python=
-if [ "$reader_only" = 0 ]; then
+if [ "$reader_only" = 0 ] && [ "$rust" = 0 ]; then
   for candidate in python3.12 python3.13 python3.11 python3; do
     command -v "$candidate" >/dev/null 2>&1 || continue
     case "$(command -v "$candidate")" in "$folder"/*)
@@ -252,7 +268,7 @@ else
   need "Write access to $folder for $me." "sudo install -d -o $me -g $group -m 0750 $folder"
 fi
 avail_kb=$(df -Pk "$probe" | awk 'NR==2 {print $4}')
-want_gb=$(( reader_only ? 1 : 8 ))
+want_gb=$(( reader_only || rust ? 1 : 8 ))
 if [ "${avail_kb:-0}" -lt $(( want_gb * 1024 * 1024 )) ]; then
   notes+=("Only $(( ${avail_kb:-0} / 1024 / 1024 )) GB is free at $probe. Allow ${want_gb} GB for the programs and models, plus room for your documents.")
 fi
@@ -337,7 +353,10 @@ case "$host" in 127.0.0.1|localhost|::1) ;; *)
 esac
 required_it=${#it[@]}  # the sudoers rule and the firewall are wanted, but the server can run without them
 it+=(${sudoers[@]+"${sudoers[@]}"} ${firewall[@]+"${firewall[@]}"})
-if [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
+if [ "$rust" = 1 ]; then
+  notes+=("The Rust writer (no Python) is experimental in 0.5.0, and it refuses, with a plain message, what it cannot convert yet; see \"Experimental Rust exporter\" in share/docs/DEPLOYMENT.md.")
+  [ "$glibc_bundle" = 0 ] || notes+=("With search = true, the first index build downloads the small search model from huggingface.co. Behind a proxy, set HTTPS_PROXY in env.sh.")
+elif [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 400 MB from pypi.org and files.pythonhosted.org. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
 elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 3 GB from pypi.org, files.pythonhosted.org and download.pytorch.org, and the first conversion downloads models from huggingface.co. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
@@ -345,13 +364,16 @@ fi
 if [ -n "$docmill" ]; then
   notes+=("docmill is for evaluation: it has not yet passed the benchmark against Docling, and re-converting a store with Docling later can move citations.")
 fi
-if [ -n "$docmill" ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^converter = "docmill"' "$folder/docrag.toml"; then
+if [ "$rust" = 1 ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^writer = "rust"' "$folder/docrag.toml"; then
+  notes+=("Your docrag.toml is kept as it is. For the Rust writer, set writer = \"rust\", exporter = \"rust\", indexer = \"rust\", converter = \"docmill\" and docmill_binary = \"$docmill\" in it, above [paths].")
+elif [ -n "$docmill" ] && [ -f "$folder/docrag.toml" ] && ! grep -q '^converter = "docmill"' "$folder/docrag.toml"; then
   notes+=("Your docrag.toml is kept as it is. To convert with docmill, set converter = \"docmill\" and docmill_binary = \"$docmill\" in it, above [paths].")
 fi
 
 report() {
   printf '\ndocrag %s for %s, as %s in %s\n' "$version" \
-    "$([ "$reader_only" = 1 ] && echo 'reading only' || { [ -n "$docmill" ] && echo 'reading and writing with docmill' || echo 'reading and writing'; })" "$me" "$folder"
+    "$(case "$mode" in reader) echo 'reading only' ;; rust) echo 'reading and writing with docmill, without Python' ;;
+       docmill) echo 'reading and writing with docmill' ;; *) echo 'reading and writing' ;; esac)" "$me" "$folder"
   if [ ${#missing[@]} -eq 0 ]; then
     printf '\nNothing is missing.\n'
   else
@@ -372,7 +394,7 @@ if [ "$check" = 1 ]; then
   # Exit 0 only when nothing is missing and IT has nothing left to do; --check never goes on to install.
   [ ${#missing[@]} -eq 0 ] && [ "$required_it" -eq 0 ] && exit 0 || exit 1
 fi
-if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ -z "$python" ]; }; then
+if [ "$writable" = 0 ] || { [ "$reader_only" = 0 ] && [ "$rust" = 0 ] && [ -z "$python" ]; }; then
   report
   printf '\nNothing was installed yet. Send the commands above to IT, then run this again, with the same options:\n  %s %s\n' "$0" "${args[*]}"
   exit 1
@@ -439,11 +461,15 @@ cd "$folder"
 exec "$folder/bin/docrag" serve --host $host --port $port
 EOF
 
-ingest=; [ "$reader_only" = 1 ] || ingest="ingest_command = [\"$folder/bin/docrag-ingest\"]"
+ingest=; [ "$reader_only" = 1 ] || [ "$rust" = 1 ] || ingest="ingest_command = [\"$folder/bin/docrag-ingest\"]"
+[ "$rust" = 0 ] || ingest="writer = \"rust\"              # bin/docrag writes the store itself: no Python
+exporter = \"rust\"
+indexer = \"rust\""
 [ -z "$docmill" ] || ingest="$ingest
 converter = \"docmill\"
 docmill_binary = \"$docmill\""
 if [ "$glibc_bundle" = 0 ]; then search_line="search = false               # this build has no local search; the linux-x86_64-glibc bundle has it"
+elif [ "$rust" = 1 ]; then search_line="search = false               # true once you have built an index: bin/docrag index-build --md store/md"
 elif [ "$reader_only" = 1 ]; then search_line="search = false               # true once the writer's host has built an index (docrag-ingest index)"
 else search_line="search = false               # true once you have built an index: bin/docrag-ingest index"; fi
 keep "$folder/docrag.toml" 0640 <<EOF
@@ -479,6 +505,11 @@ if [ "$glibc_bundle" = 1 ]; then
   cp "$bundle/libonnxruntime.so.1" "$up/new/libonnxruntime.so.1"
   chmod 0644 "$up/new/libonnxruntime.so.1"
   [ "$(sha256sum < "$bundle/libonnxruntime.so.1")" = "$(sha256sum < "$up/new/libonnxruntime.so.1")" ]
+fi
+if [ "$bundled_docmill" = 1 ]; then
+  cp "$bundle/docmill" "$up/new/docmill"
+  chmod 0755 "$up/new/docmill"
+  [ "$(sha256sum < "$bundle/docmill")" = "$(sha256sum < "$up/new/docmill")" ]
 fi
 [ "$("$up/new/docrag" --version 2>&1)" = "docrag $version" ]  # the staged reader runs
 if [ "$(cat "$state")" != "$record" ]; then ln -f "$state" "$up/prev/record"; write_record; fi  # the link keeps the old record whole
@@ -559,10 +590,16 @@ rm -rf "$folder/.upgrade.done" "$folder/tmp/requirements.txt"
 # (a first install that stopped early) from one whose disk is not mounted. It prints the command instead.
 store_problem=''
 init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag-ingest' --config '$folder/docrag.toml' init"
+init=("$folder/bin/docrag-ingest" init)
+if [ "$rust" = 1 ]; then  # the Rust writer's init, with the paths docrag.toml was written with
+  init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag' writer-store init --md '$folder/store/md' --raw '$folder/store/raw' --archive '$folder/store/archive'"
+  init=("$folder/bin/docrag" writer-store init)
+fi
 if [ "$reader_only" = 0 ] && [ -z "$state_seen" ]; then
-  if ! out=$(env -u DOCRAG_CONFIG "$folder/bin/docrag-ingest" init --md "$folder/store/md" --raw "$folder/store/raw" \
+  if ! out=$(env -u DOCRAG_CONFIG "${init[@]}" --md "$folder/store/md" --raw "$folder/store/raw" \
       --archive "$folder/store/archive" 2>&1 >/dev/null); then
-    store_problem="Creating the store in $folder/store failed: ${out##*$'\n'} Fix that, then run: $init_cmd"
+    out=${out##*$'\n'}
+    store_problem="Creating the store in $folder/store failed: ${out#docrag error: } Fix that, then run: $init_cmd"
   fi
 elif [ "$reader_only" = 0 ] && [ ! -e "$folder/store/md/.docrag-owner" ] && grep -q '^md_dir = "store/md"' "$folder/docrag.toml"; then
   store_problem="$folder/store/md holds no docrag store. If the store's disk isn't mounted, mount it and run install.sh again. Only if this is a new store (a first install that stopped early, or a 0.4.1 install with no documents yet), create it with: $init_cmd"
@@ -593,7 +630,11 @@ echo "Next:"
 [ -z "$store_problem" ] || echo "  - $store_problem"
 if [ "$reader_only" = 0 ] && [ -e "$folder/store/md/.docrag-owner" ] && [ -z "$(ls "$folder/store/md" 2>/dev/null)" ]; then
   echo "  - Add documents (the service also starts on the empty store):"
-  echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
+  if [ "$rust" = 1 ]; then
+    echo "     (. $folder/env.sh && docrag writer-add manual.pdf --vendor acme --tool widget --version 1)"
+  else
+    echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
+  fi
 elif [ "$reader_only" = 1 ]; then
   echo "  - Point md_dir, raw_dir and archive_dir in $folder/docrag.toml at the store a writer keeps elsewhere."
   echo "    If that store is on another mount, make the service wait for it with a drop-in, which upgrades keep:

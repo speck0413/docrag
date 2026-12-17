@@ -18,6 +18,14 @@ default writer and the store format is unchanged; everything below is opt-in.
   under the item instead of flush left, at any depth (a block directly in a nested list too); and a table inside
   a table cell is flattened to its cells' text.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
+- **Installs without Python, off by default.** Every platform also ships a `-no-python` bundle (no wheel, no
+  `constraints.txt`), and `install.sh --no-python --docmill PATH` installs a server whose writer is the Rust
+  writer in `docrag`: no Python, uv or pip, the store created with `docrag writer-store init`, and `docrag.toml`
+  with `writer`, `exporter` and `indexer` set to `"rust"` and `converter = "docmill"`. Service, permissions,
+  `--check`, `IT-REQUEST.txt` and all-or-nothing upgrades are as for the Python writer. A bundle that carries a
+  `docmill` beside `docrag` installs it as `bin/docmill`. Release CI smoke-tests each one (add, grep, search
+  where the build has it, serve) and on Linux installs, serves, adds and upgrades it with every Python, pip and
+  uv on `PATH` replaced by a stand-in that fails.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
   the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full
