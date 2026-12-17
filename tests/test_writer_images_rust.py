@@ -192,16 +192,16 @@ def test_reimports_replacements_and_missing_images_match(setup):
     assert json.loads(r.stdout)["results"][0]["status"] == "already_ingested"
     run(str(docs), "--reconvert")
     # The Markdown alone, changed, would lose published figures.
-    (docs / "guide.md").write_text("# G\n![a](a.png) ![b](b.jpg)\nMore.\n")
+    (docs / "guide.md").write_bytes(b"# G\n![a](a.png) ![b](b.jpg)\nMore.\n")
     run(str(docs / "guide.md"), code=1, says="Cannot import guide.md over a document with figures")
     run(str(docs / "guide.md"), "--replace", code=1, says="over a document with figures")
-    (docs / "guide.md").write_text("# G\n![a](a.png) ![b](b.jpg)\n")
+    (docs / "guide.md").write_bytes(b"# G\n![a](a.png) ![b](b.jpg)\n")
     (docs / "a.png").write_bytes(images["png_L.png"])
     run(str(docs), code=3, says="would change its published figure fig_001.png")
     run(str(docs), "--replace")
     assert any("archive/" in k and "_assets/markdown-images-" in k for k in exact_tree(tmp_path / "rs"))
     # Text first, figures later: the import completes the document.
-    (docs / "other.md").write_text("# O\n![a](a.png)\n")
+    (docs / "other.md").write_bytes(b"# O\n![a](a.png)\n")
     (docs / "a.png").rename(tmp_path / "a.png")
     (docs / "b.jpg").unlink()
     run(str(docs / "other.md"))

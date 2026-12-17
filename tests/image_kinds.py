@@ -195,6 +195,7 @@ def kinds() -> dict[str, bytes]:
     out["png_icc.png"] = _save(_gradient("RGB"), "PNG", icc_profile=b"profile bytes " * 20)
     out["png_large.png"] = _save(_photo((700, 300)), "PNG")
     out["png_wide.png"] = _save(_photo((20000, 3)), "PNG")
+    out["png_large_photo.png"] = _save(_photo((900, 700)), "PNG")
     frames = [_gradient("RGBA", (30, 20)), _photo((30, 20)).convert("RGBA")]
     b = io.BytesIO()
     frames[0].save(b, "PNG", save_all=True, append_images=frames[1:], duration=100)
@@ -229,6 +230,7 @@ def kinds() -> dict[str, bytes]:
     out["jpeg_optimized.jpg"] = _save(photo, "JPEG", optimize=True)
     out["jpeg_restart.jpg"] = _save(photo, "JPEG", restart_marker_blocks=3)
     out["jpeg_large.jpg"] = _save(_photo((900, 700)), "JPEG", quality=95, progressive=True)
+    out["jpeg_large_baseline.jpg"] = _save(_photo((900, 700)), "JPEG", quality=95)
     progressive = _save(_photo((80, 64)), "JPEG", progressive=True, quality=80)
     scans = _jpeg_scans(progressive)
     for k in (1, 2, 3, 5):
