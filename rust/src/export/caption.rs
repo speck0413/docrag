@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 /// The prompt Python reads from `prompts/figure_caption.txt`, the same file.
-const PROMPT: &str = include_str!("../../../src/docrag_ingest/prompts/figure_caption.txt");
+const PROMPT: &str = include_str!("../../prompts/figure_caption.txt");
 /// `OpenAI(timeout=120.0)`: httpx's connect, read and write timeouts.
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// The openai client's `DEFAULT_MAX_RETRIES`, `INITIAL_RETRY_DELAY`, `MAX_RETRY_DELAY` and `MAX_RETRY_AFTER_DELAY`.
