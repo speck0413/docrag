@@ -26,8 +26,13 @@ def run(tmp_path, env, writer, args):
 
 def same(tmp_path, env, args, code=0):
     runs = {w: run(tmp_path, env, w, args) for w in ("py", "rs")}
-    outs = [r.stdout.replace(str((tmp_path / w).resolve()), "STORE").replace(str(tmp_path / w), "STORE")
-            for w, r in runs.items()]
+    def masked(text, w):
+        for path in (str((tmp_path / w).resolve()), str(tmp_path / w)):
+            # JSON escapes the backslashes of a Windows path.
+            text = text.replace(json.dumps(path)[1:-1], "STORE").replace(path, "STORE")
+        return text
+
+    outs = [masked(r.stdout, w) for w, r in runs.items()]
     assert [r.returncode for r in runs.values()] == [code, code], [r.stderr for r in runs.values()]
     assert outs[0] == outs[1], [r.stderr for r in runs.values()]
     return outs[0]
@@ -40,7 +45,7 @@ def test_writer_commands_answer_as_docrag_ingest(setup):
     for w in ("py", "rs"):
         (tmp_path / w).mkdir()
     out = same(tmp_path, env, ["init"])
-    assert json.loads(out) == {"store": "STORE/md"} and out.startswith('{\n  "store"')
+    assert json.loads(out) == {"store": os.path.join("STORE", "md")} and out.startswith('{\n  "store"')
     assert same(tmp_path, env, ["init"]) == out  # an existing store is confirmed
     docs = write(tmp_path / "docs", {"a.html": "A\ntext\n", "b.txt": "# B\n", "c.md": "# C\n"})
     same(tmp_path, env, ["add", str(docs), *ARGS, "--version", "1", "--no-index"])
