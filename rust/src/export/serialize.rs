@@ -71,10 +71,34 @@ fn link(s: &str) -> String {
             None => u.into(),
         };
     }
-    // `PurePosixPath`: empty and "." parts dropped, exactly two leading slashes kept, nothing at all is ".".
+    native_path(s)
+}
+/// docling-core keeps any other hyperlink as a native `Path` and writes `as_posix()`: `PurePosixPath` here, with
+/// empty and "." parts dropped, exactly two leading slashes kept, and nothing at all as ".".
+#[cfg(not(windows))]
+fn native_path(s: &str) -> String {
     let lead = if s.starts_with("//") && !s.starts_with("///") { "//" } else if s.starts_with('/') { "/" } else { "" };
     let body = s.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/");
     if lead.is_empty() && body.is_empty() { ".".into() } else { format!("{lead}{body}") }
+}
+/// On Windows, `PureWindowsPath`: `\` separates too, a drive letter (`C:`) or UNC share (`//host/share`, which
+/// always has a root) leads, empty and "." parts are dropped, and nothing at all is ".".
+#[cfg(windows)]
+fn native_path(s: &str) -> String {
+    let s = s.replace('\\', "/");
+    let b = s.as_bytes();
+    let (drive, rest) = if s.starts_with("//") && b.get(2).is_some_and(|&c| c != b'/') {
+        let server = s[2..].find('/').map_or(s.len(), |i| i + 2);
+        let share = s.get(server + 1..).and_then(|t| t.find('/')).map_or(s.len(), |i| i + server + 1);
+        (&s[..share], &s[share..])
+    } else if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        (&s[..2], &s[2..])
+    } else {
+        ("", s.as_str())
+    };
+    let root = if rest.starts_with('/') || (drive.starts_with("//") && drive[2..].contains('/')) { "/" } else { "" };
+    let body = rest.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/");
+    if drive.is_empty() && root.is_empty() && body.is_empty() { ".".into() } else { format!("{drive}{root}{body}") }
 }
 fn safe(url: &str) -> bool {
     let s = url.trim().replace(['\n', '\r', '\t'], "").to_ascii_lowercase();
