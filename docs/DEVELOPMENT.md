@@ -32,7 +32,7 @@ finishes or recovers. See [store recovery](STORE_FORMAT.md#upgrade-from-030-and-
 
 ## Build and test
 ```bash
-uv sync --extra dev --extra search
+uv sync --extra dev --extra search --extra captions
 cargo build --release
 uv run pytest tests -q
 ```

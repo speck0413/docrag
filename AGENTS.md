@@ -98,7 +98,7 @@ them with citations back to the original page. They also get figures as PNGs, ve
 
 ## Build, test, release
 ```bash
-uv sync --extra dev --extra search && cargo build --release && uv run pytest tests -q
+uv sync --extra dev --extra search --extra captions && cargo build --release && uv run pytest tests -q
 ```
 - **Releases:** push a tag `vX.Y.Z`. CI tests, then publishes one bundle per platform:
   - Contents: binary, Python wheel, docs, plugin, example config, license. Smoke-test extracted bundles and publish `SHA256SUMS`.

@@ -199,7 +199,7 @@ Set `search = true` and install the wheel with the search extra.
 ## Tests
 
 ```bash
-uv sync --extra dev --extra search && cargo build --release && uv run pytest tests
+uv sync --extra dev --extra search --extra captions && cargo build --release && uv run pytest tests
 ```
 
 The suite is hermetic:
