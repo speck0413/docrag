@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from conftest import docrag, png_bytes, write_cfg
+from handoff_helpers import fake_docmill, index, manifest_paths, put
 
 W = "docs/acme/widget"
 COMMANDS = [
@@ -273,14 +274,12 @@ def test_compact_mcp_guidance(corpus, env):
 
 def test_shipped_config_and_missing(tmp_path, env):
     from conftest import REPO, ingest
-    from docrag_ingest import cli
     for cmd in (["ls"], ["sources"], ["grep", "x"]):
         r = docrag(cmd, tmp_path, env)
         assert r.returncode and str(tmp_path / "docrag.toml") in r.stderr
     config = tmp_path / "example.toml"
     config.write_text((REPO / "docrag.toml").read_text().replace("= false", "= true").replace("# max_", "max_"))
     e = dict(env, DOCRAG_CONFIG=str(config))
-    assert cli._load_config(config)["search"]
     (tmp_path / "a.md").write_text("example")
     args = ["a.md", "--vendor", "v", "--tool", "t", "--version", "1"]
     assert docrag(["ingest", *args], tmp_path, e).returncode == 0
@@ -291,20 +290,16 @@ def test_shipped_config_and_missing(tmp_path, env):
                  '[[sources]]\nname="s"\n[[sources]]\nname="s"'):
         config.write_text(text)
         assert docrag(["ls"], tmp_path, e).returncode
-        with pytest.raises(ValueError):
-            cli._load_config(config)
+        assert ingest(["index"], tmp_path, e).returncode
 
 
 def test_federated_different_conversions_of_identical_bytes(tmp_path, env):
-    from docrag_ingest import store
-
-    opts = store.IngestOpts("docs", "v", "t", "1")
+    fake_docmill(tmp_path / "docmill", env)
     sources = []
     for name in ("east", "west"):
         root = tmp_path / name
         sources.append(f'[[sources]]\nname="{name}"\nmd_dir={json.dumps(str(root / "md"))}')
-        row = store.ingest_file(root / "md", root / "raw", "a.pdf", b"identical", opts,
-                                lambda *_: (f"shared\nmarker {name}", "test"))
+        row = put(root / "md", "a.html", b"identical", dict(env, FAKE_DOCMILL_TEXT=f"shared\nmarker {name}"))
     config = write_cfg(tmp_path, extra="\n".join(sources))
     path = row["path"]
     found = docrag(["find", "a.md"], config, env).stdout
@@ -313,8 +308,8 @@ def test_federated_different_conversions_of_identical_bytes(tmp_path, env):
         assert "Ambiguous" in docrag(args, config, env).stdout
     grep = docrag(["grep", "marker"], config, env).stdout
     assert "2 matches in 2 files" in grep
-    for name in ("east", "west"):
-        assert f"{name}::{path}:2:marker {name}" in grep
+    for name in ("east", "west"):  # line 1 the heading, line 2 blank
+        assert f"{name}::{path}:3:marker {name}" in grep
         assert "marker " + name in docrag(["read", name + "::" + path], config, env).stdout
 
 
@@ -354,12 +349,11 @@ def test_missing_store_and_actionable_hints(tmp_path, env):
 
 
 def test_duplicate_chunk_cannot_outvote_best_hit(tmp_path, env):
-    from docrag_ingest import search, store
     md = tmp_path / "md"
     for name, text in [("w", b"# W\nI2C address other words"), ("x", b"# W\nI2C address other words"),
                        ("best", b"# I2C address")]:
-        store.ingest_file(md, tmp_path / "raw", name + ".md", text, store.IngestOpts("docs", "v", "t", "1"))
-    search.index_store(md)
+        put(md, name + ".md", text, env)
+    index(md, env)
     lines = docrag(["search", "I2C address"], write_cfg(tmp_path, md=md, search=True), env).stdout.splitlines()
     assert len(lines) == 4 and "best.md" in lines[1]
     assert "w.md" in lines[2] and "x.md" in lines[3]
@@ -399,11 +393,9 @@ def test_busy_server_is_not_a_missing_document(tmp_path, env):
 
 def test_cached_health_invalidates_on_publication(tmp_path, env, serve):
     import os
-    from docrag_ingest import search, store
     md = tmp_path / "md"
-    opts = store.IngestOpts("docs", "v", "t", "1")
-    store.ingest_file(md, tmp_path / "raw", "x.md", b"first", opts)
-    search.index_store(md)
+    put(md, "x.md", b"first", env)
+    index(md, env)
     srv = serve(write_cfg(tmp_path, md=md, search=True))
     vectors = next(md.rglob("vectors.f32"))
     def ready():
@@ -417,9 +409,9 @@ def test_cached_health_invalidates_on_publication(tmp_path, env, serve):
         assert not ready()
         marker.unlink()
         assert ready()
-    store.ingest_file(md, tmp_path / "raw", "y.md", b"second", opts)
+    put(md, "y.md", b"second", env)
     assert not ready()
-    search.index_store(md)
+    index(md, env)
     assert ready()
     vectors.write_bytes(b"")
     assert not ready()
@@ -446,11 +438,10 @@ def test_unreachable_coverage_cli_and_mcp(tmp_path, env, partial):
 
 
 def test_identical_files_keep_citations(tmp_path, env):
-    from docrag_ingest import store, search
     md = tmp_path / "md"
     for name in ["b.md", "c.md"]:
-        store.ingest_file(md, tmp_path / "raw", name, b"shared", store.IngestOpts("docs", "v", "t", "1"))
-    search.index_store(md)
+        put(md, name, b"shared", env)
+    index(md, env)
     cfg = write_cfg(tmp_path, md=md, search=True)
     for command in (["grep", "-l", "shared"], ["find", ".md"], ["search", "shared"]):
         output = docrag(command, cfg, env).stdout
@@ -461,13 +452,11 @@ def test_warm_search_skips_superseded_text_and_checks_changes(tmp_path, env):
     import os
     import subprocess
     from conftest import RUST
-    from docrag_ingest import search, store
 
     md = tmp_path / "md"
     for v in ("1", "2"):
-        store.ingest_file(md, tmp_path / "raw", "a.md", v.encode(),
-                          store.IngestOpts("docs", "v", "t", v, compress=False))
-    search.index_store(md)
+        put(md, "a.md", v.encode(), env, version=v, compress=False)
+    index(md, env)
     old = md / "docs/v/t/v1/a.md"
     cfg = write_cfg(tmp_path, md=md, search=True)
     with subprocess.Popen([RUST, "mcp"], cwd=cfg, env=env, text=True, stdin=subprocess.PIPE,
@@ -520,7 +509,7 @@ def test_mcp_invalid_arguments(tmp_path, env):
 def test_missing_local_index(corpus, env):
     cfg = write_cfg(corpus, md=corpus / "store/md", search=True)
     result = docrag(["search", "Pitch"], cfg, env)
-    assert result.returncode == 1 and "Run docrag-ingest index" in result.stderr
+    assert result.returncode == 1 and "Run docrag index" in result.stderr
     assert "unreachable" not in result.stderr.lower()
 
 
@@ -537,10 +526,10 @@ def test_disabled_search_and_missing_index_store(tmp_path, env):
     assert "Enable search in custom.toml" in r.stderr
 
 
-def test_server_lost_store(tmp_path, serve):
+def test_server_lost_store(tmp_path, env, serve):
     md = tmp_path / "md"
     from conftest import empty_store
-    empty_store(md)
+    empty_store(md, env)
     server = serve(write_cfg(tmp_path, md=md, allow_upload=True))
     moved = md.rename(tmp_path / "away")
     for route in ("health", "ls", "sources", "find?q=x"):
@@ -555,10 +544,10 @@ def test_server_lost_store(tmp_path, serve):
 
 
 def test_legacy_global_settings_and_help(tmp_path, env):
-    from conftest import INGEST, ingest
+    from conftest import ingest
     config = tmp_path / "docrag.toml"
     (tmp_path / "md").mkdir()
-    config.write_text('[paths]\nmd_dir="md"\nraw_dir="raw"\narchive_dir="archive"\nallow_upload=true\nsearch=true\ningest_command=' + json.dumps(INGEST))
+    config.write_text('[paths]\nmd_dir="md"\nraw_dir="raw"\narchive_dir="archive"\nallow_upload=true\nsearch=true')
     for run, args in ((docrag, ["ls"]), (ingest, ["index"])):
         result = run(args, tmp_path, env)
         assert result.returncode == 0, result.stderr
@@ -575,18 +564,15 @@ def test_legacy_global_settings_and_help(tmp_path, env):
         assert "Duplicate search" in run(args, tmp_path, env).stderr
 
 
-def damaged_pair(tmp_path):
-    from docrag_ingest import store
+def damaged_pair(tmp_path, env):
     md = tmp_path / "md"
-    opts = store.IngestOpts("docs", "v", "t", "1")
-    good, bad = [store.ingest_file(md, tmp_path / "raw", name, b"needle", opts)
-                 for name in ("good.md", "sub/bad.md")]
+    good, bad = [put(md, name, b"needle", env) for name in ("good.md", "sub/bad.md")]
     (md / bad["path"]).write_bytes(b"broken")
     return write_cfg(tmp_path, md=md, extra='allow_originals=["docs/v/t"]'), good, bad
 
 
 def test_grep_partial_and_stat_diagnostic(tmp_path, env):
-    cfg, good, bad = damaged_pair(tmp_path)
+    cfg, good, bad = damaged_pair(tmp_path, env)
     result = docrag(["grep", "needle"], cfg, env)
     assert result.returncode == 0 and good["path"] in result.stdout
     assert "Warning" in result.stdout and bad["raw_path"] in result.stdout
@@ -600,7 +586,7 @@ def test_grep_partial_and_stat_diagnostic(tmp_path, env):
 
 
 def test_http_partial_grep_and_ls_errors(tmp_path, env, serve):
-    cfg, good, bad = damaged_pair(tmp_path)
+    cfg, good, bad = damaged_pair(tmp_path, env)
     srv = serve(cfg)
     remote = write_cfg(tmp_path / "client", url=srv.url)
     for pattern in ("needle", "absent"):
@@ -623,7 +609,7 @@ def test_http_partial_grep_and_ls_errors(tmp_path, env, serve):
 
 
 def test_grep_keeps_other_sources_when_one_is_corrupt(tmp_path, env):
-    cfg, good, bad = damaged_pair(tmp_path)
+    cfg, good, bad = damaged_pair(tmp_path, env)
     (cfg / "md" / good["path"]).write_bytes(b"broken")
     healthy = tmp_path / "healthy"
     healthy.mkdir()
@@ -664,14 +650,14 @@ def test_server_requires_existing_store(tmp_path, env, uploads):
     cfg = write_cfg(tmp_path, md=md, allow_upload=uploads)
     result = docrag(["serve", "--port", "0"], cfg, env)
     assert result.returncode == 1 and "md_dir" in result.stderr and "mount" in result.stderr
-    assert "docrag-ingest init" in result.stderr and not md.parent.exists()
+    assert "docrag init" in result.stderr and not md.parent.exists()
 
 
 def test_first_run_sources_and_missing_path_exit(tmp_path, env):
     md = tmp_path / "md"
     cfg = write_cfg(tmp_path, md=md)
     first = docrag(["sources"], cfg, env)
-    assert first.returncode == 1 and "run docrag-ingest init" in first.stderr and "unreachable" not in first.stderr
+    assert first.returncode == 1 and "run docrag init" in first.stderr and "unreachable" not in first.stderr
     md.mkdir()
     (md / "ok.md").write_text("ERROR: not found")
     for cmd in ("read", "stat"):
@@ -682,12 +668,9 @@ def test_first_run_sources_and_missing_path_exit(tmp_path, env):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_missing_markdown_coverage(tmp_path, env, serve, remote):
-    from docrag_ingest import search, store
     md = tmp_path / "md"
-    opts = store.IngestOpts("docs", "v", "t", "1")
-    good, bad = [store.ingest_file(md, tmp_path / "raw", name, b"needle", opts)["path"]
-                 for name in ("good.md", "sub/bad.md")]
-    search.index_store(md)
+    good, bad = [put(md, name, b"needle", env)["path"] for name in ("good.md", "sub/bad.md")]
+    index(md, env)
     cfg = write_cfg(tmp_path, md=md, search=True, extra='allow_originals=["docs/v/t"]')
     if remote:
         server = serve(cfg)
@@ -695,7 +678,7 @@ def test_missing_markdown_coverage(tmp_path, env, serve, remote):
     (md / bad).unlink()
     listing = docrag(["find", "bad.md"], cfg, env)
     assert "Missing Markdown" in listing.stdout and listing.stdout.count(bad) == 1
-    repair = listing.stdout.split("run docrag-ingest ", 1)[1].splitlines()[0]
+    repair = listing.stdout.split("run docrag ", 1)[1].splitlines()[0]
     for path in (bad, bad.removesuffix(".zst")):
         read = docrag(["read", path], cfg, env)
         assert read.returncode == 1 and repair in read.stdout
@@ -725,7 +708,7 @@ def test_server_rejects_unmarked_directory(tmp_path, env, uploads, contents):
         (md / "manual.md").write_text("ordinary folder")
     cfg = write_cfg(tmp_path, md=md, allow_upload=uploads)
     result = docrag(["serve", "--port", "0"], cfg, env)
-    assert result.returncode == 1 and "docrag-ingest init" in result.stderr and "mount" in result.stderr
+    assert result.returncode == 1 and "docrag init" in result.stderr and "mount" in result.stderr
     assert not (md / ".docrag-owner").exists()
 
 
@@ -748,10 +731,8 @@ def test_figure_and_scope(tmp_path, env):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_disjoint_listings(tmp_path, env, serve, remote):
-    from docrag_ingest import store
     for vendor in ("a", "b"):
-        base = tmp_path / vendor
-        store.ingest_file(base / "md", base / "raw", "doc.md", b"hello", store.IngestOpts("docs", vendor, "t", "1"))
+        put(tmp_path / vendor / "md", "doc.md", b"hello", env, vendor=vendor)
     first = 'md_dir="a/md"'
     if remote:
         srv = serve(write_cfg(tmp_path / "a", md=tmp_path / "a/md"))
@@ -770,7 +751,7 @@ def test_disjoint_listings(tmp_path, env, serve, remote):
 
 
 def test_unsuccessful_paths_keep_batch_results(tmp_path, env):
-    cfg, good, bad = damaged_pair(tmp_path)
+    cfg, good, bad = damaged_pair(tmp_path, env)
     for cmd, key, path in (("stat", "paths", bad["path"]), ("read", "specs", "missing.md"), ("read", "specs", bad["path"])):
         paths = [path, good["path"]]
         result = docrag([cmd, *paths], cfg, env)
@@ -791,13 +772,12 @@ def test_unsuccessful_paths_keep_batch_results(tmp_path, env):
 def test_index_and_search_warn_on_inaccessible_vendor(tmp_path, env):
     import os
     from conftest import ingest
-    from docrag_ingest import search, store
     if os.name == "nt" or os.geteuid() == 0:
         pytest.skip("Needs unprivileged POSIX directory permissions")
     md = tmp_path / "md"
     for vendor in ("good", "blocked"):
-        store.ingest_file(md, tmp_path / "raw", "x.md", b"needle", store.IngestOpts("docs", vendor, "t", "1"))
-    search.index_store(md)
+        put(md, "x.md", b"needle", env, vendor=vendor)
+    index(md, env)
     cfg = write_cfg(tmp_path, md=md, search=True)
     blocked = md / "docs/blocked"
     blocked.chmod(0)
@@ -816,18 +796,16 @@ def test_index_and_search_warn_on_inaccessible_vendor(tmp_path, env):
 def test_missing_warning_repairs_nested_source(tmp_path, env, name):
     import shlex
     from conftest import ingest
-    from docrag_ingest import store
     md, raw = tmp_path / "md", tmp_path / "custom originals"
     archive = tmp_path / "custom history"
-    with store.archive_directory(archive):
-        row = store.ingest_file(md, raw, name, b"needle", store.IngestOpts("internal", "v", "t", "1"))
+    row = put(md, name, b"needle", env, category="internal", raw=raw, archive=archive)
     cfg = write_cfg(tmp_path, extra='allow_originals=["internal/v/t"]\n[paths]\nmd_dir="md"\nraw_dir="custom originals"\narchive_dir="custom history"')
     (md / row["path"]).unlink()
     warning = docrag(["find", "file name"], cfg, env).stdout
     assert "--name" in warning and "--replace" not in warning and str(raw) in warning
     read = docrag(["read", row["path"]], cfg, env)
     assert read.returncode == 1
-    command = read.stdout.split("run docrag-ingest ", 1)[1].splitlines()[0]
+    command = read.stdout.split("run docrag ", 1)[1].splitlines()[0]
     assert command in warning
     args = shlex.split(command)
     options = dict(arg.split("=", 1) for arg in args[2:] if "=" in arg)
@@ -835,16 +813,12 @@ def test_missing_warning_repairs_nested_source(tmp_path, env, name):
                        "--version": "v1", "--md": str(md), "--raw": str(raw), "--archive": str(archive)}
     repaired = ingest(args, tmp_path / "tmp", env)
     assert repaired.returncode == 0, repaired.stderr
-    assert (md / row["path"]).exists() and list(store.load_all_manifests(md)) == [row["path"]]
+    assert (md / row["path"]).exists() and manifest_paths(md) == [row["path"]]
 
 
 def test_read_prefers_available_copy_over_repair(tmp_path, env):
-    from docrag_ingest import store
-
     for name in ("broken", "healthy"):
-        root = tmp_path / name
-        row = store.ingest_file(root / "md", root / "raw", "file.md", b"needle",
-                                store.IngestOpts("docs", "v", "t", "1", compress=False))
+        row = put(tmp_path / name / "md", "file.md", b"needle", env, compress=False)
     path = row["path"]
     (tmp_path / "broken/md" / path).unlink()
     cfg = write_cfg(tmp_path, extra='''allow_originals=["docs/v/t"]
@@ -857,9 +831,9 @@ md_dir="healthy/md"''')
     read = docrag(["read", path], cfg, env)
     assert read.returncode == 0 and "healthy::" in read.stdout and "needle" in read.stdout
     missing = docrag(["read", "broken::" + path + ".zst"], cfg, env)
-    assert missing.returncode == 1 and "docrag-ingest add" in missing.stdout and "--no-compress" in missing.stdout
+    assert missing.returncode == 1 and "docrag add" in missing.stdout and "--no-compress" in missing.stdout
     unknown = docrag(["read", path + ".unknown.md"], cfg, env)
-    assert "Run docrag find" in unknown.stdout and "docrag-ingest add" not in unknown.stdout
+    assert "Run docrag find" in unknown.stdout and "docrag add" not in unknown.stdout
 
 
 def test_implicit_remote_failure_names_server_url(tmp_path, env):
@@ -911,9 +885,8 @@ def test_server_rejects_truncated_png(corpus, both, env):
 
 
 def test_filtered_search_parity_and_image_alias(corpus, env, serve):
-    from docrag_ingest import search
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     local = write_cfg(corpus / "local", md=md, search=True)
     server = serve(write_cfg(corpus / "server", md=md, search=True))
     remote = write_cfg(corpus / "remote", url=server.url)
@@ -930,15 +903,13 @@ def test_warm_manifest_and_mapping_refresh(tmp_path, env):
     import os
     import subprocess
     from conftest import RUST
-    from docrag_ingest import search, store
 
     md = tmp_path / "md"
     cfg = write_cfg(tmp_path, md=md, search=True)
-    opts = store.IngestOpts("docs", "v", "t", "1", replace=True)
 
     def publish(text):
-        store.ingest_file(md, tmp_path / "raw", "x.md", text, opts)
-        search.index_store(md)
+        put(md, "x.md", text, env, replace=True)
+        index(md, env)
 
     publish(b"# first")
     with subprocess.Popen([RUST, "mcp"], cwd=cfg, env=env, text=True, stdin=subprocess.PIPE,
@@ -968,11 +939,8 @@ def test_warm_manifest_and_mapping_refresh(tmp_path, env):
 
 
 def test_federated_filter_union(tmp_path, env):
-    from docrag_ingest import store
     for vendor in ("one", "two"):
-        folder = tmp_path / vendor
-        store.ingest_file(folder / "md", folder / "raw", "hello.md", b"hello",
-                          store.IngestOpts("docs", vendor, "t", "1"))
+        put(tmp_path / vendor / "md", "hello.md", b"hello", env, vendor=vendor)
     cfg = write_cfg(tmp_path, extra='[[sources]]\nname="a"\nmd_dir="one/md"\n[[sources]]\nname="b"\nmd_dir="two/md"')
     r = docrag(["grep", "hello", "/docs/one,/docs/two"], cfg, env)
     assert "a::docs/one" in r.stdout and "b::docs/two" in r.stdout
@@ -988,10 +956,9 @@ def scope_call(name, **args):
 
 
 def test_default_and_supplemental_scope(corpus, env):
-    from docrag_ingest import search
 
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     config = write_cfg(corpus, search=True, extra='''
 warn_unscoped_docs=2
 [[sources]]
@@ -1079,10 +1046,9 @@ def check_scope_interfaces(c, env, warn):
 
 
 def test_scope_warning_local(corpus, env):
-    from docrag_ingest import search
 
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     for threshold in (3, 4, 5, 0):
         c = write_cfg(corpus, md=md, search=True, extra=f"warn_unscoped_docs={threshold}")
         check_scope_interfaces(c, env, threshold == 3)
@@ -1092,10 +1058,9 @@ def test_scope_warning_local(corpus, env):
 
 
 def test_scope_warning_http_and_remote(corpus, env, serve):
-    from docrag_ingest import search
 
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     setting = "warn_unscoped_docs=3"
     server = write_cfg(corpus / "srv", md=md, search=True, extra=setting)
     with (server / "docrag.toml").open("a") as out:
@@ -1141,10 +1106,9 @@ def test_custom_category_server_upload(corpus, env, serve):
 
 
 def test_scoped_discovery_and_mcp_selection(corpus, env):
-    from docrag_ingest import search
 
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     (md / "internal/acme/policy/v1.0/.docrag-index/meta.json").write_bytes(b"invalid")
     cfg = write_cfg(corpus, search=True, extra='''
 [[sources]]
@@ -1269,8 +1233,7 @@ def test_explicit_writer_destination(tmp_path, env):
 def test_deployment_defaults(corpus, env):
     import tomllib
     from conftest import REPO
-    from docrag_ingest import search
-    search.index_store(corpus / "store/md")
+    index(corpus / "store/md", env)
     example = (REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8").split("## Configure categories")[1]
     config = tomllib.loads(example.split("```toml\n")[1].split("```")[0])
     notes = next(src for src in config["sources"] if src["name"] == "notes")
@@ -1287,9 +1250,8 @@ def test_deployment_defaults(corpus, env):
 
 
 def test_document_paths_and_root_aliases(corpus, env):
-    from docrag_ingest import search
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     cfg = write_cfg(corpus, md=md, search=True, extra="warn_unscoped_docs=1")
     doc = f"/{W}/v2.0/ds.md"
     for name, args, params in SCOPE_COMMANDS:
@@ -1312,8 +1274,7 @@ def test_document_paths_and_root_aliases(corpus, env):
 
 
 def test_supplemental_only_index(corpus, env):
-    from docrag_ingest import search
-    search.index_store(corpus / "store/md")
+    index(corpus / "store/md", env)
     (corpus / "empty").mkdir()
     cfg = write_cfg(corpus, search=True, extra='''[[sources]]
 name="main"
@@ -1350,10 +1311,9 @@ supplemental=true''')
 
 
 def test_wildcard_documents_and_scoped_counts(corpus, env):
-    from docrag_ingest import search
 
     md = corpus / "store/md"
-    search.index_store(md)
+    index(md, env)
     cfg = write_cfg(corpus, md=md, search=True, extra="warn_unscoped_docs=1")
     wildcard = f"/{W}/v1.0/*"
     listing = docrag(["ls", wildcard], cfg, env)
@@ -1500,13 +1460,9 @@ def test_remote_with_local_sources_requires_explicit_writer(tmp_path, env, mode)
 
 
 def test_health_cache_separates_siblings(tmp_path, env, serve):
-    from docrag_ingest import search, store
-
     md = tmp_path / "md"
-    opts = store.IngestOpts("docs", "v", "t", "1")
-    good, bad = [store.ingest_file(md, tmp_path / "raw", name, b"ok", opts)["path"]
-                 for name in ("good.md", "bad.md")]
-    search.index_store(md)
+    good, bad = [put(md, name, b"ok", env)["path"] for name in ("good.md", "bad.md")]
+    index(md, env)
     (md / bad).write_bytes(b"broken")
     srv = serve(write_cfg(tmp_path, md=md, search=True))
     for path, expected in ((good, True), (bad, False), (good, True)):
@@ -1620,7 +1576,7 @@ def test_federated_partial_recovery(corpus, env, serve, remote):
     bad.mkdir()
     if remote:
         from conftest import empty_store
-        empty_store(bad)
+        empty_store(bad, env)
         srv = serve(write_cfg(corpus / "server", md=bad))
         endpoint = f'type="remote"\nurl="{srv.url}"'
     else:
@@ -1660,13 +1616,11 @@ def test_ingest_repeated_config(tmp_path, env, args):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_federated_range_resolves_identity_first(tmp_path, env, serve, remote):
-    from docrag_ingest import store
-
     sources = []
     for name, data in (("short", b"one"), ("long", b"one\ntwo")):
         root = tmp_path / name
         md = root / "md"
-        row = store.ingest_file(md, root / "raw", "x.md", data, store.IngestOpts("docs", "v", "t", "1"))
+        row = put(md, "x.md", data, env)
         endpoint = f'md_dir={json.dumps(str(md))}'
         if remote:
             server = serve(write_cfg(root, md=md))
@@ -1741,9 +1695,8 @@ def test_grep_e_makes_every_positional_a_path(corpus, env):
 
 
 def test_missing_sources_warn_once_across_queries_and_citations(corpus, env):
-    from docrag_ingest import search
 
-    search.index_store(corpus / "store/md")
+    index(corpus / "store/md", env)
     cfg = write_cfg(corpus, search=True, extra='''[[sources]]
 name="offline"
 md_dir="gone"
@@ -1771,14 +1724,13 @@ md_dir="store/md"''')
     assert mcp(cfg, env, scope_call("image", images=[image]))[0]["result"]["isError"]
 
 
-def original_fixture(tmp_path):
+def original_fixture(tmp_path, env):
     from conftest import REPO
-    from docrag_ingest import store
     md = tmp_path / "md"
-    opts = store.IngestOpts("docs", "acme", "widget", "1")
+    fake_docmill(tmp_path / "docmill", env)
     pdf = (REPO / "tests/fixtures/stations.pdf").read_bytes()
-    store.ingest_file(md, tmp_path / "raw", "map.pdf", pdf, opts, convert=lambda *_: ("map", "test"))
-    store.ingest_file(md, tmp_path / "raw", "a.txt", b"original", opts)
+    put(md, "map.pdf", pdf, dict(env, FAKE_DOCMILL_TEXT="map"), vendor="acme", tool="widget")
+    put(md, "a.txt", b"original", env, vendor="acme", tool="widget")
     return write_cfg(tmp_path / "local", md=md, extra=f'allow_originals=["{W}"]')
 
 
@@ -1786,16 +1738,14 @@ def test_original_policy_limits(tmp_path, env):
     import base64
     import io
     from PIL import Image
-    from docrag_ingest import store
-    local = original_fixture(tmp_path)
+    local = original_fixture(tmp_path, env)
     path = f"{W}/v1/map.md"
     for rule in ("", "internal/acme/widget", "docs/other/widget", "docs/acme/other"):
         cfg = write_cfg(tmp_path / "denied", md=tmp_path / "md", extra=f'allow_originals=["{rule}"]' if rule else "")
         assert "raw_path" not in docrag(["stat", path], cfg, env).stdout
         errors = [docrag(["original", x, "--out", "no"], cfg, env).stderr for x in (path, path + "missing")]
         assert errors[0] == errors[1] and "unavailable" in errors[0] and not (cfg / "no").exists()
-    store.ingest_file(tmp_path / "md", tmp_path / "raw", "large.txt", b"a" * (2**20+1),
-                      store.IngestOpts("docs", "acme", "widget", "1"))
+    put(tmp_path / "md", "large.txt", b"a" * (2**20+1), env, vendor="acme", tool="widget")
     page, zero, far, blob, large = [v["result"] for v in mcp(local, env,
         *(scope_call("original", path=path, page=i) for i in (1, 0, 999)),
         *(scope_call("original", path=f"{W}/v1/{name}.txt") for name in ("a", "large")))]
@@ -1806,7 +1756,7 @@ def test_original_policy_limits(tmp_path, env):
 
 
 def test_original_parity(tmp_path, env, serve):
-    local = original_fixture(tmp_path)
+    local = original_fixture(tmp_path, env)
     srv = serve(local)
     remote = write_cfg(tmp_path / "remote", url=srv.url)
     for n, spec in enumerate((["map.md", "--page", "1"], ["a.txt"], ["map.md", "--page", "999"])):
@@ -1835,7 +1785,7 @@ def test_grep_preview_and_source_pages(tmp_path, env):
 
 
 def test_denied_original_diagnostics(tmp_path, env):
-    original_fixture(tmp_path)
+    original_fixture(tmp_path, env)
     cfg = write_cfg(tmp_path / "private", md=tmp_path / "md")
     path = f"{W}/v1/map.md.zst"
     for missing in (False, True):
@@ -1859,11 +1809,9 @@ def test_preview_diversity(tmp_path, env):
 
 
 def test_original_federation_and_integrity(tmp_path, env):
-    from docrag_ingest import store
     for name in ("one", "two"):
         root = tmp_path / name
-        row = store.ingest_file(root / "md", root / "raw", "a.md", name.encode(),
-                                store.IngestOpts("docs", "acme", "widget", "1"))
+        row = put(root / "md", "a.md", name.encode(), env, vendor="acme", tool="widget")
     cfg = write_cfg(tmp_path, extra=f'''allow_originals=["{W}"]
 [[sources]]
 name="one"
@@ -1910,20 +1858,18 @@ def test_scoped_batch_shares_preview_budget(tmp_path, env):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_federated_linked_images(tmp_path, env, serve, remote):
-    from docrag_ingest import store
-    from docrag_ingest import search
-    from docrag_ingest.ingest import ingest_path
+    from conftest import add
 
     sources = []
     for color, name in enumerate(("east", "west")):
         root = tmp_path / name
-        root.mkdir()
-        doc = root / "note.md"
-        doc.write_bytes(b"![plot](plot.png)")
-        (root / "plot.png").write_bytes(png_bytes(color))
-        row = ingest_path(root / "md", root / "raw", doc.name, doc, store.IngestOpts("docs", "v", "t", "1"),
-                          image_root=root, warnings=[])
-        search.index_store(root / "md")
+        (root / "src").mkdir(parents=True)  # a folder: the Markdown with the figure it links
+        (root / "src/note.md").write_bytes(b"![plot](plot.png)")
+        (root / "src/plot.png").write_bytes(png_bytes(color))
+        r = add(root, [root / "src"], root, env, vendor="v", tool="t", version="1", extra=["--no-index"])
+        assert r.returncode == 0, r.stderr
+        row, = json.loads(r.stdout)["results"]
+        index(root / "md", env)
         endpoint = f'md_dir={json.dumps(str(root / "md"))}'
         if remote:
             server = serve(write_cfg(root, md=root / "md", search=True))
@@ -1960,11 +1906,10 @@ def test_server_marketplace_template_fills_in_to_a_working_plugin(tmp_path: Path
     import subprocess
 
     from conftest import RUST
-    from docrag_ingest import store
 
-    md, raw = tmp_path / "server/md", tmp_path / "server/raw"
-    store.ingest_file(md, raw, "a.md", b"WIDGETFACT\n", store.IngestOpts("docs", "acme", "widget", "1", compress=False))
-    store.ingest_file(md, raw, "b.md", b"OTHERFACT\n", store.IngestOpts("docs", "other", "thing", "1", compress=False))
+    md = tmp_path / "server/md"
+    put(md, "a.md", b"WIDGETFACT\n", env, vendor="acme", tool="widget", compress=False)
+    put(md, "b.md", b"OTHERFACT\n", env, vendor="other", tool="thing", compress=False)
     srv = serve(write_cfg(tmp_path / "server", md=md))
 
     template = Path(__file__).resolve().parents[1] / "templates/server-marketplace"

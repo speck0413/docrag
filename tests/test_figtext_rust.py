@@ -1,5 +1,6 @@
-"""The Rust writer reads the words a PDF prints inside each figure as the Python writer does (`ingest._figure_text`,
-pypdfium2): the same pdfium library, so the same words, order and whitespace, and a byte-identical store.
+"""docrag reads the words a PDF prints inside each figure as docrag 0.4's Python writer did (`ingest._figure_text`,
+pypdfium2): the same pdfium library, so the same words, order and whitespace, and a byte-identical store (the
+Python writer's stores are kept as goldens).
 
 The PDFs are made here: a raster figure on each page with text drawn over it and beside it. The fake docmill
 (`test_writer_publish_rust.FAKE`) reads the figure locations from a `%fake-pictures` comment in the PDF; the real
@@ -18,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PDFIUM, RUST
-from test_writer_publish_rust import ARGS, add, both, same_stores, setup, write  # noqa: F401 (setup is a fixture)
+from test_writer_publish_rust import ARGS, add, both, portable, same_stores, setup, tree, write  # noqa: F401 (setup is a fixture)
 
 
 def static_build() -> bool:
@@ -86,12 +87,12 @@ def markdown(path: Path) -> str:
 
 
 @pytest.mark.skipif(STATIC, reason="the static build refuses; see test_static_build_refuses_plainly")
-def test_figure_text_matches_python(setup):
+def test_figure_text_matches_python(setup, golden):
     tmp_path, env = setup
     docs = write(tmp_path / "docs", {"board.pdf": figure_pdf(), "sub/second.pdf": figure_pdf(PAGES[::-1])})
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
-    same_stores(tmp_path)
+    same_stores(tmp_path, golden)
     md, = (tmp_path / "rs").rglob("board.md*")
     text = markdown(md).split("\n")
     lines = [line for line in text if line.startswith("> [text in figure")]
@@ -101,18 +102,18 @@ def test_figure_text_matches_python(setup):
 
 
 @pytest.mark.skipif(STATIC, reason="the static build refuses; see test_static_build_refuses_plainly")
-def test_unreadable_pdfs_give_no_words_as_in_python(setup):
+def test_unreadable_pdfs_give_no_words_as_in_python(setup, golden):
     """pdfium cannot open the file (Python's pypdfium2 fails too): the figures are kept without words."""
     tmp_path, env = setup
     files = write(tmp_path / "in", {"f.pdf": "PDF with a figure\n"})
-    r = both(tmp_path, env, str(files / "f.pdf"), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(files / "f.pdf"), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
-    store = same_stores(tmp_path)
+    store = same_stores(tmp_path, golden)
     assert any(k.endswith("f_assets/fig_001.png") for k in store)
 
 
 @pytest.mark.skipif(STATIC, reason="the static build cannot load pdfium")
-def test_pdfium_beside_the_program(setup, tmp_path):
+def test_pdfium_beside_the_program(setup, golden, tmp_path):
     """Without DOCRAG_PDFIUM docrag loads the library from its own folder, as the bundles ship it; missing there,
     a PDF that keeps a figure is refused with what to do, and one without figures is still added."""
     _, env = setup
@@ -125,7 +126,7 @@ def test_pdfium_beside_the_program(setup, tmp_path):
     docs = write(tmp_path / "docs", {"board.pdf": figure_pdf()})
     roots = lambda s: ["--md", str(tmp_path / s / "md"), "--raw", str(tmp_path / s / "raw"),  # noqa: E731
                        "--archive", str(tmp_path / s / "archive"), "--no-index"]
-    run = lambda *a: subprocess.run([str(program), "writer-add", *a], cwd=tmp_path, env=env,  # noqa: E731
+    run = lambda *a: subprocess.run([str(program), "add", *a], cwd=tmp_path, env=env,  # noqa: E731
                                     capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
     r = run(str(docs / "board.pdf"), *ARGS, "--version", "1", *roots("rs"))
     assert r.returncode == 1 and "Cannot load pdfium from" in r.stderr and "DOCRAG_PDFIUM" in r.stderr, r.stderr
@@ -136,8 +137,12 @@ def test_pdfium_beside_the_program(setup, tmp_path):
     shutil.copy2(PDFIUM, bundle / PDFIUM.name)
     r = run(str(docs / "board.pdf"), *ARGS, "--version", "1", *roots("rs"))
     assert r.returncode == 0, r.stderr
-    assert add(tmp_path, env, "py", [str(docs / "board.pdf"), *ARGS, "--version", "1"]).returncode == 0
-    same_stores(tmp_path)
+
+    def python():
+        assert add(tmp_path, env, "py", [str(docs / "board.pdf"), *ARGS, "--version", "1"]).returncode == 0
+        return tree(tmp_path / "py")
+
+    golden.check(tree(tmp_path / "rs"), python, normalize=portable)
 
 
 def test_a_library_that_is_not_pdfium_is_refused(setup):
@@ -163,13 +168,13 @@ def test_static_build_refuses_plainly(setup):
 
 @pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")
 @pytest.mark.skipif(STATIC, reason="the static build refuses PDFs that keep a figure")
-def test_real_docmill_figure_text_matches(setup):
+def test_real_docmill_figure_text_matches(setup, golden):
     tmp_path, env = setup
     env["DOCRAG_DOCMILL"] = os.environ["DOCRAG_DOCMILL"]
     docs = write(tmp_path / "docs", {"board.pdf": figure_pdf()})
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
-    store = same_stores(tmp_path)
+    store = same_stores(tmp_path, golden)
     md, = (tmp_path / "rs").rglob("board.md*")
     assert "text in figure, from the PDF: " in markdown(md), store.keys()
 
@@ -183,21 +188,19 @@ def test_bundled_pdfium_is_the_one_python_uses():
 
 
 @pytest.mark.skipif(STATIC, reason="the static build refuses PDFs that keep a figure")
-@pytest.mark.skipif(__import__("importlib").util.find_spec("openai") is None,
-                    reason="install the captions extra (uv sync --extra captions)")
-def test_captions_and_figure_text_together_match_python(setup):
+def test_captions_and_figure_text_together_match_python(setup, golden):
     """A captioned PDF: each kept figure gets its machine caption and the words the PDF prints inside it, and the
-    Rust writer's store is byte-identical to the Python writer's."""
-    from test_captions import FakeModel
+    store is byte-identical to the Python writer's."""
+    from test_captions import FakeModel, runs
 
     tmp_path, env = setup
     model = FakeModel()
     try:
         docs = write(tmp_path / "docs", {"board.pdf": figure_pdf()})
-        r = both(tmp_path, env, str(docs), *ARGS, "--version", "1",
+        r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1",
                  "--caption-url", model.url, "--caption-model", "vision-7b")
         assert r.returncode == 0, r.stderr
-        store = same_stores(tmp_path)
+        store = same_stores(tmp_path, golden)
     finally:
         model.server.shutdown()
     figures = [k for k in store if k.endswith(".png")]
@@ -206,15 +209,13 @@ def test_captions_and_figure_text_together_match_python(setup):
     assert text.count("> [figure caption — vision-7b, unverified, p.") == len(figures) > 0, text
     assert "> [text in figure, from the PDF: VIN 3.3 V · GND · ± 5 % 25 °C µA]" in text
     assert "> [text in figure, from the PDF: PIN 7 TP3 · R12 4k7]" in text
-    assert len(model.requests) == 2 * len(figures)  # every figure asked once by each writer
+    assert len(model.requests) == runs(golden) * len(figures)  # every figure asked once by each writer
 
 
 @pytest.mark.skipif(STATIC, reason="the static build refuses; see test_static_build_refuses_plainly")
-@pytest.mark.skipif(__import__("importlib").util.find_spec("openai") is None,
-                    reason="install the captions extra (uv sync --extra captions)")
-def test_one_add_of_several_documents_captions_and_reads_figure_text_in_its_group(setup):
+def test_one_add_of_several_documents_captions_and_reads_figure_text_in_its_group(setup, golden):
     """Several documents in one add are published as one group (one journal, one manifest rewrite); captions and
-    figure text still go into each document, and the Rust writer's store is byte-identical to Python's."""
+    figure text still go into each document, and the store is byte-identical to the Python writer's."""
     from test_captions import FakeModel
 
     tmp_path, env = setup
@@ -222,10 +223,10 @@ def test_one_add_of_several_documents_captions_and_reads_figure_text_in_its_grou
     try:
         docs = write(tmp_path / "docs", {"board.pdf": figure_pdf(), "sub/second.pdf": figure_pdf(PAGES[::-1]),
                                          "third.pdf": figure_pdf(), "notes.txt": "plain notes\n"})
-        r = both(tmp_path, env, str(docs), *ARGS, "--version", "1",
+        r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1",
                  "--caption-url", model.url, "--caption-model", "vision-7b")
         assert r.returncode == 0, r.stderr
-        store = same_stores(tmp_path)
+        store = same_stores(tmp_path, golden)
     finally:
         model.server.shutdown()
     assert len(json.loads(r.stdout)["results"]) == 4

@@ -1,10 +1,12 @@
-"""The Rust syncs (`docrag writer-sync-onedrive`, `writer-sync-sharepoint`, `writer-import-github`) against the
-Python ones: same store rows, same state files, and either program continues what the other started.
+"""docrag's syncs (`docrag onedrive`, `docrag sharepoint`, `docrag add --from-github`): store rows, state files,
+checkpoints and reports, and the store docrag 0.4's Python writer left for the same sources (a golden).
 
 Microsoft Graph and the sign-in service are a fake on 127.0.0.1 (DOCRAG_GRAPH_URL, DOCRAG_LOGIN_URL); Git fixtures
 are temporary repositories. No network, no user config."""
 from __future__ import annotations
 
+import datetime as dt
+import hashlib
 import json
 import os
 import subprocess
@@ -16,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import RUST, docrag, ingest, write_cfg
-from docrag_ingest import sharepoint, store
+from conftest import RUST, docrag, py_ingest, write_cfg
+from core_helpers import Lock, manifests, text
 
 SECRETS = ("private1", "private2", "private3", "secret1", "secret2", "secret3")
 
@@ -126,19 +128,22 @@ def setup_store(tmp_path, env):
 
 
 def sp(cfg, env, graph, *extra):
-    r = rust(["writer-sync-sharepoint", "https://sp/Specs", "--tenant-id", "t", "--client-id", "c",
+    r = rust(["sharepoint", "https://sp/Specs", "--tenant-id", "t", "--client-id", "c",
               "--vendor", "acme", "--tool", "board", *extra], cfg, graph.env(env))
     assert not any(s in r.stdout + r.stderr for s in SECRETS), r.stderr
     return r
 
 
-def python_pull(tmp_path, graph, monkeypatch, **kw):
-    monkeypatch.setattr(sharepoint, "GRAPH", graph.base + "/graph")
-    return sharepoint.pull_from_sharepoint("https://sp/Specs", token="secret1", md_root=tmp_path / "md",
-                                           raw_root=tmp_path / "raw", category="docs", vendor="acme", tool="board", **kw)
+def version_label(mtime: float) -> str:
+    """The version of a synced file without one in its name: its modified time, UTC, to the minute."""
+    return dt.datetime.fromtimestamp(mtime, tz=dt.timezone.utc).strftime("v%Y%m%d-%H%M")
 
 
-def test_rust_sharepoint_backfill_reservations_tokens_and_delta(tmp_path, env, graph, monkeypatch):
+def graph_owners(md):
+    return json.loads((md / ".sharepoint_items.json").read_bytes())
+
+
+def test_sharepoint_backfill_reservations_tokens_and_delta(tmp_path, env, graph):
     cfg, _ = setup_store(tmp_path, env)
     r = sp(cfg, env, graph)
     assert r.returncode == 0, r.stderr
@@ -147,26 +152,22 @@ def test_rust_sharepoint_backfill_reservations_tokens_and_delta(tmp_path, env, g
         "docs/acme/board/v1.0/a.md.zst", "docs/acme/board/v1.0/sub/b.md.zst",
         "docs/acme/board/v2.0/a.md.zst", "docs/acme/board/v2.0/sub/b.md.zst"]
     md = tmp_path / "md"
-    rows = store.load_all_manifests(md)
-    assert rows["docs/acme/board/v2.0/a.md.zst"].is_latest and not rows["docs/acme/board/v1.0/a.md.zst"].is_latest
-    assert rows["docs/acme/board/v2.0/a.md.zst"].source_url == "https://sp/a.md"
-    # The same files Python keeps: reservations, checkpoint under Python's scope key, the private refresh token.
-    assert store.graph_owners(md) == {"docs\tacme\tboard\ta.md": ["d", "i1"], "docs\tacme\tboard\tsub/b.md": ["d", "i2"]}
+    rows = manifests(md)
+    assert rows["docs/acme/board/v2.0/a.md.zst"]["is_latest"] == "true"
+    assert rows["docs/acme/board/v1.0/a.md.zst"]["is_latest"] == "false"
+    assert rows["docs/acme/board/v2.0/a.md.zst"]["source_url"] == "https://sp/a.md"
+    # The files docrag 0.4 kept: reservations, checkpoint under its scope key, the private refresh token.
+    assert graph_owners(md) == {"docs\tacme\tboard\ta.md": ["d", "i1"], "docs\tacme\tboard\tsub/b.md": ["d", "i2"]}
     scope = json.dumps(["https://sp/Specs", str(md.resolve()), "docs", "acme", "board", True])
     assert json.loads((md / ".sharepoint_delta.json").read_text()) == {scope: graph.base + "/graph/drives/d/items/root/delta?token=NEXT"}
-    cache = md / f".sharepoint_tokens-{store.sha256_hex(json.dumps(['t', 'c']).encode())}"
+    cache = md / f".sharepoint_tokens-{hashlib.sha256(json.dumps(['t', 'c']).encode()).hexdigest()}"
     assert cache.read_text() == "private1"
     if os.name != "nt":
         assert cache.stat().st_mode & 0o777 == 0o600
     assert {auth for _, auth in graph.requests} == {"Bearer secret1"}
 
-    # Python continues from Rust's checkpoint: it asks for the saved delta link and finds everything published.
-    graph.requests.clear()
-    again = python_pull(tmp_path, graph, monkeypatch)
-    assert any(p.endswith("delta?token=NEXT") for p, _ in graph.requests)
-    assert not again["ingested"] and again["already_ingested"] == 4 and not again["errors"]
-
-    # Rust refreshes with the stored token and rotates it; an expired grant asks for a new sign-in.
+    # The next run asks for the saved delta link, refreshes with the stored token and rotates it, and finds
+    # everything published; an expired grant asks for a new sign-in.
     graph.requests.clear()
     r = sp(cfg, env, graph)
     assert r.returncode == 0, r.stderr
@@ -178,19 +179,7 @@ def test_rust_sharepoint_backfill_reservations_tokens_and_delta(tmp_path, env, g
     assert r.returncode == 1 and "sign in again" in r.stderr
 
 
-def test_python_checkpoint_is_continued_by_rust(tmp_path, env, graph, monkeypatch):
-    cfg, _ = setup_store(tmp_path, env)
-    first = python_pull(tmp_path, graph, monkeypatch)
-    assert len(first["ingested"]) == 4
-    graph.requests.clear()
-    r = sp(cfg, env, graph)
-    assert r.returncode == 0, r.stderr
-    assert any(p.endswith("delta?token=NEXT") for p, _ in graph.requests)
-    report = json.loads(r.stdout)
-    assert not report["ingested"] and report["already_ingested"] == 4
-
-
-def test_rust_sharepoint_failure_keeps_old_checkpoint(tmp_path, env, graph):
+def test_sharepoint_failure_keeps_old_checkpoint(tmp_path, env, graph):
     cfg, _ = setup_store(tmp_path, env)
     graph.fail_on = "i2@2.0"
     r = sp(cfg, env, graph)
@@ -206,7 +195,7 @@ def test_rust_sharepoint_failure_keeps_old_checkpoint(tmp_path, env, graph):
 
 
 @pytest.mark.parametrize("backfill", [True, False])
-def test_rust_sharepoint_without_history(tmp_path, env, graph, backfill):
+def test_sharepoint_without_history(tmp_path, env, graph, backfill):
     cfg, _ = setup_store(tmp_path, env)
     flags = [] if backfill else ["--no-backfill"]
     for i, data in enumerate((b"a", b"a", b"b", b"a")):
@@ -215,16 +204,16 @@ def test_rust_sharepoint_without_history(tmp_path, env, graph, backfill):
         assert r.returncode == 0, r.stderr
         out = json.loads(r.stdout)
         assert out["already_ingested"] == int(i == 1) and not out["conflicts"]
-    rows = store.load_all_manifests(tmp_path / "md")
+    rows = manifests(tmp_path / "md")
     assert len(rows) == 3
-    assert [r.raw_sha256 for r in rows.values() if r.is_latest] == [store.sha256_hex(b"a")]
+    assert [r["raw_sha256"] for r in rows.values() if r["is_latest"] == "true"] == [hashlib.sha256(b"a").hexdigest()]
 
 
 def onedrive(cfg, env, folder, *extra):
-    return rust(["writer-sync-onedrive", str(folder), "--vendor", "acme", "--tool", "pmic", *extra], cfg, env)
+    return rust(["onedrive", str(folder), "--vendor", "acme", "--tool", "pmic", *extra], cfg, env)
 
 
-def test_rust_onedrive_sync_and_python_continues(tmp_path, env):
+def test_onedrive_sync(tmp_path, env):
     cfg, _ = setup_store(tmp_path, env)
     sync = tmp_path / "OneDrive"
     (sync / "specs").mkdir(parents=True)
@@ -240,44 +229,27 @@ def test_rust_onedrive_sync_and_python_continues(tmp_path, env):
     assert r.returncode == 0, r.stderr
     res = json.loads(r.stdout)
     assert sorted(row["path"] for row in res["ingested"]) == sorted([
-        f"docs/acme/pmic/{sharepoint.version_label('plain doc.md', old)}/plain doc.md.zst",
+        f"docs/acme/pmic/{version_label(old)}/plain doc.md.zst",
         "docs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst"])
     assert res["waiting"] == ["fresh.md"] and res["placeholders"] == ["online_only.md"]
-    rows = store.load_all_manifests(tmp_path / "md")
-    assert {m.source_url for m in rows.values()} == {(sync / n).resolve().as_uri() for n in ("specs/pmic_v2.1.md", "plain doc.md")}
+    rows = manifests(tmp_path / "md")
+    assert {m["source_url"] for m in rows.values()} == {(sync / n).resolve().as_uri() for n in ("specs/pmic_v2.1.md", "plain doc.md")}
     again = onedrive(cfg, env, sync)
     assert json.loads(again.stdout)["unchanged"] == 2
-    # Python sees the same rows as unchanged: the same source addresses and names.
-    py = sharepoint.sync_onedrive_folder(sync, md_root=tmp_path / "md", raw_root=tmp_path / "raw", category="docs",
-                                         vendor="acme", tool="pmic")
-    assert py["unchanged"] == 2 and not py["ingested"]
     # A broken copy is repaired with the same version.
     path = tmp_path / "md" / "docs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst"
     path.write_bytes(b"broken")
     repair = json.loads(onedrive(cfg, env, sync).stdout)
     assert [row["path"] for row in repair["ingested"]] == ["docs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst"]
-    assert store.read_text_maybe_zst(path).startswith("# PMIC")
+    assert text(tmp_path / "md", "docs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst").startswith("# PMIC")
     # A changed file without a version in its name gets a new time version; a same-minute change a suffix.
     (sync / "plain doc.md").write_text("# Plain 2\n", encoding="utf-8")
     os.utime(sync / "plain doc.md", (old, old))
     changed = json.loads(onedrive(cfg, env, sync).stdout)
-    assert [row["version"] for row in changed["ingested"]] == [sharepoint.version_label("plain doc.md", old) + "-2"]
+    assert [row["version"] for row in changed["ingested"]] == [version_label(old) + "-2"]
 
 
-def test_python_onedrive_is_continued_by_rust(tmp_path, env):
-    cfg, _ = setup_store(tmp_path, env)
-    sync = tmp_path / "sync"
-    sync.mkdir()
-    (sync / "a.md").write_bytes(b"source")
-    py = sharepoint.sync_onedrive_folder(sync, md_root=tmp_path / "md", raw_root=tmp_path / "raw", category="docs",
-                                         vendor="acme", tool="pmic", debounce_minutes=0)
-    assert len(py["ingested"]) == 1
-    r = onedrive(cfg, env, sync, "--debounce-minutes", "0")
-    assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout)["unchanged"] == 1
-
-
-def test_rust_onedrive_errors(tmp_path, env):
+def test_onedrive_errors(tmp_path, env):
     cfg, _ = setup_store(tmp_path, env)
     r = onedrive(cfg, env, tmp_path / "missing")
     assert r.returncode == 1 and "Check the synced folder" in r.stderr
@@ -348,7 +320,7 @@ done
 """
 
 
-def test_rust_github_import_matches_python(tmp_path, env):
+def test_github_import(tmp_path, env):
     remote, git = git_fixture(tmp_path, env, GIT_HISTORY)
     cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md",
                     extra=f'github_base_url="{remote.parents[1].as_uri()}"\ngithub_token_env="TEST_GIT_SECRET"')
@@ -356,8 +328,8 @@ def test_rust_github_import_matches_python(tmp_path, env):
     env = dict(env, TEST_GIT_SECRET=secret)
     args = ["--from-github", "org/manual", "--vendor", "v", "--tool", "t"]
 
-    def run(*extra, python=False, code=0):
-        proc = ingest(["add", *args, *extra], cfg, env) if python else rust(["writer-import-github", *args, *extra], cfg, env)
+    def run(*extra, code=0):
+        proc = rust(["add", *args, *extra], cfg, env)
         assert secret not in proc.stdout + proc.stderr
         assert proc.returncode == code, proc.stderr
         return json.loads(proc.stdout)["results"], proc.stderr
@@ -368,9 +340,9 @@ def test_rust_github_import_matches_python(tmp_path, env):
     text = str(rows[0]["warnings"])
     assert "Skipped 2" in text and "non-portable" in text
     assert "Skipped GitHub entry docs/guide.md because its name clashes with docs/Guide.md." in text
-    # Python sees Rust's import as done, and the other way round.
-    assert {r["status"] for r in run(*tagged, python=True)[0]} == {"already_ingested"}
-    rows, _ = run("--path", "docs", "--path", "other", python=True)
+    # A rerun finds the import done; the default branch adds what changed and names what is gone upstream.
+    assert {r["status"] for r in run(*tagged)[0]} == {"already_ingested"}
+    rows, _ = run("--path", "docs", "--path", "other")
     assert len(rows) == 3 and "Removed upstream: docs/a.md" in str(rows)
     assert {r["status"] for r in run("--path", "docs", "--path", "other")[0]} == {"already_ingested"}
     sha = git("rev-parse", "HEAD")
@@ -386,7 +358,7 @@ def test_rust_github_import_matches_python(tmp_path, env):
     assert not any(secret.encode() in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
 
 
-def test_rust_github_images_and_replace(tmp_path, env):
+def test_github_images_and_replace(tmp_path, env):
     from conftest import png_bytes
     from PIL import Image
 
@@ -407,7 +379,7 @@ def test_rust_github_images_and_replace(tmp_path, env):
         (repo / "plot.png").write_bytes(png_bytes(red))
         git("add", ".")
         git("commit", "-qm", str(red))
-        args = ["writer-import-github", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
+        args = ["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
         if red == 50:  # a changed image never silently rewrites a published figure
             refused = rust(args, cfg, env)
             assert refused.returncode == 3 and "published figure fig_001.png" in refused.stderr, refused.stderr
@@ -420,7 +392,7 @@ def test_rust_github_images_and_replace(tmp_path, env):
             assert image.getpixel((0, 0))[0] == red
 
 
-def test_rust_github_import_reports_a_failed_index_refresh(tmp_path, env):
+def test_github_import_reports_a_failed_index_refresh(tmp_path, env):
     """As Python's add: the documents stay stored and the refresh failure is a warning on the folder's last row."""
     repo = tmp_path / "host/org/manual"
     repo.mkdir(parents=True)
@@ -436,8 +408,8 @@ def test_rust_github_import_reports_a_failed_index_refresh(tmp_path, env):
     subprocess.check_call(["git", "init", "-q", "-b", "main"], cwd=repo, env=clean)
     commit("a.md")
     cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md", search=True,
-                    extra=f'github_base_url="{repo.parents[1].as_uri()}"\nwriter = "rust"\nindexer = "rust"')
-    args = ["writer-import-github", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
+                    extra=f'github_base_url="{repo.parents[1].as_uri()}"')
+    args = ["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
     proc = rust(args, cfg, env)
     assert proc.returncode == 0 and "warning" not in proc.stdout, proc.stdout + proc.stderr
     index = tmp_path / "md/docs/v/t/v1/.docrag-index"
@@ -451,7 +423,7 @@ def test_rust_github_import_reports_a_failed_index_refresh(tmp_path, env):
     assert proc.returncode == 0, proc.stderr
     rows = json.loads(proc.stdout)["results"]
     assert [r["status"] for r in rows] == ["already_ingested", "ingested"]
-    assert rows[-1]["warning"].startswith("Document stored. Run docrag-ingest index to refresh search.")
+    assert rows[-1]["warning"].startswith("Document stored. Run docrag index to refresh search.")
     assert "is not a folder" in rows[-1]["warning"]
 
 
@@ -480,11 +452,11 @@ def stopped_cleanly(env, root: Path) -> bool:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signal delivery")
-def test_a_signal_stops_the_rust_syncs(tmp_path, env):
-    """SIGTERM stops a Rust sync or GitHub import at its next file as it stops an add: docmill is killed, a
+def test_a_signal_stops_the_syncs(tmp_path, env):
+    """SIGTERM stops a sync or GitHub import at its next file as it stops an add: docmill is killed, a
     publication that began finishes, temporary folders are removed, and a rerun adds the rest."""
     env = stopping_docmill(tmp_path, env)
-    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md", extra='writer = "rust"\nconverter = "docmill"')
+    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md")
     sync = tmp_path / "OneDrive"
     sync.mkdir()
     old = time.time() - 3600
@@ -511,30 +483,29 @@ def test_a_signal_stops_the_rust_syncs(tmp_path, env):
     settings = cfg / "docrag.toml"
     settings.write_text(f'github_base_url="{repo.parents[1].as_uri()}"\n' + settings.read_text())
     args = ["--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
-    for command in (["writer-import-github"], ["writer-add"]):
-        (Path(env["TMPDIR"]) / "docmill.pid").unlink()
-        r = rust([*command, *args], cfg, env)
-        assert r.returncode == 1, r.stdout + r.stderr
-        message = [line for line in r.stderr.splitlines() if line.startswith("Add interrupted. Published ")]
-        assert message and message[0].endswith(" of 3 files. Rerunning the same command skips files already in the "
-                                               "store."), r.stderr
-        assert stopped_cleanly(env, tmp_path / "md")
-        assert all(row["status"] in ("ingested", "already_ingested") for row in json.loads(r.stdout)["results"])
+    (Path(env["TMPDIR"]) / "docmill.pid").unlink()
+    r = rust(["add", *args], cfg, env)
+    assert r.returncode == 1, r.stdout + r.stderr
+    message = [line for line in r.stderr.splitlines() if line.startswith("Add interrupted. Published ")]
+    assert message and message[0].endswith(" of 3 files. Rerunning the same command skips files already in the "
+                                           "store."), r.stderr
+    assert stopped_cleanly(env, tmp_path / "md")
+    assert all(row["status"] in ("ingested", "already_ingested") for row in json.loads(r.stdout)["results"])
 
 
-def test_rust_github_limits_before_download(tmp_path, env):
+def test_github_limits_before_download(tmp_path, env):
     files = "".join(f"M 100644 inline docs/{i}.md\ndata 6\nfile{i}\n" for i in range(5))
     big = "x" * (2 << 20)
     remote, _ = git_fixture(tmp_path, env, "commit refs/heads/main\ncommitter F <f@example.invalid> 1000000000 +0000\n"
                             "data 3\none\n" + files + f"M 100644 inline big/huge.md\ndata {len(big)}\n{big}\n\ndone\n")
     cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md",
                     extra=f'github_base_url="{remote.parents[1].as_uri()}"\nmax_upload_mb=1')
-    proc = rust(["writer-import-github", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--path", "big"], cfg, env)
+    proc = rust(["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--path", "big"], cfg, env)
     assert proc.returncode == 1 and "exceeds size limits" in proc.stderr
     assert not list((tmp_path / "md").rglob("*.md.zst"))
 
 
-def test_rust_sharepoint_pathless_delta_resolves_parents_once(tmp_path, env, graph):
+def test_sharepoint_pathless_delta_resolves_parents_once(tmp_path, env, graph):
     cfg, _ = setup_store(tmp_path, env)
     graph.pathless = True
     graph.files["i3"] = ("c.md", "Shared Documents/Specs/sub")
@@ -545,77 +516,96 @@ def test_rust_sharepoint_pathless_delta_resolves_parents_once(tmp_path, env, gra
     assert sum(p.endswith("/items/f-sub") for p, _ in graph.requests) == 1
 
 
-def test_rust_sync_waits_for_the_python_writer_lock(tmp_path, env):
-    """The syncs take `md/.ingest.lock` through the Rust writer's lock: the same file and OS lock as Python's."""
+def test_a_sync_waits_for_the_writer_lock(tmp_path, env):
+    """The syncs take `md/.ingest.lock` with the OS lock every writer takes, so they wait for another writer."""
     cfg, _ = setup_store(tmp_path, env)
     sync = tmp_path / "sync"
     sync.mkdir()
     (sync / "a.md").write_bytes(b"# A\n")
-    py = sharepoint.sync_onedrive_folder(sync, md_root=tmp_path / "md", raw_root=tmp_path / "raw", category="docs",
-                                         vendor="acme", tool="pmic", debounce_minutes=0)
-    assert len(py["ingested"]) == 1
-    with store.Lock(tmp_path / "md" / ".ingest.lock"):
-        run = subprocess.Popen([str(RUST), "writer-sync-onedrive", str(sync), "--vendor", "acme", "--tool", "pmic",
+    first = onedrive(cfg, env, sync, "--debounce-minutes", "0")
+    assert first.returncode == 0 and len(json.loads(first.stdout)["ingested"]) == 1, first.stderr
+    with Lock(tmp_path / "md" / ".ingest.lock"):
+        run = subprocess.Popen([str(RUST), "onedrive", str(sync), "--vendor", "acme", "--tool", "pmic",
                                 "--debounce-minutes", "0"], cwd=cfg, env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
         time.sleep(1.5)
         assert run.poll() is None, run.communicate()
     out, err = run.communicate(timeout=120)
     assert run.returncode == 0 and json.loads(out)["unchanged"] == 1, err
-    with store.Lock(tmp_path / "md" / ".ingest.lock", wait_s=0):
+    with Lock(tmp_path / "md" / ".ingest.lock", wait_s=0):
         pass
 
 
-def test_rust_writer_syncs_match_the_python_writer(tmp_path, env, graph):
-    """writer = "rust": the syncs publish in process (ingest_command is `false`, so any hand-off to docrag-ingest
-    fails) and leave the store the Python writer leaves, byte for byte, for OneDrive, SharePoint and GitHub."""
+def test_syncs_match_the_python_writer(tmp_path, env, graph, golden):
+    """The syncs leave the store docrag 0.4's Python writer left, byte for byte, with its reports, for OneDrive,
+    SharePoint and GitHub (a golden). Only docrag's sign-in token cache is left out: the Python writer is given a
+    token here, as the fake sign-in service cannot be named to it."""
     from test_writer_publish_rust import tree
 
     remote, _ = git_fixture(tmp_path, env, GIT_HISTORY)
     base = f'github_base_url="{remote.parents[1].as_uri()}"'
-    roots = {w: tmp_path / w for w in ("py", "rs")}
-    for root in roots.values():
-        root.mkdir()  # init never creates a store's parent folder
-    cfgs = {"py": write_cfg(tmp_path / "cfg-py", md=roots["py"] / "md", extra=base),
-            "rs": write_cfg(tmp_path / "cfg-rs", md=roots["rs"] / "md", ingest_command=["false"],
-                            extra=base + '\nwriter = "rust"')}
     sync = tmp_path / "OneDrive"
     (sync / "specs").mkdir(parents=True)
     (sync / "specs" / "pmic_v2.1.md").write_text("# PMIC\nfsw 2 MHz\n", encoding="utf-8")
     (sync / "plain doc.txt").write_text("plain\n", encoding="utf-8")
-    old = time.time() - 3600
+    old = 1_700_000_000
     for name in ("specs/pmic_v2.1.md", "plain doc.txt"):
         os.utime(sync / name, (old, old))
     github = ["--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--path", "docs", "--ref", "2.0"]
 
-    def outputs(w):
-        cfg = cfgs[w]
-        got = [onedrive(cfg, env, sync), sp(cfg, env, graph)]
-        got.append(rust(["writer-import-github", *github], cfg, env))
-        # `docrag writer-add --from-github` (what `docrag ingest --from-github` runs with writer = "rust") too.
-        got.append(rust(["writer-add" if w == "rs" else "writer-import-github", *github, "--version", "again"], cfg, env))
+    def masked(data, root):
+        """Run-specific text: the store path (as JSON writes it, and twice escaped: the SharePoint delta key is a
+        JSON list kept as a JSON string), the fake Graph's port and the source folders' addresses."""
+        quoted = json.dumps(str(root))[1:-1]
+        for old_text, new_text in ((json.dumps(quoted)[1:-1], "STORE"), (quoted, "STORE"), (graph.base, "GRAPH"),
+                                   (remote.parents[1].as_uri(), "GITHUB"), (sync.resolve().as_uri(), "ONEDRIVE")):
+            data = data.replace(old_text.encode(), new_text.encode()) if isinstance(data, bytes) else \
+                data.replace(old_text, new_text)
+        return data
+
+    def store(root):
+        return {k: ("lock owner" if k.endswith(".lock") else masked(v[0], root) if isinstance(v[0], bytes) else v[0],
+                    v[1]) for k, v in tree(root).items() if not k.startswith("md/.sharepoint_tokens")}
+
+    def rust_side():
+        root = tmp_path / "rs"
+        root.mkdir()  # init never creates a store's parent folder
+        cfg = write_cfg(tmp_path / "cfg-rs", md=root / "md", extra=base)
+        got = [onedrive(cfg, env, sync), sp(cfg, env, graph), rust(["add", *github], cfg, env),
+               rust(["add", *github, "--version", "again"], cfg, env)]
         for r in got:
             assert r.returncode == 0, r.stderr
-        return [r.stdout.replace(str(roots[w]), "STORE") for r in got]
+        return {"outputs": [masked(r.stdout, root) for r in got], "store": store(root)}
 
-    assert outputs("py") == outputs("rs")
-    trees = []
-    for root in roots.values():
-        # The store path as JSON writes it, and twice escaped: the SharePoint delta key is a JSON list kept as a
-        # JSON string, so a Windows path's backslashes are doubled once more there.
-        quoted = json.dumps(str(root))[1:-1]
-        forms = [json.dumps(quoted)[1:-1].encode(), quoted.encode()]
+    def python_side():
+        from docrag_ingest import sharepoint
+        from docrag_ingest import store as py_store
 
-        def masked(data: bytes, forms=forms) -> bytes:
-            for form in forms:
-                data = data.replace(form, b"STORE")
-            return data
+        root = tmp_path / "py"
+        root.mkdir()
+        cfg = write_cfg(tmp_path / "cfg-py", md=root / "md", extra=base)
+        outputs = [py_ingest(["onedrive", str(sync), "--vendor", "acme", "--tool", "pmic"], cfg, env).stdout]
+        real = sharepoint.GRAPH
+        sharepoint.GRAPH = graph.base + "/graph"
+        try:
+            with py_store.archive_directory(root / "archive"):
+                result = sharepoint.pull_from_sharepoint(
+                    "https://sp/Specs", token="secret1", md_root=root / "md", raw_root=root / "raw", category="docs",
+                    vendor="acme", tool="board")
+        finally:
+            sharepoint.GRAPH = real
+        outputs.append(json.dumps(result, indent=2, sort_keys=True) + "\n")  # as docrag-ingest printed it
+        outputs += [py_ingest(["add", *github], cfg, env).stdout,
+                    py_ingest(["add", *github, "--version", "again"], cfg, env).stdout]
+        return {"outputs": [masked(o, root) for o in outputs], "store": store(root)}
 
-        trees.append({k: ("lock owner" if k.endswith(".lock") else
-                          masked(v[0]) if isinstance(v[0], bytes) else v[0], v[1])
-                      for k, v in tree(root).items()})
-    assert trees[0].keys() == trees[1].keys()
-    for key in trees[0]:
-        assert trees[0][key] == trees[1][key], key
-    assert any(k.endswith(".sharepoint_items.json") for k in trees[0])
-    assert any("/docs/v/t/v2.0/" in k for k in trees[0])
+    def portable(value):
+        """On Windows file modes are not POSIX ones: compare the contents."""
+        if os.name != "nt":
+            return value
+        return {"outputs": value["outputs"], "store": {k: v[0] for k, v in value["store"].items()}}
+
+    got = rust_side()
+    golden.check(got, python_side, normalize=portable)
+    assert any(k.endswith(".sharepoint_items.json") for k in got["store"])
+    assert any("/docs/v/t/v2.0/" in k for k in got["store"])

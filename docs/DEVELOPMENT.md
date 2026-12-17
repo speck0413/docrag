@@ -5,22 +5,22 @@
 ## Layout
 | path | what |
 |---|---|
-| `rust/src/` | `docrag`, read-only. `store.rs` (reads manifests and files), `engine.rs` (config, federation, commands), `search.rs` (query side), `server.rs` (HTTP), `mcp.rs`, `handoff.rs` (runs `docrag-ingest add`), `main.rs` (CLI) |
-| `src/docrag_ingest/` | `docrag-ingest`, the only writer. `store.py` (layout, manifests, versions, lock), `ingest.py` (Docling), `search.py` (index builder), `sharepoint.py`, `vision.py` (optional captions), `cli.py` |
-| `docs/STORE_FORMAT.md` | the contract between the two. Change it first, then both sides |
-| `tests/` | hermetic pytest suite that drives both programs |
+| `rust/src/` | `docrag`, the one program. Reading: `store.rs` (manifests and files), `engine.rs` (config, federation, commands), `search.rs` (query side), `server.rs` (HTTP), `mcp.rs`, `main.rs` (CLI). Writing: `writer/` (`docrag add`, `init`, `clean-stages`: conversion through docmill, publication, journals, archives), `export/` (DoclingDocument JSON to Markdown and figures), `indexer.rs` (`docrag index`), `sync/` (SharePoint, OneDrive, GitHub), `handoff.rs` (`docrag ingest` and uploads run `docrag add`) |
+| `docs/STORE_FORMAT.md` | the contract between writing and reading. Change it first |
+| `tests/` | hermetic pytest suite that drives `docrag`; `tests/goldens/` holds docrag 0.4's answers |
 | `plugin/` | Claude Code plugin: the skill and MCP config |
-| `scripts/` | benchmark runner, grader, eval fixtures |
+| `scripts/` | benchmark runner, grader, eval fixtures, `record_goldens.py` |
 
 ## Rules
-- Only Python writes the store, and Rust never imports or links Python. The only link between them is the
-  `docrag-ingest add` command:
+- `docrag ingest` and server uploads run this program's own `docrag add` as a child:
   - stdout `{"results":[...]}`.
   - Exit codes: 0 ok, 3 exists with different content, 1 error.
-- Keep `INGEST_EXTS` and `clean_rel_name` the same in `store.py` and `store.rs`.
-- Search vectors must match. Both sides load `Qdrant/bge-small-en-v1.5-onnx-Q`, and tests use
+- Keep `INGEST_EXTS` and `clean_rel_name` in one place (`store.rs`) for writing and reading.
+- Search vectors must match. Index building and queries load `Qdrant/bge-small-en-v1.5-onnx-Q`, and tests use
   `DOCRAG_EMBED_MODEL=hash`.
 - Writes happen under `md/.ingest.lock`. Conversion runs outside the lock in a staging folder and is swapped in.
+- Stores stay byte-identical with docrag 0.4's, so citations do not move. The goldens in `tests/goldens/` hold
+  the 0.4 Python writer's answers; `scripts/record_goldens.py` records them again from docrag 0.4's source.
 
 ## Reader errors
 
@@ -32,17 +32,19 @@ finishes or recovers. See [store recovery](STORE_FORMAT.md#upgrade-from-030-and-
 
 ## Build and test
 ```bash
-uv sync --extra dev --extra search --extra captions
 cargo build --release
+uv sync                 # the tests' Python only; docrag needs none
 uv run pytest tests -q
 ```
 Tests never touch your config or the network:
 - Each test gets its own store, ports and temp dir.
 - When adding a feature, add a test to the matching file:
-  - `test_contract.py`: store format.
+  - `test_contract*.py`: store format.
   - `test_handoff.py`: ingest in both modes.
   - `test_client.py`: local and remote parity, plus MCP.
-  - `test_ingest_units.py`: the Python units.
+  - `test_writer_*_rust.py`, `test_export_rust.py`, `test_index_rust.py`: writing, export and indexing, checked
+    against the goldens where docrag 0.4 answered.
+- Tests convert with a stand-in docmill. A test whose answer docrag 0.4 gave uses the `golden` fixture.
 
 Many checks in `tests/test_release*.py` verify wording or configuration. Passing
 them alone gives no evidence that a packaged binary runs. Check the extracted
@@ -66,8 +68,10 @@ uv run python scripts/bench_data.py build /elsewhere/bench-data /elsewhere/bench
 # put a snapshot's result files back into eval/ (for BENCH_REGRADE or the report)
 uv run python scripts/bench_data.py restore-results ~/bench-snapshots/docrag-bench-data-<date>.tar.zst
 ```
-- A snapshot restores the benchmarked stores byte for byte. With `--download`, the stores are reconverted with
-  this checkout's converter and the ACME fixtures come from their generators, so they are close, not identical.
+- A snapshot restores the benchmarked stores byte for byte. With `--download`, the stores are reconverted by
+  `docrag` with docmill (set `DOCRAG_DOCMILL` or put docmill on `PATH`) and the ACME fixtures come from their
+  generators, so they are close, not identical.
+- The scripts find docrag with `--docrag`, else `DOCRAG_BIN`, else the checkout's `target/release/docrag`.
 - Keep snapshots private (they hold the vendors' files), with their `SHA256SUMS` line. Take a new one after
   every published run, and before deleting a store.
 
@@ -94,14 +98,14 @@ BENCH_MD=/elsewhere/v4_plain BENCH_ORIGINALS=/elsewhere/v4_originals BENCH_ARMS=
   - `eval/hard_suite.json` (two multi-step questions in a junior engineer's words, with planted contradictions).
 - **The hard suite** needs its own store:
   1. `cp -a corpus_v4 /elsewhere/v4_hard`.
-  2. `uv run python scripts/setup_hard_fixtures.py /elsewhere/v4_hard`, which generates and ingests the fictional
+  2. `uv run python scripts/setup_hard_fixtures.py /elsewhere/v4_hard` (needs `docrag` and docmill), which generates and ingests the fictional
      project's DOCX, XLSX, PPTX, PDF, CSV and notes. Rebuild from a fresh copy: the PDF isn't byte-reproducible.
   3. Make its plain and originals copies the same way as for the main store.
   4. Run with `BENCH_SUITE=eval/hard_suite.json BENCH_STORE_MD=/elsewhere/v4_hard/md`.
 
   Facts marked `"judgement": true` (verdicts such as "do these documents agree?") are graded on their value alone.
 - `BENCH_MD=corpus_v4/md BENCH_RAW=corpus_v4/raw uv run python scripts/setup_v2_eval_fixtures.py` adds the
-  private fixtures. One of them reuses the TMP102 datasheet's Figure 5: set `BENCH_TMP102_FIG` to that
+  private fixtures with `docrag` and docmill. One of them reuses the TMP102 datasheet's Figure 5: set `BENCH_TMP102_FIG` to that
   `fig_005.png` if it isn't at `corpus/md/docs/ti/tmp102/latest/tmp102_assets/`.
 - Results stream to `<BENCH_OUT>.<time>.partial.jsonl` (git-ignored) while the run goes, so an interrupted run
   keeps what it finished; the file is removed once the full result is written.
@@ -141,21 +145,23 @@ Verify the full commit pins for `astral-sh/setup-uv`, `actions/upload-artifact` 
 pin can break packaging or execute unintended code. In particular, download-artifact
 runs in the release job with `contents: write`.
 
-- Refresh the bundled pins with `uv export --frozen --no-hashes --no-emit-project --extra search --extra captions --no-header --no-annotate > constraints.txt`.
-  Add a `## X.Y.Z` entry to CHANGELOG.md and check both lockfiles.
+- Add a `## X.Y.Z` entry to CHANGELOG.md and check `Cargo.lock`.
 - Merge the release branch to `main` before or with the tag: `/plugin marketplace add` installs the plugin from
   `main`, so `main` must carry the released plugin and docs.
 - Push a tag `vX.Y.Z`. CI (`.github/workflows/release.yml`) runs the tests, then builds one bundle per platform
   and attaches it to a GitHub release:
-  - Linux: static MUSL `.tar.zst` and `.tar.gz`, built with `--no-default-features` (no ONNX search model), and
-    `linux-x86_64-glibc`, built in Rocky Linux 9 with search and Microsoft's ONNX Runtime beside the binary.
-  - Windows: a `.zip`.
+  - Linux: static MUSL `.tar.zst` and `.tar.gz`, built with `--no-default-features` (no ONNX search model, no
+    docmill), and `linux-x86_64-glibc`, built in Rocky Linux 9 with search, docmill, pdfium and Microsoft's ONNX
+    Runtime beside the binary.
+  - Windows: a `.zip`, with docmill, pdfium and ONNX Runtime.
+  - docmill is built from `DOCMILL_COMMIT`, and its models are exported once and published as
+    `docrag-<ver>-docling-models.tar.gz`.
 - Pull requests test both Rust feature sets with locked dependencies and generated DOCX and native PDF fixtures.
-  CI installs each extracted wheel and exercises the packaged binary. Tagged releases include `SHA256SUMS`.
+  CI converts real documents with each extracted bundle's docmill and the release's models, and installs, serves
+  and upgrades a server with `install.sh`. Tagged releases include `SHA256SUMS`.
 - The `onnx` cargo feature (default on) is the local search model.
-- Bump the version in `Cargo.toml`, `pyproject.toml`, `src/docrag_ingest/__init__.py`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` together.
+- Bump the version in `Cargo.toml`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` together.
 - Check the plugin with `claude plugin validate plugin` and `claude plugin validate .`.
 
 ## Tabled for later
-See the roadmap in [AGENTS.md](../AGENTS.md): one `docrag` program via docling.rs (pilot first), granite-docling v2
-on extracted figures, and captions by default.
+See the roadmap in [AGENTS.md](../AGENTS.md): granite-docling v2 on extracted figures, and captions by default.

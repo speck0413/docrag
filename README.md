@@ -4,31 +4,19 @@ A documentation store for AI agents. Datasheets, specs, Office files and notes a
 After that, agents work with them the way they work with code: `grep`, `read`, figures as PNGs, and citations
 back to the original page.
 
-It comes as two programs:
-
-| | language | does |
-|---|---|---|
-| `docrag` | Rust, one file (the Linux glibc build adds `libonnxruntime.so.1` beside it) | reads the store: CLI, MCP server, HTTP server |
-| `docrag-ingest` | Python (Docling) | writes the store: converts documents, keeps originals and versions, builds the search index |
-
-By default `docrag` never writes the store. Its `ingest` command hands each file to `docrag-ingest`, either on the
-same machine or on the server. The two programs share only the on-disk format ([docs/STORE_FORMAT.md](docs/STORE_FORMAT.md))
-and the command-line contract of `docrag-ingest add`.
-
-During 0.5.0 `docrag` can also write the store itself, as an experiment: with `writer = "rust"` in `docrag.toml`,
-`docrag ingest`, uploads and the syncs publish without Python (docmill conversions only). Either writer may write a
-store: they take the same locks, so they exclude each other, and each finishes the other's interrupted work.
-Try it on stores you can rebuild.
+It is one program, `docrag`, written in Rust. It reads the store (CLI, MCP server, HTTP server) and writes it:
+it converts documents with docmill, keeps originals and versions, and builds the search index. No Python is
+needed anywhere. The on-disk format is in [docs/STORE_FORMAT.md](docs/STORE_FORMAT.md).
 
 ## Two ways to run it
 
 **Standalone.** Everything runs on one computer, pointed at a store on a local disk or a network share.
 - Readers need only `docrag`.
-- Whoever adds documents also installs `docrag-ingest`.
+- Whoever adds documents also needs docmill and its models (in the glibc and Windows bundles).
 - Access is whatever the folder permissions allow.
 
-**Server.** `docrag serve` owns the store, and clients reach it over HTTP. They need no access to the share and no Python.
-- Uploads (`docrag ingest` on a client) are converted by `docrag-ingest` on the server.
+**Server.** `docrag serve` owns the store, and clients reach it over HTTP. They need no access to the share and no docmill.
+- Uploads (`docrag ingest` on a client) are converted and stored by `docrag add` on the server.
 - The server accepts them only if its own config says `allow_upload = true`.
 - There is no login and no TLS: run it behind your own proxy or network rules.
 
@@ -47,19 +35,21 @@ angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the P
 
 ## Install
 
-Download the bundle for your platform from the GitHub release. It contains the `docrag` binary, the
-`docrag-ingest` wheel (in `python/`), the docs, the Claude Code plugin and an example config.
+Download the bundle for your platform from the GitHub release. Each holds the `docrag` binary, the docs, the
+Claude Code plugin and an example config.
 - **Linux with search** (`linux-x86_64-glibc`, `.tar.gz` or `.tar.zst`): for glibc 2.34 or later, such as Rocky,
-  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. Keep `libonnxruntime.so.1` and `libpdfium.so` beside `docrag`.
-  Both Linux bundles hold `install.sh`, which installs a server into a folder you own and lists the few root steps for IT; see
+  RHEL and Alma Linux 9, Ubuntu 22.04 and Debian 12. It also holds docmill, `libonnxruntime.so.1` and
+  `libpdfium.so`; keep them beside `docrag`.
+  Both Linux bundles hold `install.sh`, which installs a server into a folder you own, downloads docmill's models
+  and lists the few root steps for IT; see
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#a-server-in-your-own-folder-with-the-fewest-root-steps-linux).
 - **Linux, static** (`linux-x86_64`, `.tar.gz` or `.tar.zst`): runs on any distribution. It cannot run semantic search
-  locally, but it can search through a docrag server.
-- **Windows** (`.zip`).
-- **Without Python** (each platform, `-no-python` in the name; experimental in 0.5.0): the same bundle minus
-  the wheel, for a store written by the Rust writer in `docrag` with docmill. On Linux, `install.sh --no-python
-  --docmill PATH` sets it up; see [deployment](docs/DEPLOYMENT.md#without-python-the-rust-writer-experimental).
-  The steps below for machines that add documents are then not needed.
+  locally, but it can search through a docrag server. It carries no docmill: to add documents, supply one
+  (`install.sh --docmill PATH`).
+- **Windows** (`.zip`): with docmill and pdfium; see [deployment](docs/DEPLOYMENT.md#docmill-and-its-models).
+
+docmill needs Docling's layout and table models (about 410 MB). They are published beside the bundles as
+`docrag-<ver>-docling-models.tar.gz`; `install.sh` downloads and checks them.
 
 Download `SHA256SUMS` alongside the bundle. Before unpacking, run
 `sha256sum --check --ignore-missing SHA256SUMS` on Linux and confirm the bundle says `OK`.
@@ -71,36 +61,17 @@ $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
 
-Put the binary on `PATH` so the Claude Code
-plugin can launch `docrag`. On machines that add documents, follow these steps.
+Put the binary on `PATH` so the Claude Code plugin can launch `docrag`.
 
-From the extracted bundle, run `python3 -m venv .venv` with Python 3.11 through 3.13 (for example `python3.13`, `python3.12` or `python3.11`).
-Where the system Python is 3.14 or later, install 3.13 with `uv python install 3.13` and use that.
-Activate it with `source .venv/bin/activate` on Linux or `.\.venv\Scripts\Activate.ps1` in PowerShell.
-
-On Linux x86-64, install the pinned CPU packages first. Both steps use the bundled
-constraints from `uv.lock`.
-
-```bash
-python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
-python -m pip install -c constraints.txt python/*.whl
-```
-
-On Windows, run only the second command with the exact wheel filename.
-For optional features, quote the exact wheel path with `[search]` or `[captions]` appended.
-
-`docrag` and `docrag-ingest` use `--config`, then `DOCRAG_CONFIG`, then `./docrag.toml`. Put global keys above `[paths]`.
+`docrag` uses `--config`, then `DOCRAG_CONFIG`, then `./docrag.toml`. Put global keys above `[paths]`.
 Relative store paths in the config resolve from its folder. Command-line paths resolve from the working directory.
-For Linux GPU installation, see [deployment](docs/DEPLOYMENT.md#linux-gpu-installation).
-The example config sets all three required write paths, with `raw/` and `archive/` next to `md/`. For upgrades see [store recovery](docs/STORE_FORMAT.md#before-upgrading-to-040).
+The example config sets all three required write paths, with `raw/` and `archive/` next to `md/`. For upgrades see
+[store recovery](docs/STORE_FORMAT.md#before-upgrading-to-040) and, from 0.4, [deployment](docs/DEPLOYMENT.md#a-server-in-your-own-folder-with-the-fewest-root-steps-linux).
 
 From source:
 
 ```bash
-# readers and agents: the docrag binary from the GitHub release for your platform, or
-cargo install --path .
-# whoever converts documents (and the server in server mode):
-uv sync --locked --extra search       # activate .venv to put docrag-ingest on PATH
+cargo install --path .    # docrag; to add documents, also build docmill from the docmill project
 ```
 
 ## Reading
@@ -152,9 +123,9 @@ including supplemental stores. They check remote availability only when you run 
 ## Adding documents
 
 ```bash
-docrag-ingest init --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive   # a new, empty store (/mnt/share must exist): a server starts on it
+docrag init --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive   # a new, empty store (/mnt/share must exist): a server starts on it
 docrag ingest datasheet.pdf specs/ --vendor ti --tool tmp102 --version A          # needs allow_upload = true
-docrag-ingest add datasheet.pdf --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive --vendor ti --tool tmp102 --version A   # same, directly
+docrag add datasheet.pdf --md /mnt/share/md --raw /mnt/share/raw --archive /mnt/share/archive --vendor ti --tool tmp102 --version A   # same, directly
 docrag ingest bundle.zip --category internal --vendor acme --tool widget --version 2026-12                      # a zip is ingested like a folder
 ```
 
@@ -162,44 +133,44 @@ docrag ingest bundle.zip --category internal --vendor acme --tool widget --versi
 - **Remote size limit:** 1 GB per file or archive by default (`max_upload_mb`). The server answers 413 above it.
 - **Server queue:** at most 4 conversions run at once (`max_conversions`). Up to 16 more wait. Retry HTTP 503 later.
 - **Unchanged files:** retries check the original name and bytes, repair missing Markdown and linked figures,
-  and refresh stale indexes when enabled. Use `--reconvert` on `docrag ingest` or `docrag-ingest add`
+  and refresh stale indexes when enabled. Use `--reconvert` on `docrag ingest` or `docrag add`
   to regenerate intact output. A change of format still requires `--replace` to replace an existing document.
   For Markdown with linked images, reimport the original folder or archive with its images.
-  To repair a standalone document from a folder, use the writer's `--name` option to preserve its original relative path,
-  for example `docrag-ingest add /backup/manual.pdf --name specs/manual.pdf --vendor ti --tool tmp102 --version A`.
+  To repair a standalone document from a folder, use `--name` to preserve its original relative path,
+  for example `docrag add /backup/manual.pdf --name specs/manual.pdf --vendor ti --tool tmp102 --version A`.
 - **Changed files:** different content under an existing version stops with exit code 3.
   - `--replace` replaces it and archives the old original. Shared 0.3.0 originals also remain in `raw/`.
   - On a terminal you are asked instead.
 - **Versions:** `--version A` creates `vA`. Version filters ignore case and an optional `v` prefix. A new version becomes the latest *for that document only*. `--not-latest` adds an older version.
-- **Writer-only options:** `docrag-ingest add`, `onedrive` and `sharepoint` accept `--ocr` and paired caption options. `--caption-url/--caption-model` (use the captions extra) add machine captions to figures from a local OpenAI-compatible vision model. They are marked unverified, and the skill tells agents to read the PNG.
+- **Captions:** `docrag add`, `onedrive` and `sharepoint` accept `--caption-url` and `--caption-model` together. They add machine captions to figures from a local OpenAI-compatible vision model. They are marked unverified, and the skill tells agents to read the PNG.
 - **SharePoint** (on the machine holding the store):
-  - `docrag-ingest onedrive ./synced --vendor acme --tool widget` ingests files that changed more than 10 minutes ago.
-  - `docrag-ingest sharepoint URL --tenant-id TENANT --client-id CLIENT --vendor acme --tool widget` pulls through Microsoft Graph with a device-code sign-in. It backfills version history and tracks folder changes. Scheduled runs reuse a private refresh token. See [Entra registration and revocation](docs/DEPLOYMENT.md#sharepoint-and-onedrive-optional-on-the-machine-holding-the-store).
+  - `docrag onedrive ./synced --vendor acme --tool widget` ingests files that changed more than 10 minutes ago.
+  - `docrag sharepoint URL --tenant-id TENANT --client-id CLIENT --vendor acme --tool widget` pulls through Microsoft Graph with a device-code sign-in. It backfills version history and tracks folder changes. Scheduled runs reuse a private refresh token. See [Entra registration and revocation](docs/DEPLOYMENT.md#sharepoint-and-onedrive-optional-on-the-machine-holding-the-store).
 
 ### PDF conversion
 
-Docling's standard pipeline: a layout model plus TableFormer in accurate mode, about 2 seconds per page on CPU.
-- `--ocr` handles scanned PDFs.
+docmill runs Docling's standard pipeline: the heron layout model and TableFormer, as ONNX, with docling-parse.
+On the 0.5.0 corpus it matches Docling on every HTML, DOCX, PPTX and XLSX file and on 299 of 301 PDFs.
 - Each page gets a `<!-- page: N -->` marker.
 - Figures of at least 96×96 px are saved as PNGs where they appear. Searchable PDF labels can lose spatial relationships. Always check the PNG. Table rows are preserved as exported.
-- Office and HTML files go through Docling's own parsers.
+- Office and HTML files go through docmill too. Markdown, text and CSV are stored as they are.
 
 Vision-language models (granite-docling) were evaluated and set aside for now. On CPU they are 25–75× slower, and
 they turn sub-bullets into minus signs. Using them for the extracted figures is a possible future step.
 
 ## Semantic search (optional)
 
-Set `search = true` and install the wheel with the search extra.
-- `docrag-ingest index` builds the index. Ingest keeps it current from then on.
+Set `search = true`.
+- `docrag index` builds the index. Adds keep it current from then on.
 - `docrag search "how do I wake it from shutdown"` finds passages by meaning.
-- Python embeds the documents and Rust embeds the query, using the same model files (bge-small-en-v1.5, ONNX).
+- The model is bge-small-en-v1.5 (ONNX), downloaded once into `FASTEMBED_CACHE_PATH` (default `~/.cache/fastembed`).
 - With `search = false`, standalone search prints an enablement hint and MCP omits local search.
   A remote client can still search if its server offers a ready index.
 
 ## Tests
 
 ```bash
-uv sync --extra dev --extra search --extra captions && cargo build --release && uv run pytest tests
+cargo build --release && uv sync && uv run pytest tests     # Python runs the tests only
 ```
 
 The suite is hermetic:
@@ -209,14 +180,13 @@ The suite is hermetic:
 - Nothing reads your config or the network.
 
 What it covers:
-- The store contract (Python writes, Rust reads).
+- The store contract: what `docrag add` writes and the reader reads back.
+- Stores byte-identical with docrag 0.4's writer for the same converted documents, against committed goldens (`tests/goldens`).
 - Local and server answers being identical.
 - The hand-off in both modes, federation and MCP.
 - SharePoint logic, concurrency, and the benchmark grader.
-- Docling conversion for DOCX, PPTX, XLSX and HTML, CSV text handling, and ZIP, tar.gz and `.tar.zst` archives.
-- A separate production-PDF CI job runs `tests/production_pdf.py` with the layout and TableFormer models before packaging.
-
-A generated PDF exercises Docling’s native PDF pipeline without downloading layout or OCR models.
+- ZIP, tar.gz and `.tar.zst` archives, with a stand-in docmill. Release CI converts real documents with each
+  bundle's docmill and the release's models.
 
 `scripts/run_v2_3arm_bench.py` compares answers with no tools, with plain file tools, and with docrag only. Every arm
 runs `claude -p --strict-mcp-config` (with `--bare` when `ANTHROPIC_API_KEY` is set), and `scripts/grader.py` grades

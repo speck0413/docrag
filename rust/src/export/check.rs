@@ -287,8 +287,8 @@ pub fn repaired(doc: &V) -> Result<(), String> {
     }
     for item in array(&doc["pictures"]).iter().chain(array(&doc["tables"])) {
         if !array(&item["annotations"]).is_empty() {
-            return refuse(format!("{} has annotations, which docling-core moves into meta and the Rust writer does \
-                                   not yet.", string(&item["self_ref"])));
+            return refuse(format!("{} has annotations, which docling-core moves into meta and docrag does not \
+                                   yet.", string(&item["self_ref"])));
         }
     }
     let version = string(&doc["version"]);
@@ -296,8 +296,8 @@ pub fn repaired(doc: &V) -> Result<(), String> {
     let legacy = minor < 11 && array(&doc["groups"]).iter().any(|g| g["label"] == "inline")
         || version == "1.0.0" && array(&doc["texts"]).iter().any(|t| matches!(string(&t["label"]), "page_header" | "page_footer"));
     if legacy {
-        return refuse(format!("The document uses schema {version}, which docling-core updates as it reads it and the \
-                               Rust writer does not."));
+        return refuse(format!("The document uses schema {version}, which docling-core updates as it reads it and docrag \
+                               does not."));
     }
     Ok(())
 }

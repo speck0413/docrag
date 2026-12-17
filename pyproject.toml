@@ -6,7 +6,7 @@ dev = [
     "pillow>=10.0.0",
     "zstandard>=0.23.0",
     "docling-core>=2.110.0",  # the stand-in docmills write DoclingDocument JSON with it
-    "pypdfium2",              # its pdfium library, which the writer loads for the text inside PDF figures
+    "pypdfium2==5.15.2",      # the pdfium library the bundles ship (release.yml), which the writer loads for the text inside PDF figures
     "python-docx>=1.1.0",
     "python-pptx>=1.0.0",
     "openpyxl>=3.1.0",

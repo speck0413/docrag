@@ -1,4 +1,5 @@
-"""scripts/bench_data.py: a snapshot of the benchmark stores rebuilds them exactly, and damage is caught."""
+"""scripts/bench_data.py: a snapshot of the benchmark stores rebuilds them exactly, and damage is caught. The
+stores are written by docrag add."""
 from __future__ import annotations
 
 import json
@@ -7,10 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from conftest import png_bytes
-from docrag_ingest import cli, store
+from conftest import REPO, add, png_bytes
+from units_helpers import manifests
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bench_data.py"
+SCRIPT = REPO / "scripts" / "bench_data.py"
 
 
 def run(*args: str, cwd: Path) -> subprocess.CompletedProcess:
@@ -19,28 +20,34 @@ def run(*args: str, cwd: Path) -> subprocess.CompletedProcess:
 
 
 def rows(root: Path) -> set:
-    return {(m.md_path, m.raw_sha256, m.is_latest) for m in store.load_all_manifests(root / "md").values()}
+    return {(m["md_path"], m["raw_sha256"], m["is_latest"]) for m in manifests(root / "md").values()}
 
 
-def test_snapshot_fetch_build_and_restore(tmp_path: Path) -> None:
+def test_snapshot_fetch_build_and_restore(tmp_path: Path, env: dict) -> None:
     main, hard = tmp_path / "main", tmp_path / "hard"
-    opts = lambda tool, version, **kw: store.IngestOpts("docs", "acme", tool, version, **kw)  # noqa: E731
-    store.ingest_file(main / "md", main / "raw", "spec.md", b"# Spec\n\nv1 says 5 V\n", opts("widget", "1"))
-    store.ingest_file(main / "md", main / "raw", "spec.md", b"# Spec\n\nv2 says 3.3 V\n", opts("widget", "2"))
-    store.ingest_file(main / "md", main / "raw", "notes.md", b"# Notes\n", opts("board", "A"))
-    store.ingest_file(main / "md", main / "raw", "sub/deep.md", b"# Deep\n", opts("board", "A"))
+
+    def put(store: Path, name: str, data: bytes, tool: str, version: str) -> None:
+        src = tmp_path / "src" / name
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_bytes(data)
+        r = add(store, [src], tmp_path, env, tool=tool, version=version, extra=["--name", name, "--no-index"])
+        assert r.returncode == 0, r.stderr
+
+    put(main, "spec.md", b"# Spec\n\nv1 says 5 V\n", "widget", "1")
+    put(main, "spec.md", b"# Spec\n\nv2 says 3.3 V\n", "widget", "2")
+    put(main, "notes.md", b"# Notes\n", "board", "A")
+    put(main, "sub/deep.md", b"# Deep\n", "board", "A")
     fixture = tmp_path / "fixture"
     (fixture / "pins_assets").mkdir(parents=True)
     (fixture / "pins.md").write_text("# Pins\n\n![Bump map](pins_assets/fig_001.png)\n")
     (fixture / "pins_assets" / "fig_001.png").write_bytes(png_bytes(3))
-    assert cli.main(["add", str(fixture), "--md", str(main / "md"), "--raw", str(main / "raw"),
-                     "--archive", str(main / "archive"), "--category", "docs", "--vendor", "acme", "--tool", "pins",
-                     "--version", "1", "--no-index"]) == 0
+    r = add(main, [fixture], tmp_path, env, tool="pins", version="1", extra=["--no-index"])
+    assert r.returncode == 0, r.stderr
     assert (main / "md/docs/acme/pins/v1/pins_assets/fig_001.png").is_file()
     shutil.copytree(main, hard)
-    store.ingest_file(hard / "md", hard / "raw", "heron.md", b"# Heron\n", opts("heron", "1"))
+    put(hard, "heron.md", b"# Heron\n", "heron", "1")
     # a later version in the hard store only: it clears the latest flag main's v2 row has
-    store.ingest_file(hard / "md", hard / "raw", "spec.md", b"# Spec\n\nv3 says 1.8 V\n", opts("widget", "3"))
+    put(hard, "spec.md", b"# Spec\n\nv3 says 1.8 V\n", "widget", "3")
     results = tmp_path / "results"
     results.mkdir()
     (results / "benchmark_x.json").write_text('{"score": 1}\n')

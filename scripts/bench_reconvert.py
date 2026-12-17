@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Reconvert a copy of a benchmark store with another converter, for the docmill-default gate (AGENTS.md: the
-whole-corpus benchmark within 1% of Docling).
+"""Reconvert a copy of a benchmark store with docmill, for the docmill gate (AGENTS.md: the whole-corpus benchmark
+within 1% of Docling). The benchmarked stores were converted with Docling by docrag 0.4; this gives the same store
+as docmill converts it.
 
-    uv run python scripts/bench_reconvert.py /elsewhere/stores-docmill/main --converter docmill --workers 12
+    uv run python scripts/bench_reconvert.py /elsewhere/stores-docmill/main --workers 12 [--docrag <program>]
 
 STORE is a store folder (md/, raw/, archive/), normally a copy made by `scripts/bench_data.py build`: it is changed
 in place. Every document a converter reads (PDF, DOCX, PPTX, XLSX, HTML) is converted again from its own original
-under raw/ by the real writer (`docrag-ingest add --converter X`), under the same category, vendor, tool, version,
-name and latest flag. Markdown and CSV originals are converted by neither converter and stay as they are, so the two
-stores differ only in the converter's output.
+under raw/ by the real writer (`docrag add`; --docrag, default DOCRAG_BIN or this checkout's target/release/docrag),
+under the same category, vendor, tool, version, name and latest flag. Markdown and CSV originals are converted by
+neither converter and stay as they are, so the two stores differ only in the converter's output.
 
 Publishing into one big version folder rewrites its manifest for every document (about 3 s a page for the
 11,919-page PHP manual), so each shard of documents is ingested into its own fresh store under
@@ -17,7 +18,7 @@ STORE/../.reconvert-<name>/ in parallel, and the results are then moved into STO
 That is the layout the writer would leave; only the route is shorter. A document the converter refuses is dropped
 from its shard (the rest go on) and removed from STORE, as a store made with that converter would lack it; the
 report lists it. DOCRAG_DOCMILL passes through. Writes
-STORE/../<name>-reconvert.json with every docrag-ingest result and exits 1 if any document failed.
+STORE/../<name>-reconvert.json with every docrag add result and exits 1 if any document failed.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "src"))
 CONVERTED = (".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm")
 
 
@@ -49,15 +49,27 @@ def read_manifest(path: Path) -> tuple[str, dict[str, str]]:
     return lines[0], {line.split("\t", 1)[0]: line for line in lines[1:] if line}
 
 
-def main() -> int:
-    from docrag_ingest import store as docstore
+def manifest_rows(md: Path) -> list[dict]:
+    """Every row of the version manifests (md/<category>/<vendor>/<tool>/<version>/manifest.tsv) as named columns."""
+    rows = []
+    for manifest in sorted(md.glob("*/*/*/*/manifest.tsv")):
+        if not any(part.startswith(".") for part in manifest.relative_to(md).parts):
+            header, lines = read_manifest(manifest)
+            rows += [dict(zip(header.split("\t"), line.split("\t"))) for line in lines.values()]
+    return rows
 
+
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("store", type=Path)
-    ap.add_argument("--converter", choices=("docling", "docmill"), required=True)
+    ap.add_argument("--docrag", type=Path, help="docrag program (default: DOCRAG_BIN or target/release/docrag)")
     ap.add_argument("--workers", type=int, default=12)
-    ap.add_argument("--shard", type=int, default=100, help="documents per docrag-ingest call")
+    ap.add_argument("--shard", type=int, default=100, help="documents per docrag add call")
     args = ap.parse_args()
+    docrag = (args.docrag or Path(os.environ.get("DOCRAG_BIN") or REPO / "target" / "release" /
+                                  ("docrag.exe" if os.name == "nt" else "docrag"))).resolve()
+    if not docrag.is_file():
+        sys.exit(f"{docrag} not found. Build it (cargo build --release) or pass --docrag, then retry.")
     root = args.store.resolve()
     if not (root / "md").is_dir() or not (root / "raw").is_dir():
         sys.exit(f"{root} is not a store (no md/ or raw/). Give a copy made by scripts/bench_data.py build.")
@@ -65,17 +77,17 @@ def main() -> int:
     if work.exists():
         sys.exit(f"{work} exists from an earlier run. Delete it, start again from a fresh copy of the store.")
     groups: dict[tuple, list[tuple[str, Path, str]]] = {}
-    for m in docstore.load_all_manifests(root / "md").values():
-        name = m.raw_path.split("/", 5)[5]
+    for m in manifest_rows(root / "md"):
+        name = m["raw_path"].split("/", 5)[5]
         if name.lower().endswith(CONVERTED):
-            groups.setdefault((m.category, m.vendor, m.tool, m.version, m.is_latest), []).append(
-                (name, root / "raw" / m.raw_path.split("/", 1)[1], m.md_path))
+            groups.setdefault((m["category"], m["vendor"], m["tool"], m["version"], m["is_latest"] == "true"),
+                              []).append((name, root / "raw" / m["raw_path"].split("/", 1)[1], m["md_path"]))
     jobs = []
     for key in sorted(groups):
         files = sorted(groups[key])
         jobs += [(key, files[i:i + args.shard]) for i in range(0, len(files), args.shard)]
     jobs.sort(key=lambda j: len(j[1]))  # the single large PDFs first, so they don't hold up the end
-    env = dict(os.environ, HF_HUB_OFFLINE="1")
+    env = dict(os.environ)
 
     def run(k: int) -> dict:
         (category, vendor, tool, version, latest), files = jobs[k]
@@ -87,9 +99,9 @@ def main() -> int:
             for name, original, _ in files:
                 (folder / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(original, folder / name)
-            cmd = [sys.executable, "-m", "docrag_ingest", "add", str(folder), "--md", str(dest / "md"),
+            cmd = [str(docrag), "add", str(folder), "--md", str(dest / "md"),
                    "--raw", str(dest / "raw"), "--archive", str(dest / "archive"), "--category", category,
-                   "--vendor", vendor, "--tool", tool, "--version", version, "--converter", args.converter,
+                   "--vendor", vendor, "--tool", tool, "--version", version,
                    "--no-index"] + ([] if latest else ["--not-latest"])
             t = time.time()
             refused: list[str] = []
@@ -159,7 +171,7 @@ def main() -> int:
         tmp.write_text("\n".join([header, *(rows[p] for p in sorted(rows))]) + "\n", encoding="utf-8")
         os.replace(tmp, manifest)
     failed = [r for r in out if r["exit"] != 0]
-    report = {"store": str(root), "converter": args.converter, "documents": sum(len(j[1]) for j in jobs),
+    report = {"store": str(root), "converter": "docmill", "documents": sum(len(j[1]) for j in jobs),
               "moved": moved, "refused": sorted(refused_paths), "missing": missing, "calls": len(jobs), "failed_calls": len(failed),
               "convert_wall_secs": convert_secs, "wall_secs": round(time.time() - t, 1), "calls_detail": out}
     (root.parent / f"{root.name}-reconvert.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
@@ -167,7 +179,7 @@ def main() -> int:
                      | {"missing": len(missing)}))
     for r in failed:
         print(f"{r['group']} #{r['job']} failed: {r['stderr'][-600:]}", file=sys.stderr)
-    if not failed and not missing:
+    if not failed and not missing and work.exists():
         shutil.rmtree(work)
     return 1 if failed or missing else 0
 

@@ -6,18 +6,19 @@ import tomllib
 
 import yaml
 
-from conftest import PDFIUM, REPO, RUST, INGEST
+from conftest import PDFIUM, REPO, RUST
+
+# Versions move together (AGENTS.md rule 7): Cargo.toml leads.
+__version__ = tomllib.loads((REPO / "Cargo.toml").read_text())["package"]["version"]
 
 
 def test_release_versions(tmp_path, env):
-    from docrag_ingest import __version__
-
-    assert tomllib.loads((REPO / "Cargo.toml").read_text())["package"]["version"] == __version__
-    assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"] == __version__
     assert json.loads((REPO / "plugin/.claude-plugin/plugin.json").read_text())["version"] == __version__
     assert json.loads((REPO / ".claude-plugin/marketplace.json").read_text())["plugins"][0]["version"] == __version__
-    for cmd in ([RUST], INGEST):
-        assert subprocess.check_output([*cmd, "--version"], cwd=tmp_path, env=env, text=True).split()[-1] == __version__
+    assert subprocess.check_output([RUST, "--version"], cwd=tmp_path, env=env, text=True).split()[-1] == __version__
+    for gone in ("src/docrag_ingest", "constraints.txt"):  # docrag has no Python
+        assert not (REPO / gone).exists()
+    assert "project" not in tomllib.loads((REPO / "pyproject.toml").read_text())  # the tests' environment only
     if os.getenv("GITHUB_REF_TYPE") == "tag":
         assert os.environ["GITHUB_REF_NAME"] == "v" + __version__
         assert not __version__.endswith("-dev"), "Tag a release version, not a development one."
@@ -46,50 +47,28 @@ def test_static_server_cannot_advertise_onnx(tmp_path, env):
         server.stop()
 
 
-def test_lockfiles_constraints_and_release_workflow():
-    from docrag_ingest import __version__
-
-    from packaging.requirements import Requirement
-    from packaging.version import Version
-
+def test_lockfile_and_docs_name_one_program():
     assert __version__ == "0.5.0-dev"
-    for file, name in (("Cargo.lock", "docrag"), ("uv.lock", "docrag-ingest")):
-        packages = tomllib.loads((REPO / file).read_text(encoding="utf-8"))["package"]
-        # uv.lock records the PEP 440 form (0.5.0.dev0) of a development version.
-        assert [Version(p["version"]) for p in packages if p["name"] == name] == [Version(__version__)]
-    pins = (REPO / "constraints.txt").read_text().splitlines()
-    locked = {f'{p["name"]}=={p["version"]}' for p in packages}
-    assert all(pin.split(" ;")[0] in locked for pin in pins)
-    for name in ("torch", "torchvision"):
-        cpu = next(p for p in packages if p["name"] == name and p["version"].endswith("+cpu"))
-        assert cpu["source"]["registry"].endswith("/whl/cpu")
-        versions = [str(req.specifier) for req in map(Requirement, pins)
-                    if req.name == name and req.marker.evaluate({"sys_platform": "linux"})]
-        assert versions == ["==" + cpu["version"]]
-    project = tomllib.loads((REPO / "pyproject.toml").read_text())
-    for machine in ("x86_64", "aarch64"):
-        platform = {"sys_platform": "linux", "platform_machine": machine}
-        for name in ("torch", "torchvision"):
-            req = next(r for r in map(Requirement, project["project"]["dependencies"]) if r.name == name)
-            assert req.marker.evaluate(platform)
-            assert any(p["name"] == name and p["version"].endswith("+cpu") and p["version"] in req.specifier
-                       for p in packages)
-    for path in ("README.md", "docs/DEPLOYMENT.md", ".github/workflows/release.yml"):
+    packages = tomllib.loads((REPO / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    assert [p["version"] for p in packages if p["name"] == "docrag"] == [__version__]
+    for path in ("README.md", "docs/DEPLOYMENT.md", "docs/USER_GUIDE.md", "docrag.toml", ".github/workflows/release.yml"):
         text = (REPO / path).read_text(encoding="utf-8")
-        assert text.index("whl/cpu torch torchvision") < text.index("pip install -c constraints.txt python/*.whl")
+        assert "pip install" not in text, path
+        # release.yml names docrag-ingest only to check an upgrade removed it.
+        assert "docrag-ingest" not in text or path.endswith("release.yml"), path
 
 
 def test_release_guidance_and_eval_privacy():
     import re
 
-    from docrag_ingest import __version__
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "BENCHMARK_REPORT.md" in readme
     # The checksum example names this release's bundle.
     assert f"$file = 'docrag-{__version__.removesuffix('-dev')}-windows-x86_64.zip'" in readme
-    # The Rust writer keys ship as experimental, not as a development stream.
+    # The example config names none of the keys docrag refuses since 0.5.0.
     example = (REPO / "docrag.toml").read_text(encoding="utf-8")
-    assert "development" not in example and example.count('"rust" (experimental)') == 3
+    assert "development" not in example
+    assert not re.search(r"^#? ?(writer|ingest_command|converter|exporter|indexer) *=", example, re.M)
     series = __version__.rsplit(".", 1)[0]  # patch releases keep their series' benchmark
     if not __version__.endswith("-dev"):  # a development stream is benchmarked before its release
         assert f"v{series}." in (REPO / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
@@ -147,7 +126,7 @@ def test_bundle_gates_and_fixture():
     import pypdfium2
 
     jobs = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]
-    assert set(jobs["bundle"]["needs"]) == {"tests", "production-pdf", "docmill", "docling-models"}
+    assert set(jobs["bundle"]["needs"]) == {"tests", "docmill", "docling-models"}
     assert jobs["release"]["needs"] == ["bundle", "docling-models"]
     assert "if" not in jobs["release"]  # every run checks the checksums and notes; only a tag publishes
     checks, publish = [step for step in jobs["release"]["steps"] if "name" in step]
@@ -161,8 +140,7 @@ def test_bundle_gates_and_fixture():
     assert "--all-targets" in lint and "matrix.static && '--no-default-features'" in lint
     assert lint.endswith("-- -D warnings")
     matrix = jobs["tests"]["strategy"]["matrix"]
-    assert set(matrix["python"]) == {"3.11", "3.12", "3.13"} and set(matrix["static"]) == {True, False}
-    assert tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"] == ">=3.11,<3.14"
+    assert matrix == {"static": [False, True]}  # both Rust feature sets; the tests' one Python
     targets = jobs["bundle"]["strategy"]["matrix"]["include"]
     assert {t["platform"]: (t["os"], t["features"]) for t in targets} == {
         "windows-x86_64": ("windows-latest", ""), "linux-x86_64": ("ubuntu-24.04", "--no-default-features"),
@@ -174,7 +152,7 @@ def test_bundle_gates_and_fixture():
     ort, = [s["run"] for s in jobs["bundle"]["steps"] if "ORT_LIB_LOCATION=" in s.get("run", "")]
     assert "sha256sum -c" in ort and "onnxruntime-linux-x64-1.31.0.tgz" in ort and "rpath,$ORIGIN" in ort
     # pdfium ships beside docrag in the Windows and glibc bundles: the library of the very pypdfium2 wheel uv.lock
-    # pins (same URL and SHA-256), so the Rust writer reads figure text as the Python writer does.
+    # pins (same URL and SHA-256), the one the tests run with.
     pdfium, = [s for s in jobs["bundle"]["steps"] if "PDFIUM_LIB=" in s.get("run", "")]
     assert pdfium["if"] == "matrix.pdfium" and "sha256sum -c" in pdfium["run"]
     lock = (REPO / "uv.lock").read_text()
@@ -196,8 +174,7 @@ def test_bundle_gates_and_fixture():
     commands = {job: "\n".join(step.get("run", "") for step in data["steps"]) for job, data in jobs.items()}
     for job in ("tests", "bundle"):
         assert commands[job].index("cargo build") < commands[job].index("pytest tests -q")
-    pdf_job = commands["production-pdf"]
-    assert pdf_job.index("cargo build") < pdf_job.index("pytest tests/production_pdf.py")
+    assert "production-pdf" not in jobs  # Docling's Python pipeline left with the Python writer
     assert commands["bundle"].index("bundle_notices.py") < commands["bundle"].index("scripts/smoke_bundle.py")
     assert 'scripts/release_notes.py "$ver" "$tag_date" "$d/CHANGELOG.md"' in commands["bundle"]
     assert commands["release"].index("scripts/release_notes.py") < commands["release"].index("--notes-file notes.md")
@@ -208,28 +185,30 @@ def test_bundle_gates_and_fixture():
         pdf.close()
 
 
-def test_every_platform_also_ships_a_bundle_without_python():
-    """The no-python variant: the same programs minus the wheel, smoke-tested with the Rust writer, installed with
-    install.sh --no-python on Linux with every Python trapped, and summed with the other bundles."""
+def test_every_bundle_is_smoke_tested_and_installed_without_python():
+    """One bundle per platform, with no Python in it: each extracted archive converts a PDF, a Word document and
+    Markdown with an image and reads them back, searching where the bundle can; install.sh installs it on Linux
+    with every Python trapped."""
     steps = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]["bundle"]["steps"]
     run = {step.get("name", ""): step.get("run", "") for step in steps}
     assemble = run["Assemble one folder with everything"]
-    assert 'cp -r "$d" "$d-no-python"' in assemble
-    assert 'rm -r "$d-no-python/python" "$d-no-python/constraints.txt"' in assemble
-    assert 'for b in "$BUNDLE" "$BUNDLE_NOPY"' in next(r for n, r in run.items() if n.startswith("Compress"))
-    assert 'dist/"$BUNDLE".*' in run["Test the documented pip install from each extracted bundle"]
-    smoke = next(r for n, r in run.items() if n.startswith("Test each extracted bundle without Python"))
-    assert 'dist/"$BUNDLE_NOPY".*' in smoke and "scripts/smoke_bundle_rust.py" in smoke
-    # The copy is made after pdfium and its notices are in the folder, and the smoke adds a PDF with figure text.
-    assert assemble.index('cp "$PDFIUM_LIB" "$d/"') < assemble.index("bundle_notices.py") < assemble.index('cp -r "$d" "$d-no-python"')
-    assert "figures/board.pdf ../../figures/board.json" in smoke
-    install = next(r for n, r in run.items() if n.startswith("Install a server with install.sh --no-python"))
-    for needed in ("--no-python", "python-traps", '"${as[@]}" "${nopy[@]}" ./install.sh "$f"', "/v1/search", "add 1.1",
-                   'cmp libpdfium.so "$f/bin/libpdfium.so"'):
+    assert "python/" not in assemble and ".whl" not in assemble and "no-python" not in "\n".join(run.values())
+    assert 'cp "$PDFIUM_LIB" "$d/"' in assemble
+    smoke = next(r for n, r in run.items() if n.startswith("Test each extracted bundle"))
+    assert 'dist/"$BUNDLE".*' in smoke and "scripts/smoke_bundle.py --docmill" in smoke
+    assert "--docx ../../pump.docx --figures ../../figures" in smoke
+    assert "sha256sum -c --quiet ../docling-models.sums" in smoke  # the bundle's docmill, with the release's models
+    assert "docmill-build/docmill" in smoke  # the static bundle borrows the glibc build
+    install = next(r for n, r in run.items() if n.startswith("Install a server with install.sh"))
+    for needed in ("python-traps", '"${as[@]}" "${nopy[@]}" ./install.sh', "/v1/search", "add 1.1", "stations.pdf",
+                   'cmp libpdfium.so "$f/bin/libpdfium.so"', "DOCRAG_DOCLING_MODELS_URL=file://"):
         assert needed in install
     names = list(run)
-    assert names.index(next(n for n in names if n.startswith("Test each extracted bundle without Python"))) \
-        < names.index(next(n for n in names if n.startswith("Install a server with install.sh --no-python")))
+    assert names.index(next(n for n in names if n.startswith("Test each extracted bundle"))) \
+        < names.index(next(n for n in names if n.startswith("Install a server with install.sh")))
+    script = (REPO / "scripts/smoke_bundle.py").read_text(encoding="utf-8")
+    for needed in ('"add"', '"read"', '"grep"', '"search"', '"image"', "stations.pdf", "args.docx", "![Pinout]"):
+        assert needed in script
 
 
 def test_production_guidance():
@@ -277,44 +256,98 @@ def test_release_target_notices(tmp_path, monkeypatch):
         assert "2016 Dropbox, Inc." in section and "THIS SOFTWARE IS PROVIDED" in section
 
 
+SMOKE_DOCMILL = r'''
+# The tests' stand-in docmill, reading the text of a real PDF (pdfium) or Word document (python-docx) first.
+import sys, tempfile
+from pathlib import Path
+src = Path(sys.argv[2])
+if src.suffix in (".pdf", ".docx") and b"%fake-pictures " not in src.read_bytes():
+    if src.suffix == ".pdf":
+        import pypdfium2
+        text = "\n".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(src))
+    else:
+        import docx
+        text = "\n".join(p.text for p in docx.Document(src).paragraphs)
+    copy = Path(tempfile.mkdtemp()) / src.name
+    copy.write_text(text, encoding="utf-8")
+    sys.argv[2] = str(copy)
+'''
+
+
 def test_bundle_smoke_runs_offline(tmp_path, env, monkeypatch):
     import runpy
     import shutil
+    import sys
 
-    monkeypatch.chdir(tmp_path)
+    import docx
+    from test_figtext_rust import figure_pdf
+    from test_writer_publish_rust import FAKE
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    monkeypatch.chdir(bundle)
     monkeypatch.setenv("GITHUB_SHA", "fixture")
     monkeypatch.setenv("DOCRAG_CONFIG", "unrelated.toml")
     monkeypatch.setenv("DOCRAG_EMBED_MODEL", "hash")
-    shutil.copy2(RUST, tmp_path / RUST.name)
-    # A glibc build with search loads ONNX Runtime from beside the binary, as in its bundle.
+    monkeypatch.delenv("DOCRAG_DOCMILL", raising=False)
+    shutil.copy2(RUST, bundle / RUST.name)
+    # Every build with search is laid out as the glibc and Windows bundles are: ONNX Runtime beside docrag (a
+    # stand-in where the build links it in, as a local one does), and pdfium. The static build is the MUSL bundle.
+    native = os.getenv("CI_STATIC") != "true"
     ort = RUST.with_name("libonnxruntime.so.1")
     if ort.is_file():
-        shutil.copy2(ort, tmp_path / ort.name)
-    native = os.name == "nt" or ort.is_file()
-    if native:  # and pdfium, as the Windows and glibc bundles hold it
-        shutil.copy2(PDFIUM, tmp_path / PDFIUM.name)
+        shutil.copy2(ort, bundle / ort.name)
+    elif native and os.name != "nt":
+        (bundle / ort.name).write_text("linked into docrag")
+    notices = "zstd/LICENSE musl libc (MIT) Rich Felker"
+    if native:  # pdfium and docmill's files, as the Windows and glibc bundles hold them
+        shutil.copy2(PDFIUM, bundle / PDFIUM.name)
+        notices = ("zstd/LICENSE ONNX Runtime 1.31.0 / ThirdPartyNotices.txt oniguruma/COPYING "
+                   "pdfium (pypdfium2 5.15.2) / BUILD_LICENSES/pdfium.txt")
+        (bundle / ("docmill.exe" if os.name == "nt" else "docmill")).write_text("the bundle's docmill")
+        (bundle / "DOCMILL_NOTICES.txt").write_text("docling-parse (MIT)")
+        (bundle / "docling-parse-resources").mkdir()
+        (bundle / "docling-models.sums").write_text("")
+    (bundle / "THIRD_PARTY_NOTICES.txt").write_text(notices)
     for document in ("README.md", "BENCHMARK_REPORT.md"):
-        (tmp_path / document).write_text("/tree/fixture/scripts) /tree/fixture/eval)")
-    (tmp_path / "THIRD_PARTY_NOTICES.txt").write_text(
-        "zstd/LICENSE musl libc (MIT) Rich Felker ONNX Runtime 1.31.0 / ThirdPartyNotices.txt oniguruma/COPYING "
-        "pdfium (pypdfium2 5.15.2) / BUILD_LICENSES/pdfium.txt")
-    config = (REPO / "docrag.toml").read_text(encoding="utf-8")
-    (tmp_path / "docrag.toml").write_text(f"ingest_command = {json.dumps(INGEST)}\n" + config, encoding="utf-8")
+        (bundle / document).write_text("/tree/fixture/scripts) /tree/fixture/eval)")
+    shutil.copy2(REPO / "docrag.toml", bundle / "docrag.toml")
+    program = tmp_path / "docmill.py"
+    program.write_text(f"#!{sys.executable}\n" + SMOKE_DOCMILL + FAKE)
+    program.chmod(0o700)
+    if os.name == "nt":  # Windows runs no shebang scripts
+        program = tmp_path / "docmill.cmd"
+        program.write_text(f'@"{sys.executable}" "{tmp_path / "docmill.py"}" %*')
+    word = docx.Document()
+    word.add_heading("Pump", 1)
+    word.add_paragraph("Flow 12 m3/h")
+    word.save(tmp_path / "pump.docx")
+    figures = tmp_path / "figures"
+    figures.mkdir()
+    (figures / "board.pdf").write_bytes(figure_pdf())
+    (figures / "fake.py").write_text(FAKE)
+    subprocess.run([sys.executable, figures / "fake.py", "convert", figures / "board.pdf", "--to", "json",
+                    "--image-export-mode", "embedded", "-o", figures], check=True, env=env)
     commands = []
-    check_output = subprocess.check_output
 
-    def execute(args, **kwargs):
-        if args[0] == tmp_path / RUST.name:
-            assert "DOCRAG_CONFIG" not in os.environ
-            assert os.getenv("DOCRAG_EMBED_MODEL") == (None if native else "hash")
-            # Check the smoke script's model selection, then use the hermetic test environment.
-            commands.append(args[1])
-            kwargs["env"] = env
-        return check_output(args, **kwargs)
+    def hermetic(call):
+        def execute(args, **kwargs):
+            if args[0] == bundle / RUST.name:
+                assert "DOCRAG_CONFIG" not in os.environ
+                assert os.getenv("DOCRAG_EMBED_MODEL") == (None if native else "hash")
+                # Check the smoke script's model selection, then use the hermetic test environment.
+                commands.append(args[1])
+                kwargs["env"] = env
+            return call(args, **kwargs)
+        return execute
 
-    monkeypatch.setattr(subprocess, "check_output", execute)
+    for name in ("check_output", "run", "Popen"):
+        monkeypatch.setattr(subprocess, name, hermetic(getattr(subprocess, name)))
+    monkeypatch.setattr(sys, "argv", ["smoke_bundle.py", "--docmill", str(program), "--docx", str(tmp_path / "pump.docx"),
+                                      "--figures", str(figures)])
     runpy.run_path(str(REPO / "scripts/smoke_bundle.py"))
-    assert {"ingest", "read", "stat", "grep", "find", "search"} <= set(commands)
+    assert {"init", "add", "ingest", "read", "stat", "grep", "find", "image", "serve"} <= set(commands)
+    assert ("search" in commands) == native
 
 
 def test_release_operating_limits():
@@ -354,11 +387,11 @@ def test_service_account_imports_use_private_tmpdir():
     commands = []
     for doc in (REPO / "docs").rglob("*.md"):
         for line in doc.read_text(encoding="utf-8").replace("\\\n", " ").splitlines():
-            if "sudo -u docrag " in line and "docrag-ingest" in line and " add " in line:
+            if "sudo -u docrag " in line and "docrag " in line.split("sudo -u docrag ", 1)[1] and " add " in line:
                 commands.append(line)
     assert commands
     for command in commands:
-        assert "TMPDIR=/srv/docrag/tmp" in command.split("sudo -u docrag ", 1)[1].split("docrag-ingest", 1)[0]
+        assert "TMPDIR=/srv/docrag/tmp" in command.split("sudo -u docrag ", 1)[1].split(" add ", 1)[0]
 
 
 def test_missing_windows_notice_wheel(tmp_path, monkeypatch):
@@ -394,7 +427,7 @@ def test_pdfium_notices(tmp_path):
 
 
 def test_glibc_and_windows_bundles_carry_the_pinned_docmill():
-    """docmill, built from one pinned commit with docling-parse, ships in the glibc and Windows no-python bundles
+    """docmill, built from one pinned commit with docling-parse, ships in the glibc and Windows bundles
     with docling-parse's resources, docmill's notices and the models' pins; the models are exported in CI, checked
     against those pins, converted with in a smoke test, and published beside the bundles in SHA256SUMS."""
     import re
@@ -419,11 +452,12 @@ def test_glibc_and_windows_bundles_carry_the_pinned_docmill():
         "windows-x86_64": "docmill.exe", "linux-x86_64": None, "linux-x86_64-glibc": "docmill"}
     steps = {s.get("name", ""): s.get("run", "") for s in jobs["bundle"]["steps"]}
     assemble = steps["Assemble one folder with everything"]
-    assert 'docmill-build/DOCMILL_NOTICES.txt docling-models.sums "$d-no-python/"' in assemble
-    assert 'cp -r docmill-build/docling-parse-resources "$d-no-python/"' in assemble
-    smoke = steps["Convert a PDF with each extracted bundle's docmill and the release's models"]
-    assert "sha256sum -c --quiet ../docling-models.sums" in smoke and "tests/fixtures/stations.pdf" in smoke
-    install = next(r for n, r in steps.items() if n.startswith("Install a server with install.sh --no-python"))
+    assert 'docmill-build/DOCMILL_NOTICES.txt docling-models.sums "$d/"' in assemble
+    assert 'cp -r docmill-build/docling-parse-resources "$d/"' in assemble
+    smoke = next(r for n, r in steps.items() if n.startswith("Test each extracted bundle"))
+    assert "sha256sum -c --quiet ../docling-models.sums" in smoke
+    assert "stations.pdf" in (REPO / "scripts/smoke_bundle.py").read_text(encoding="utf-8")
+    install = next(r for n, r in steps.items() if n.startswith("Install a server with install.sh"))
     assert "DOCRAG_DOCLING_MODELS_URL=file://" in install and "stations.pdf" in install
     # The release publishes the bundles and the models, not the docmill builds the bundles took docmill from.
     release = jobs["release"]

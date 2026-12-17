@@ -1,10 +1,13 @@
-"""The opt-in Rust exporter (`docrag export-md`, exporter = "rust") writes the same Markdown as the Python one.
+"""docrag exports DoclingDocument JSON to the Markdown and figures docrag 0.4's Python exporter wrote (`ingest._export`
+on docling-core, kept as goldens in tests/goldens/).
 
-Fixtures are small DoclingDocument graphs (tests/fixtures/export, from scripts/make_export_fixtures.py); the Python
-exporter on docling-core is the reference."""
+Each document goes through `docrag add` with the fake docmill of tests/test_writer_publish_rust.py, which hands a
+DoclingDocument back as it is. Fixtures are small DoclingDocument graphs (tests/fixtures/export, from
+scripts/make_export_fixtures.py). Figures are compared by pixels."""
 
+import copy
 import json
-import os
+import re
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -12,66 +15,106 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, RUST, docrag, ingest, write_cfg
-from docrag_ingest import cli, ingest as pipeline, store
+from conftest import REPO, RUST, docrag
+from test_writer_publish_rust import ARGS, setup  # noqa: F401 (setup is a fixture)
 
 FIXTURES = REPO / "tests" / "fixtures" / "export"
 
 
-def load(name: str):
-    from docling_core.types.doc import DoclingDocument
-
-    return DoclingDocument.load_from_json(FIXTURES / f"{name}.json")
+def fixture(name: str) -> bytes:
+    return (FIXTURES / f"{name}.json").read_bytes()
 
 
 def pixels(path: Path) -> tuple:
     from PIL import Image
 
     with Image.open(path) as img:
-        return img.size, img.mode, img.tobytes()
+        return img.size, img.convert("RGBA").tobytes()
 
 
-def both(tmp_path: Path, name: str, md_name: str = "sub/a b.md.zst") -> tuple[str, str, Path, Path]:
-    py_stage, rs_stage = tmp_path / "py", tmp_path / "rs"
+def figures(root: Path) -> dict:
+    """Every figure under `root` as `<stem>_assets/fig_NNN.png` with its pixels."""
+    return {f"{p.parent.name}/{p.name}": pixels(p) for p in sorted(root.rglob("*.png"))}
+
+
+def unzst(path: Path) -> str:
+    import zstandard
+
+    return zstandard.ZstdDecompressor().decompressobj().decompress(path.read_bytes()).decode("utf-8")
+
+
+def stored(tmp_path: Path, env: dict, doc, name: str = "sub/a b.html", extra: list[str] = ()) -> dict:
+    """`docrag add` of one document (DoclingDocument JSON as a dict or bytes) into a store of its own: the stored
+    Markdown and figures, or docrag's error when it refuses."""
+    n = len(list(tmp_path.glob("store-*")))
+    store, src = tmp_path / f"store-{n}", tmp_path / f"in-{n}"
+    (src / name).parent.mkdir(parents=True)
+    (src / name).write_bytes(doc if isinstance(doc, bytes) else json.dumps(doc).encode())
+    r = docrag(["add", str(src), *ARGS, "--version", "1", "--md", str(store / "md"), "--raw", str(store / "raw"),
+                "--archive", str(store / "archive"), "--no-index", *extra], tmp_path, env)
+    version = store / "md" / "docs" / "acme" / "widget" / "v1"
+    if r.returncode:
+        assert not list(version.rglob("*.md*")), r.stderr
+        return {"error": r.stderr}
+    md, = version.rglob("*.md.zst")
+    return {"markdown": unzst(md), "figures": figures(version)}
+
+
+def exported(tmp_path: Path, doc, md_name: str = "sub/a b.md.zst", caption_url: str = "",
+             caption_model: str = "") -> dict:
+    """What docrag 0.4's Python exporter wrote for `doc` (while recording goldens only)."""
+    from docling_core.types.doc import DoclingDocument
+    from docrag_ingest import ingest as pipeline
+
+    data = json.loads(doc) if isinstance(doc, bytes) else copy.deepcopy(doc)
+    pipeline._drop_docmill_meta(data)  # as the Python writer read docmill's JSON
+    stage = tmp_path / f"py-{len(list(tmp_path.glob('py-*')))}"
     with ExitStack() as stack:
-        py = pipeline._export(load(name), py_stage, md_name, None, stack, "", "")
-        rs = pipeline._export_rust(load(name), rs_stage, md_name, None, stack)
-    return py, rs, py_stage, rs_stage
+        text = pipeline._export(DoclingDocument.model_validate(data), stage, md_name, None, stack, caption_url,
+                                caption_model)
+    return {"markdown": text, "figures": figures(stage)}
+
+
+def same(tmp_path: Path, env: dict, golden, doc) -> str:
+    """docrag stores `doc` as the Python exporter wrote it. Returns the Markdown."""
+    rs = stored(tmp_path, env, doc)
+    assert "error" not in rs, rs["error"]
+    golden.check(rs, lambda: exported(tmp_path, doc))
+    return rs["markdown"]
+
+
+def refused(tmp_path: Path, env: dict, doc) -> str:
+    """docrag refuses `doc` and publishes nothing. Returns its error."""
+    rs = stored(tmp_path, env, doc)
+    assert "error" in rs, rs["markdown"]
+    return rs["error"]
 
 
 @pytest.mark.parametrize("name", ["paged", "flat", "lists", "nested", "stations"])
-def test_rust_export_matches_python(tmp_path, monkeypatch, name):
-    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    py, rs, py_stage, rs_stage = both(tmp_path, name)
-    assert rs == py
-    figures = sorted(p.relative_to(py_stage) for p in py_stage.rglob("*.png"))
-    assert figures == sorted(p.relative_to(rs_stage) for p in rs_stage.rglob("*.png"))
-    for figure in figures:
-        assert pixels(py_stage / figure) == pixels(rs_stage / figure)
+def test_export_matches_python(setup, golden, name):
+    tmp_path, env = setup
+    same(tmp_path, env, golden, fixture(name))
 
 
-def test_table_digits_beyond_ascii_align_as_in_python(tmp_path, monkeypatch):
+def test_table_digits_beyond_ascii_align_as_in_python(setup, golden):
     """tabulate right-aligns a column Python's float() reads, and float() reads every Unicode decimal digit."""
     from docling_core.types.doc import DoclingDocument, TableCell, TableData
 
-    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
+    tmp_path, env = setup
     rows = [["name", "value", "mixed"], ["a", "١٢٣", "1٢"], ["bb", "4", "x"], ["c", "٤٥", "۳_۴"], ["d", "１０", "߁"]]
     cells = [TableCell(text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
                        end_col_offset_idx=c + 1, column_header=r == 0)
              for r, row in enumerate(rows) for c, text in enumerate(row)]
     doc = DoclingDocument(name="digits")
     doc.add_table(data=TableData(num_rows=len(rows), num_cols=3, table_cells=cells))
-    with ExitStack() as stack:
-        py = pipeline._export(doc, tmp_path / "py", "a.md", None, stack, "", "")
-        rs = pipeline._export_rust(doc, tmp_path / "rs", "a.md", None, stack)
-    assert rs == py
-    assert "|     ١٢٣ |" in py  # right-aligned as a number
+    assert "|     ١٢٣ |" in same(tmp_path, env, golden, doc.export_to_dict())  # right-aligned as a number
 
 
-def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
+def test_fixtures_cover_the_layout(setup):
     """The cases the fixtures exist for, so a regenerated fixture cannot quietly drop one."""
-    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    paged, _, stage, _ = both(tmp_path, "paged")
+    tmp_path, env = setup
+    rs = stored(tmp_path, env, fixture("paged"))
+    paged = rs["markdown"]
     assert paged.startswith("## Figures\n\n![fig_005](<a%20b_assets/fig_005.png>)\n\n<!-- page: 1 -->\n\n")
     assert "\n\n<!-- page: 2 -->\n\n\n\n<!-- page: 3 -->\n\n" in paged  # an empty page keeps its marker
     assert "\n\nFigure 1 [pump] curve\n\n![fig_002 (p.1): Figure 1 \\[pump\\] curve](<a%20b_assets/fig_002.png>)\n" \
@@ -82,126 +125,57 @@ def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     assert "| GND   |       0 |\n\nNote\\_1: at 25 °C\nmeasured\n\n" in paged and paged.count("Note\\_1") == 1
     assert "echo '<!-- page: 2 -->'" in paged and paged.count("<!-- page: 2 -->") == 2
     assert "## Figures\n\n![fig_001 (p.1)](<a%20b_assets/fig_001.png>)\n\n\n<!-- page: 2 -->" in paged  # furniture
-    assert "fig_003" not in paged and not (stage / "a b_assets" / "fig_003.png").exists()  # 40 px: skipped
-    flat, _, _, _ = both(tmp_path / "flat", "flat")
+    assert "fig_003" not in paged and "a b_assets/fig_003.png" not in rs["figures"]  # 40 px: skipped
+    flat = stored(tmp_path, env, fixture("flat"))["markdown"]
     assert "\n\nDiagram one\nwith\\_two lines\n\n" in flat and "- a) a) lettered\n2. unmarked\n" in flat
     assert flat.endswith("\n\n## Figures\n\n![fig_002](<a%20b_assets/fig_002.png>)\n")
     # Blocks inside a list item: indented to the item's content column, with a blank line before the next item.
-    lists, _, _, _ = both(tmp_path / "lists", "lists")
+    lists = stored(tmp_path, env, fixture("lists"))["markdown"]
     assert "- Start the pool:\n\n  ```\n  SQL> execute start_pool;\n    indented\n  ```\n\n- A plain item\n" in lists
     assert "\n  - sub one\n  - sub two\n\n    ```\n    deep code\n    ```\n\n  A closing paragraph  \n" in lists
     assert "10. Tenth\n\n    ```\n    ten\n    ```\n\n- b) Lettered\n\n  Lettered body.\n\n3. \n   ```\n" in lists
     # A table in a table cell is flattened to its cells' text, unescaped and without its caption.
     assert "| range    | Index options:  min max both_required both_required |" in lists and "Range options" not in lists
     # Blocks directly in a nested list are indented to its level; a sub-list after a table is no empty item.
-    nested, _, _, _ = both(tmp_path / "nested", "nested")
+    nested = stored(tmp_path, env, fixture("nested"))["markdown"]
     assert "- options\n    Encryption options\n\n    | Option " in nested
     assert "| algorithm | string |\n        - AEAD\\_DETERMINISTIC\n        - AEAD\\_RANDOM\n    ```\n    aws: {\n" in nested
     assert "1. Build it with one of:\n    - generic\n        ```\n        ./configure --with-pdo-odbc=generic\n\n" \
            "        # done\n        ```" in nested
 
 
-def test_rust_zst_matches_the_store(tmp_path):
-    out = tmp_path / "x.md.zst"
-    r = subprocess.run([RUST, "export-md", FIXTURES / "paged.json", "--stage", tmp_path, "--name", "x.md.zst",
-                        "--out", out], capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    import zstandard
+def test_stored_zst_is_the_python_writers(setup, golden):
+    """The compressed Markdown is byte for byte what the Python writer's `store.stage_markdown` wrote."""
+    tmp_path, env = setup
+    stored(tmp_path, env, fixture("paged"))
+    md, = (tmp_path / "store-0").rglob("*.md.zst")
 
-    text = zstandard.ZstdDecompressor().decompress(out.read_bytes(), max_output_size=1 << 20)
-    store.stage_markdown(tmp_path / "py.md.zst", text, "x.md", True)
-    assert (tmp_path / "py.md.zst").read_bytes() == out.read_bytes()
+    def python():
+        from docrag_ingest import store
 
+        text = exported(tmp_path, fixture("paged"))["markdown"]
+        store.stage_markdown(tmp_path / "py.md.zst", text.encode("utf-8"), "sub/a b.md", True)
+        return (tmp_path / "py.md.zst").read_bytes()
 
-def test_figure_text_from_the_pdf_is_passed_in(tmp_path, monkeypatch):
-    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    monkeypatch.setattr(pipeline, "_figure_text", lambda pdf, pic, cache, stack: "VIN · GND" if pic.prov else "")
-    py, rs, _, _ = both(tmp_path, "paged")
-    assert rs == py and "> [text in figure, from the PDF: VIN · GND]" in rs
+    golden.check(md.read_bytes(), python)
 
 
-def fake_docmill(tmp_path: Path, graph: Path) -> Path:
-    program = tmp_path / "fake_docmill.py"
-    program.write_text(f"""#!{sys.executable}
-import shutil, sys
-from pathlib import Path
-_, command, src, *args = sys.argv
-shutil.copyfile({str(graph)!r}, Path(args[-1]) / (Path(src).stem + '.json'))
-""")
-    if os.name == "nt":
-        exe = tmp_path / "fake_docmill.cmd"
-        exe.write_text(f'@"{sys.executable}" "{program}" %*')
-        return exe
-    program.chmod(0o700)
-    return program
-
-
-@pytest.mark.parametrize("through_rust", [False, True])
-def test_exporter_rust_builds_the_same_store(tmp_path, env, through_rust):
-    """`exporter = "rust"` in docrag.toml: the stored Markdown and figures match a store built the default way."""
-    env = dict(env, DOCRAG_DOCMILL=str(fake_docmill(tmp_path, FIXTURES / "paged.json")))
-    if not through_rust:
-        env["DOCRAG_BIN"] = str(RUST)  # `docrag ingest` passes its own path to the writer
-    stores = {}
-    for exporter in ("python", "rust"):
-        folder = tmp_path / exporter
-        write_cfg(folder, md=folder / "md", allow_upload=True,
-                  extra=f'converter = "docmill"\nexporter = "{exporter}"')
-        (folder / "manual.html").write_text("original")
-        args = ["manual.html", "--vendor", "v", "--tool", "t", "--version", "1"]
-        r = docrag(["ingest", *args], folder, env) if through_rust else ingest(["add", *args], folder, env)
-        assert r.returncode == 0, r.stderr
-        stores[exporter] = folder / "md"
-    files = {k: sorted(p.relative_to(v) for p in v.rglob("*") if p.is_file() and p.name != "manifest.tsv"
-                       and not p.name.startswith(".")) for k, v in stores.items()}
-    assert files["python"] == files["rust"] and any(p.suffix == ".zst" for p in files["rust"])
-    for rel in files["rust"]:
-        a, b = stores["python"] / rel, stores["rust"] / rel
-        assert (pixels(a) == pixels(b)) if rel.suffix == ".png" else (a.read_bytes() == b.read_bytes()), rel
-    assert docrag(["grep", "Second step", "--md", str(stores["rust"])], tmp_path, env).stdout
-
-
-def test_exporter_rejections(tmp_path, env, monkeypatch):
-    with pytest.raises(ValueError, match="Set exporter to python or rust"):
-        cli.validate_config({"exporter": "perl"})
-    write_cfg(tmp_path, md=tmp_path / "md", extra='exporter = "perl"')
-    r = docrag(["ls"], tmp_path, env)
-    assert r.returncode == 1 and "Set exporter to python or rust." in r.stderr
-    monkeypatch.setenv("DOCRAG_BIN", str(tmp_path / "missing-docrag"))
-    # A missing program is not the document's fault: ConverterMissing is reported without "Check the document".
-    with ExitStack() as stack, pytest.raises(pipeline.ConverterMissing, match="Set DOCRAG_BIN to the docrag program"):
-        pipeline._export_rust(load("flat"), tmp_path / "s", "x.md", None, stack)
-
-
-def test_export_md_refuses_bad_input(tmp_path, env):
-    bad = tmp_path / "bad.json"
-    for content, message in [("{", "is not valid JSON"), (json.dumps({"x": 1}), "not DoclingDocument JSON")]:
-        bad.write_text(content)
-        r = docrag(["export-md", str(bad), "--stage", str(tmp_path), "--name", "x.md", "--out", str(tmp_path / "o.md")],
-                   tmp_path, env)
-        assert r.returncode == 1 and message in r.stderr, r.stderr
-    doc = json.loads((FIXTURES / "flat.json").read_text())
+def test_bad_json_is_refused(setup):
+    tmp_path, env = setup
+    assert "docmill wrote invalid JSON" in refused(tmp_path, env, b"{")
+    assert "not valid DoclingDocument JSON" in refused(tmp_path, env, {"x": 1})
+    doc = json.loads(fixture("flat"))
     doc["pictures"][0]["image"]["uri"] = "data:image/png;base64,bm90IGEgcG5n"
-    bad.write_text(json.dumps(doc))
-    r = docrag(["export-md", str(bad), "--stage", str(tmp_path), "--name", "x.md", "--out", str(tmp_path / "o.md")],
-               tmp_path, env)
-    assert r.returncode == 1 and 'Picture 1 has an embedded image that is not a PNG. Export this document with ' \
-                                  'exporter = "python".' in r.stderr
+    assert "Picture 1 has an embedded image that is not a PNG. Report this document and this message to the docrag " \
+           "maintainers." in refused(tmp_path, env, doc)
 
 
-def test_export_md_refuses_what_docling_core_refuses(tmp_path, env):
-    """A table docling-core refuses, a reference it cannot resolve and nesting too deep to export fail export-md with
-    a reason; none drops content and exits 0."""
+def test_refuses_what_docling_core_refuses(setup):
+    """A table docling-core refuses, a reference it cannot resolve and nesting too deep to export fail the add with
+    a reason; none drops content and publishes."""
     from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, TableCell, TableData
 
-    def run(doc: dict) -> str:
-        graph, out = tmp_path / "g.json", tmp_path / "o.md"
-        graph.write_text(json.dumps(doc))
-        out.unlink(missing_ok=True)
-        r = docrag(["export-md", str(graph), "--stage", str(tmp_path), "--name", "x.md", "--out", str(out)],
-                   tmp_path, env)
-        assert r.returncode == 1 and not out.exists(), r.stderr
-        return r.stderr
+    tmp_path, env = setup
 
     def table(rows: int, cols: int) -> dict:
         d = DoclingDocument(name="t")
@@ -212,36 +186,22 @@ def test_export_md_refuses_what_docling_core_refuses(tmp_path, env):
         doc["tables"][0]["data"].update(num_rows=rows, num_cols=cols)
         return doc
 
-    assert "Table of 100001x50 cells exceeds the limit of 1000000 cells" in run(table(100_001, 50))
+    assert "Table of 100001x50 cells exceeds the limit of 1000000 cells" in refused(tmp_path, env, table(100_001, 50))
     many = table(1000, 1000)
     for i in range(1, 6):
         many["tables"].append({**many["tables"][0], "self_ref": f"#/tables/{i}"})
         many["body"]["children"].append({"$ref": f"#/tables/{i}"})
-    assert "Document tables declare 6000000 cells in total, exceeding the limit of 5000000" in run(many)
+    assert "Document tables declare 6000000 cells in total, exceeding the limit of 5000000" in refused(
+        tmp_path, env, many)
     dangling = table(1, 1)
     dangling["tables"][0]["captions"] = [{"$ref": "#/texts/0"}]
-    assert "list index out of range" in run(dangling)
+    assert "list index out of range" in refused(tmp_path, env, dangling)
     deep = DoclingDocument(name="d")
     parent = None
     for _ in range(300):
         parent = deep.add_group(label=GroupLabel.SECTION, parent=parent)
     deep.add_text(label=DocItemLabel.PARAGRAPH, text="deep", parent=parent)
-    assert "nests items more than 256 levels deep" in run(deep.export_to_dict())
-
-
-def export_both(tmp_path: Path, doc: dict) -> tuple[str, str]:
-    """Python's `_export` and `docrag export-md` on one document; Rust's text is its error when it refuses."""
-    from docling_core.types.doc import DoclingDocument
-
-    graph = tmp_path / "graph.json"
-    graph.write_text(json.dumps(doc))
-    with ExitStack() as stack:
-        py = pipeline._export(DoclingDocument.model_validate(doc), tmp_path / "py", "x.md", None, stack, "", "")
-    out = tmp_path / "rs.md"
-    out.unlink(missing_ok=True)
-    r = subprocess.run([str(RUST), "export-md", str(graph), "--stage", str(tmp_path / "rs"), "--name", "x.md", "--out",
-                        str(out)], capture_output=True, text=True)
-    return py, out.read_text(encoding="utf-8") if r.returncode == 0 else r.stderr
+    assert "nests items more than 256 levels deep" in refused(tmp_path, env, deep.export_to_dict())
 
 
 def located(page: int):
@@ -250,10 +210,12 @@ def located(page: int):
     return ProvenanceItem(page_no=page, charspan=(0, 1), bbox=BoundingBox(l=0, t=10, r=50, b=0))
 
 
-def test_items_with_no_page_are_left_out_as_in_python(tmp_path):
+def test_items_with_no_page_are_left_out_as_in_python(setup, golden):
     """With pages, docling-core leaves an item with no location of its own off every page (its children and
     captions are judged on their own); Rust used to put it under the page before it."""
     from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, Size, TableCell, TableData
+
+    tmp_path, env = setup
 
     def cell(text):
         return TableCell(text=text, start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0,
@@ -283,17 +245,17 @@ def test_items_with_no_page_are_left_out_as_in_python(tmp_path):
     d.add_text(label=DocItemLabel.TEXT, text="run a ", parent=run, prov=located(2))
     d.add_text(label=DocItemLabel.TEXT, text="run b", parent=run)
     d.add_text(label=DocItemLabel.PARAGRAPH, text="unlocated last")
-    py, rs = export_both(tmp_path, d.export_to_dict())
-    assert rs == py
+    py = same(tmp_path, env, golden, d.export_to_dict())
     assert "unlocated" not in py.replace("caption unlocated", "").replace("unlocated parent", "")
     assert "located child" in py and "caption located" in py and "run a" in py and "run b" not in py
 
 
-def test_item_meta_is_written_as_python_writes_it(tmp_path):
+def test_item_meta_is_written_as_python_writes_it(setup, golden):
     """docling-core writes an item's meta after it (a floating item's after its footnotes and captions, a group's
-    after its children). Rust writes the same, and refuses meta it cannot place or format as Python does."""
+    after its children). docrag writes the same, and refuses meta it cannot place or format as Python does."""
     from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel, TableCell, TableData
 
+    tmp_path, env = setup
     d = DoclingDocument(name="m")
     d.add_text(label=DocItemLabel.PARAGRAPH, text="Para one")
     parent = d.add_text(label=DocItemLabel.PARAGRAPH, text="parent para")
@@ -323,41 +285,43 @@ def test_item_meta_is_written_as_python_writes_it(tmp_path):
                                                                      {"class_name": "PIE__chart", "confidence": 0.9}]}}
     doc["groups"][0]["meta"] = {"summary": {"text": "section summary"}}
     doc["body"]["meta"] = {"summary": {"text": "body summary"}}
-    py, rs = export_both(tmp_path, doc)
-    assert rs == py and "Pie chart" in py and "[2, 1.5e-05, 1e+16, 0.25, True, None, \"it's\", {'k': 'v'}]" in py
+    py = same(tmp_path, env, golden, doc)
+    assert "Pie chart" in py and "[2, 1.5e-05, 1e+16, 0.25, True, None, \"it's\", {'k': 'v'}]" in py
     assert "never written" not in py
 
-    def refused(change) -> str:
+    def refusal(change) -> str:
         changed = json.loads(json.dumps(doc))
         change(changed)
-        py, rs = export_both(tmp_path, changed)
-        assert rs != py and 'Export this document with exporter = "python".' in rs, rs
-        return rs
+        error = refused(tmp_path, env, changed)
+        assert "Report this document and this message to the docrag maintainers." in error, error
+        return error
 
-    assert "meta field language" in refused(
+    assert "meta field language" in refusal(
         lambda c: c["texts"][0]["meta"].update(language={"code": "en", "confidence": 0.5}))
-    assert "more than one custom meta field" in refused(lambda c: c["texts"][0]["meta"].update(acme__more=1))
+    assert "more than one custom meta field" in refusal(lambda c: c["texts"][0]["meta"].update(acme__more=1))
     lists = DoclingDocument(name="l")
     lists.add_list_item(text="item", parent=lists.add_group(label=GroupLabel.LIST))
     listed = lists.export_to_dict()
     listed["texts"][0]["meta"] = {"summary": {"text": "item summary"}}
-    assert "in a way the Rust exporter does not copy yet" in export_both(tmp_path, listed)[1]
+    assert "in a way docrag does not copy yet" in refused(tmp_path, env, listed)
     paged = json.loads(json.dumps(doc))
     paged["pages"] = {"1": {"page_no": 1, "size": {"width": 100, "height": 100}}}
     for collection in ("texts", "tables", "pictures"):
         for it in paged[collection]:
             it["prov"] = [json.loads(located(1).model_dump_json())]
-    assert "#/groups/0 has meta" in export_both(tmp_path, paged)[1]  # docling-core repeats it on each page
+    assert "#/groups/0 has meta" in refused(tmp_path, env, paged)  # docling-core repeats it on each page
     del paged["groups"][0]["meta"], paged["body"]["meta"]
-    py, rs = export_both(tmp_path, paged)
-    assert rs == py and "<!-- page: 1 -->" in py and "code summary" in py
+    py = same(tmp_path, env, golden, paged)
+    assert "<!-- page: 1 -->" in py and "code summary" in py
 
 
-def test_office_charts_cells_and_hidden_layers_as_in_python(tmp_path):
+def test_office_charts_cells_and_hidden_layers_as_in_python(setup, golden):
     """What docmill's Office documents hold: a chart's data as `tabular_chart` meta (a table of its own), a picture
     with a description in a table cell, a hidden sheet's table (`invisible`), and cells of spaces, which make a
-    column text in docling-core while a header keeps its spaces. Rust writes them as Python does."""
+    column text in docling-core while a header keeps its spaces. docrag writes them as Python does."""
     from docling_core.types.doc import ContentLayer, DoclingDocument, RichTableCell, TableCell, TableData
+
+    tmp_path, env = setup
 
     def grid(rows, header=True):
         return TableData(num_rows=len(rows), num_cols=len(rows[0]), table_cells=[TableCell(
@@ -377,26 +341,22 @@ def test_office_charts_cells_and_hidden_layers_as_in_python(tmp_path):
     data = json.loads(grid([["first ", "second"], ["1", "5"], ["2", "x"]]).model_dump_json())
     doc["pictures"][0]["meta"] = {"tabular_chart": {"title": "Sales", "chart_data": data}}
     doc["pictures"][1]["meta"] = {"description": {"text": "A red square"}}
-    py, rs = export_both(tmp_path, doc)
-    assert rs == py
+    py = same(tmp_path, env, golden, doc)
     assert "|   first  | second   |" in py and "A red square" in py and "hidden sheet" not in py
     assert "| Day    |   Total  |" in py and "| 30     |       30 |" in py
     big = json.loads(json.dumps(doc))
     big["pictures"][0]["meta"]["tabular_chart"]["chart_data"]["num_rows"] = 2_000_000
-    graph = tmp_path / "big.json"
-    graph.write_text(json.dumps(big))
-    r = subprocess.run([str(RUST), "export-md", str(graph), "--stage", str(tmp_path / "big"), "--name", "x.md",
-                        "--out", str(tmp_path / "big.md")], capture_output=True, text=True)
-    assert r.returncode != 0 and "Table of 2000000x2 cells exceeds the limit of 1000000 cells" in r.stderr
+    assert "Table of 2000000x2 cells exceeds the limit of 1000000 cells" in refused(tmp_path, env, big)
 
 
-def test_links_checkboxes_cells_and_lists_as_in_python(tmp_path):
+def test_links_checkboxes_cells_and_lists_as_in_python(setup, golden):
     """Found converting the docx and HTML corpora with docmill: hyperlinks as pydantic and `Path` normalise them,
     checkboxes, headings in table cells (plain text there), columns of `1,500`, `True` or `1e999`, Unicode-digit
     list markers, sub-lists that open several lists at once, and a picture's meta in a list."""
     from docling_core.types.doc import (DocItemLabel, DoclingDocument, GroupLabel, RichTableCell, TableCell,
                                         TableData)
 
+    tmp_path, env = setup
     d = DoclingDocument(name="mix")
     links = ["https://foo.com", "https://foo.com?q=bar", "HTTP://EX.com:80/a/./b/../c", "https://例え.jp/ä",
              "http://es.wikipedia.org/wiki/Faraón", "file:///C:\\TEMP\\ékezet.docx", "#anchor", "a//b/./c/",
@@ -432,8 +392,7 @@ def test_links_checkboxes_cells_and_lists_as_in_python(tmp_path):
     d.add_picture(parent=listed)
     doc = d.export_to_dict()
     doc["pictures"][0]["meta"] = {"description": {"text": "a picture in a list"}}
-    py, rs = export_both(tmp_path, doc)
-    assert rs == py
+    py = same(tmp_path, env, golden, doc)
     for part in ("(https://foo.com/)", "(https://foo.com/?q=bar)", "(http://ex.com/a/c)", "xn--r8jz45g.jp/%C3%A4",
                  "Fara%C3%B3n", "(https://en.wikipedia.org/wiki/W^X?a=^#^)", "(https://a.org/%5E^)", "(file:///C:/TEMP/%C3%A9kezet.docx)", "(a/b/c)", "- [x] done", "- [ ] spaced",
                  "| Cell heading |", "１. 第一行", "-   -   -   - deep", "a picture in a list"):
@@ -553,26 +512,36 @@ def test_docling_core_schema_is_current():
     assert stored == current, "Run scripts/docling_core_schema.py."
 
 
-def disagreements(tmp_path, cases) -> list[str]:
-    """The cases `docrag check-docling` and `DoclingDocument.model_validate` judge differently: one refuses and the
-    other does not, or the pydantic error type (else docling-core's message) differs."""
-    import copy
+def verdict(doc: dict):
+    """`DoclingDocument.model_validate`'s verdict on `doc` (while recording goldens only): None when it loads, else
+    the pydantic error types it names, with its message when it names none or a value error (docling-core's own
+    sentence)."""
     import warnings
 
     from docling_core.types.doc import DoclingDocument
 
-    files, expected = [], {}
-    for i, (name, doc) in enumerate(cases):
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            DoclingDocument.model_validate(copy.deepcopy(doc))
+        return None
+    except Exception as exc:  # a ValidationError, or what a docling-core validator raises
+        message = " ".join(str(exc).split()) or type(exc).__name__
+        types = sorted(set(re.findall(r"\[type=([^,\]\s]+)", message)))
+        return {"types": types, **({"text": message} if not types or "value_error" in types else {})}
+
+
+def disagreements(tmp_path, golden, cases) -> list[str]:
+    """The cases `docrag check-docling` and docling-core (`verdict`, kept as a golden) judge differently: one refuses
+    and the other does not, or the pydantic error type (else docling-core's message) differs."""
+    files = []
+    for i, (_, doc) in enumerate(cases):
         path = tmp_path / f"{i}.json"
         path.write_text(json.dumps(doc))
         files.append(str(path))
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                DoclingDocument.model_validate(copy.deepcopy(doc))
-            expected[str(path)] = (name, None)
-        except Exception as exc:  # a ValidationError, or what a docling-core validator raises
-            expected[str(path)] = (name, " ".join(str(exc).split()) or type(exc).__name__)
+    # Only the number of cases is compared here; the verdicts are compared below, one by one.
+    expected = golden.check(len(cases), lambda: [verdict(doc) for _, doc in cases],
+                            normalize=lambda v: len(v) if isinstance(v, list) else v)
     # In batches: Windows limits a command line to 32,767 characters.
     out = "".join(subprocess.run([str(RUST), "check-docling", *files[i:i + 100]], capture_output=True, text=True,
                                   check=True).stdout for i in range(0, len(files), 100))
@@ -580,25 +549,25 @@ def disagreements(tmp_path, cases) -> list[str]:
     wrong = []
     for line in out.splitlines():
         row = json.loads(line)
-        name, python = expected[row["file"]]
-        rust = row["error"]
+        i = files.index(row["file"])
+        name, python, rust = cases[i][0], expected[i], row["error"]
         if (python is None) != (rust is None):
             wrong.append(f"{name}: python {python!r}, rust {rust!r}")
         elif rust is not None:
             kind = rust.rsplit("[type=", 1)[1].rstrip("]") if "[type=" in rust else None
             reason = " ".join(rust.removeprefix("The document is not valid DoclingDocument JSON. ").split())
-            if (f"type={kind}" not in python) if kind else (reason not in python):
+            if (kind not in python.get("types", [])) if kind else (reason not in python.get("text", "")):
                 wrong.append(f"{name}: python {python!r}, rust {rust!r}")
     return wrong
 
 
-def test_rust_refuses_what_docling_core_refuses(tmp_path):
+def test_rust_refuses_what_docling_core_refuses(tmp_path, golden):
     """Every mutation of a document holding every item type is refused by the Rust check exactly when
     `DoclingDocument.model_validate` refuses it, with the same pydantic error type."""
     base = every_item_type()
     cases = [("unchanged", base), *mutations(base)]
     assert len(cases) > 2000
-    wrong = disagreements(tmp_path, cases)
+    wrong = disagreements(tmp_path, golden, cases)
     assert not wrong, "\n".join(wrong[:40]) + f"\n... {len(wrong)} in all"
 
 
@@ -640,18 +609,18 @@ def changed(doc: dict, path: str, value) -> dict:
     ("version", "1.x"), ("pages.1.page_no", "1"), ("pages.01", "moved"), ("pages.01", "copied"),
     ("pages.x", "copied"),
 ])
-def test_rust_checks_what_docling_core_validators_check(tmp_path, path, value):
+def test_rust_checks_what_docling_core_validators_check(tmp_path, golden, path, value):
     """The checks docling-core makes in code rather than in its schema agree with Python's."""
     doc = every_item_type()
     if path.startswith("pages.") and value in ("moved", "copied"):
         doc["pages"][path.split(".")[1]] = doc["pages"]["1"] if value == "copied" else doc["pages"].pop("1")
     else:
         doc = changed(doc, path, value)
-    wrong = disagreements(tmp_path, [(f"{path} = {value!r}", doc)])
+    wrong = disagreements(tmp_path, golden, [(f"{path} = {value!r}", doc)])
     assert not wrong, wrong[0]
 
 
-def test_rust_checks_field_items_and_table_cell_text(tmp_path):
+def test_rust_checks_field_items_and_table_cell_text(tmp_path, golden):
     """A field item with two keys is refused, and a table cell without text takes its bbox token, as in Python."""
     doc = every_item_type()
     key = next(t for t in doc["texts"] if t["label"] == "field_key")
@@ -662,16 +631,17 @@ def test_rust_checks_field_items_and_table_cell_text(tmp_path):
     cell["tables"][0]["data"]["table_cells"][0]["bbox"] = {"l": 0, "t": 0, "r": 1, "b": 1, "token": "tok"}
     bad = changed(every_item_type(), "tables.0.data.table_cells.0.text", ...)
     bad["tables"][0]["data"]["table_cells"][0]["bbox"] = {"l": 0, "t": 0, "r": 1, "b": 1, "token": 5}
-    wrong = disagreements(tmp_path, [("two keys", doc), ("bbox token", cell), ("token not text", bad)])
+    wrong = disagreements(tmp_path, golden, [("two keys", doc), ("bbox token", cell), ("token not text", bad)])
     assert not wrong, wrong
 
 
-def test_inline_groups_and_heading_children_in_lists_as_in_python(tmp_path):
+def test_inline_groups_and_heading_children_in_lists_as_in_python(setup, golden):
     """tdf32363.docx: docling-core's list serializer appends an inline group in a list to the part before it (after a
     space when the group belongs to a heading with text), and writes a heading's other children in a list as list
     parts of their own, one line each at the list's indent."""
     from docling_core.types.doc import DocItemLabel, DoclingDocument, GroupLabel
 
+    tmp_path, env = setup
     d = DoclingDocument(name="inline")
     outer = d.add_group(label=GroupLabel.LIST)
     item = d.add_list_item(text="first", parent=outer)
@@ -686,6 +656,5 @@ def test_inline_groups_and_heading_children_in_lists_as_in_python(tmp_path):
     d.add_text(label=DocItemLabel.TEXT, text="to all.", parent=thanks)
     d.add_text(label=DocItemLabel.TEXT, text="A. Author", parent=heading)
     d.add_text(label=DocItemLabel.TEXT, text="After the list")
-    py, rs = export_both(tmp_path, d.export_to_dict())
-    assert rs == py
+    py = same(tmp_path, env, golden, d.export_to_dict())
     assert "\n    Press F9.Thensave.\n## Thanks Special thanksto all.\nA. Author\n\nAfter the list" in py

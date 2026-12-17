@@ -1,27 +1,27 @@
-"""Opt-in figure captions (`--caption-url`, `--caption-model`). The Python exporter (`vision.py`, the openai client),
-the Rust exporter (`docrag export-md`, exporter = "rust") and the Rust writer (writer = "rust") ask the vision model
-the same question and write the same Markdown, also when the model fails. The model is a fake on 127.0.0.1; the
-Rust unit tests in `export/caption.rs` cover timeouts, which take two minutes per attempt here."""
+"""Opt-in figure captions (`--caption-url`, `--caption-model`). docrag asks the vision model the question docrag
+0.4's Python exporter asked (`vision.py`, the openai client; its requests and Markdown are kept as goldens) and
+writes the same Markdown, also when the model fails. The model is a fake on 127.0.0.1; the Rust unit tests in
+`export/caption.rs` cover timeouts, which take two minutes per attempt here.
+
+While recording goldens both run against the same fake model, docrag first, so each test queues its answers once
+per run (`runs`)."""
 
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
 import socket
 import threading
-from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from conftest import RUST, ingest, write_cfg
-from docrag_ingest import ingest as pipeline, store
+from conftest import docrag, write_cfg
+from test_export_rust import exported, stored, unzst
 from test_writer_publish_rust import ARGS, both, same_stores, setup, write  # noqa: F401 (setup is a fixture)
-
-needs_openai = pytest.mark.skipif(__import__("importlib").util.find_spec("openai") is None,
-                                  reason="install the captions extra (uv sync --extra captions)")
 
 
 class FakeModel:
@@ -89,15 +89,6 @@ def picture_doc(captioned: bool = True):
     return doc
 
 
-def exports(tmp_path: Path, url: str, doc=None) -> tuple[str, str]:
-    """The Markdown each exporter writes for `doc` with captions from `url`."""
-    with ExitStack() as stack:
-        py = pipeline._export(doc or picture_doc(), tmp_path / "py", "a.md", None, stack, url, "vision-7b")
-        rs = pipeline._export_rust(doc or picture_doc(), tmp_path / "rs", "a.md", None, stack,
-                                   caption_url=url, caption_model="vision-7b")
-    return py, rs
-
-
 def pixels(data: bytes):
     from PIL import Image
 
@@ -105,32 +96,59 @@ def pixels(data: bytes):
         return img.size, img.convert("RGB").tobytes()
 
 
-@needs_openai
-def test_both_exporters_ask_the_same_question(tmp_path, monkeypatch, model):
-    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    py, rs = exports(tmp_path, model.url)
-    assert rs == py
+def request(entry: tuple[str, dict, dict]) -> dict:
+    """One request the model got, as the goldens keep it: the path, the headers that matter, the body with the image
+    as its pixels (each side encodes its own PNG)."""
+    path, headers, body = entry
+    body = copy.deepcopy(body)
+    image = body["messages"][0]["content"][1]["image_url"]
+    url, image["url"] = image["url"], "IMAGE"
+    return {"path": path, "headers": {h: headers.get(h) for h in ("authorization", "content-type", "accept")},
+            "body": body, "image": [url[:22], pixels(base64.b64decode(url[22:]))]}
+
+
+def runs(golden) -> int:
+    """How many runs ask the model: docrag, and while recording the Python exporter after it."""
+    return 2 if golden.recording else 1
+
+
+def captioned(tmp_path: Path, env: dict, golden, model: FakeModel, url: str) -> dict:
+    """`docrag add` of `picture_doc` with captions from `url`: the Markdown, the figures and the requests the model got
+    are the Python exporter's. Returns docrag's."""
+    doc = picture_doc().export_to_dict()
+    caption = ["--caption-url", url, "--caption-model", "vision-7b"]
+    before = len(model.requests)
+    rs = stored(tmp_path, env, doc, name="a.html", extra=caption)
+    assert "error" not in rs, rs["error"]
+    rs["requests"] = [request(r) for r in model.requests[before:]]
+
+    def python():
+        start = len(model.requests)
+        py = exported(tmp_path, doc, "a.md.zst", url, "vision-7b")
+        py["requests"] = [request(r) for r in model.requests[start:]]
+        return py
+
+    golden.check(rs, python)
+    return rs
+
+
+def test_docrag_asks_the_python_question(setup, golden, model):
+    tmp_path, env = setup
+    rs = captioned(tmp_path, env, golden, model, model.url)
+    md = rs["markdown"]
     assert "![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n" \
-           "> [figure caption — vision-7b, unverified, p.1]\n> Seen: Source page: p.1\n> PIN 1 VIN\n> \n> PIN 2 GND\n" in py
-    assert "fig_002" not in py and py.count("[figure caption — vision-7b") == 2  # the icon is not captioned
-    assert len(model.requests) == 4
-    by_exporter = model.requests[:2], model.requests[2:]
-    for (py_path, py_headers, py_body), (rs_path, rs_headers, rs_body) in zip(*by_exporter):
-        assert py_path == rs_path == "/v1/chat/completions"
-        for h in ("authorization", "content-type", "accept"):
-            assert py_headers[h] == rs_headers[h], h
-        assert rs_headers["authorization"] == "Bearer none"
-        images = [b["messages"][0]["content"][1]["image_url"]["url"] for b in (py_body, rs_body)]
-        assert all(i.startswith("data:image/png;base64,") for i in images)
-        assert pixels(base64.b64decode(images[0][22:])) == pixels(base64.b64decode(images[1][22:]))
-        for b in (py_body, rs_body):
-            b["messages"][0]["content"][1]["image_url"]["url"] = "IMAGE"
-        assert py_body == rs_body
-        assert py_body["model"] == "vision-7b" and py_body["max_tokens"] == 2048 and py_body["temperature"] == 0.0
-    prompt = model.requests[0][2]["messages"][0]["content"][0]["text"]
+           "> [figure caption — vision-7b, unverified, p.1]\n> Seen: Source page: p.1\n> PIN 1 VIN\n> \n> PIN 2 GND\n" in md
+    assert "fig_002" not in md and md.count("[figure caption — vision-7b") == 2  # the icon is not captioned
+    assert len(model.requests) == 2 * runs(golden)
+    for r in rs["requests"]:
+        assert r["path"] == "/v1/chat/completions" and r["headers"]["authorization"] == "Bearer none"
+        assert r["image"][0] == "data:image/png;base64,"
+        assert r["body"]["model"] == "vision-7b" and r["body"]["max_tokens"] == 2048
+        assert r["body"]["temperature"] == 0.0
+    prompt = rs["requests"][0]["body"]["messages"][0]["content"][0]["text"]
     assert prompt.startswith("You are captioning a technical figure")
     assert prompt.endswith("clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1")
-    assert model.requests[1][2]["messages"][0]["content"][0]["text"].endswith("legible.\nSource page: p.1")
+    assert rs["requests"][1]["body"]["messages"][0]["content"][0]["text"].endswith("legible.\nSource page: p.1")
 
 
 def closed_port() -> int:
@@ -139,109 +157,86 @@ def closed_port() -> int:
         return s.getsockname()[1]
 
 
-@needs_openai
 @pytest.mark.parametrize("case", ["busy", "refused", "no_image", "flat_error", "no_choices", "null", "wrong_shape",
                                   "rate_then_ok", "text_answer", "broken_json", "not_utf8"])
-def test_failures_are_written_as_python_writes_them(tmp_path, monkeypatch, model, case):
+def test_failures_are_written_as_python_writes_them(setup, golden, model, case):
     """Captioning is best effort: the figure stays, with the reason in place of the caption. The client retries
     a 5xx, 408, 409 or 429 answer and a connection failure twice, honouring retry-after-ms."""
-    monkeypatch.setenv("DOCRAG_BIN", str(RUST))
+    tmp_path, env = setup
     url, requests, marker = model.url, 1, None
-    if case == "busy":  # each figure: three attempts per exporter
-        model.queue(503, {"error": {"message": "model loading"}}, times=12, **{"retry-after-ms": "5"})
+    answers = 2 * runs(golden)  # two figures per run
+    if case == "busy":  # each figure: three attempts
+        model.queue(503, {"error": {"message": "model loading"}}, times=3 * answers, **{"retry-after-ms": "5"})
         requests, marker = 3, "Error code: 503 - model loading"
     elif case == "refused":
         url, requests, marker = f"http://127.0.0.1:{closed_port()}/v1", 0, "Connection error."
     elif case == "no_image":
-        model.queue(400, {"error": {"message": "image input not supported"}}, times=4)
+        model.queue(400, {"error": {"message": "image input not supported"}}, times=answers)
         marker = "Error code: 400 - image input not supported"
     elif case == "flat_error":
-        model.queue(404, b"no such route", times=4, **{"Content-Type": "text/plain"})
+        model.queue(404, b"no such route", times=answers, **{"Content-Type": "text/plain"})
         marker = "Error code: 404"
     elif case == "no_choices":
-        model.queue(200, {"choices": []}, times=4)
+        model.queue(200, {"choices": []}, times=answers)
         marker = "list index out of range"
     elif case == "null":  # no text: an empty caption
-        model.queue(200, {"choices": [{"message": {"content": None}}]}, times=4)
+        model.queue(200, {"choices": [{"message": {"content": None}}]}, times=answers)
     elif case == "wrong_shape":
-        model.queue(200, {"choices": [{"message": "hi"}]}, times=4)
+        model.queue(200, {"choices": [{"message": "hi"}]}, times=answers)
         marker = "'str' object has no attribute 'content'"
     elif case == "rate_then_ok":
-        for _ in range(4):
+        for _ in range(answers):
             model.queue(429, {"error": {"message": "slow down"}}, **{"retry-after-ms": "5"})
             model.queue(200, {"choices": [{"message": {"content": "after a retry"}}]})
         requests = 2
     elif case == "broken_json":  # labelled JSON but not JSON: json.loads' own error, where it stopped
-        model.queue(200, b'{"choices": [\n  {"message": }]}', times=4)
+        model.queue(200, b'{"choices": [\n  {"message": }]}', times=answers)
         marker = "Expecting value: line 2 column 15 (char 28)"
     elif case == "not_utf8":
-        model.queue(200, b'{"choices": "\xe4"}', times=4)
+        model.queue(200, b'{"choices": "\xe4"}', times=answers)
         marker = "'utf-8' codec can't decode byte 0xe4 in position 13: invalid continuation byte"
     elif case == "text_answer":  # a JSON answer labelled as text is still read
-        model.queue(200, {"choices": [{"message": {"content": "labelled text"}}]}, times=4,
+        model.queue(200, {"choices": [{"message": {"content": "labelled text"}}]}, times=answers,
                     **{"Content-Type": "text/plain"})
-    py, rs = exports(tmp_path, url)
-    assert rs == py
-    assert py.count("![fig_") == 2 and (tmp_path / "rs/a_assets/fig_003.png").is_file()
-    assert len(model.requests) == 4 * requests
+    rs = captioned(tmp_path, env, golden, model, url)
+    md = rs["markdown"]
+    assert md.count("![fig_") == 2 and "a_assets/fig_003.png" in rs["figures"]
+    assert len(model.requests) == answers * requests
     if marker:
-        assert py.count(f"\n> [figure caption failed: {marker}]") == 2, py
+        assert md.count(f"\n> [figure caption failed: {marker}]") == 2, md
     elif case == "null":
-        assert py.count("> [figure caption — vision-7b, unverified, p.1]\n> \n") == 2
+        assert md.count("> [figure caption — vision-7b, unverified, p.1]\n> \n") == 2
     else:
-        assert py.count("> [figure caption — vision-7b, unverified, p.1]\n> ") == 2 and "failed" not in py
+        assert md.count("> [figure caption — vision-7b, unverified, p.1]\n> ") == 2 and "failed" not in md
 
 
-@needs_openai
-def test_writers_build_the_same_captioned_store(setup, model):
-    """writer = "rust" and docrag-ingest (exporter = "python") store the same captioned Markdown, failures too."""
+def test_writers_build_the_same_captioned_store(setup, golden, model):
+    """docrag add stores the captioned Markdown docrag-ingest stored, failures too."""
     tmp_path, env = setup
     docs = write(tmp_path / "docs", {"guide.html": "Install guide\nStep one with a figure\n",
                                      "panel.html": "Front panel\nIts figure\n", "notes.md": "# Notes\n"})
     caption = ["--caption-url", model.url, "--caption-model", "vision-7b"]
-    model.queue(500, {"error": {"message": "out of memory"}}, times=3, **{"retry-after-ms": "1"})  # guide.html, Python
-    model.queue(200, {"choices": [{"message": {"content": "Front panel drawing"}}]})  # panel.html, Python
-    model.queue(500, {"error": {"message": "out of memory"}}, times=3, **{"retry-after-ms": "1"})  # guide.html, Rust
-    model.queue(200, {"choices": [{"message": {"content": "Front panel drawing"}}]})  # panel.html, Rust
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1", *caption)
+    for _ in range(runs(golden)):
+        model.queue(500, {"error": {"message": "out of memory"}}, times=3, **{"retry-after-ms": "1"})  # guide.html
+        model.queue(200, {"choices": [{"message": {"content": "Front panel drawing"}}]})  # panel.html
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1", *caption)
     assert r.returncode == 0, r.stderr
-    found = same_stores(tmp_path)
-    texts = {k: store.read_text_maybe_zst(tmp_path / "py" / k) for k in found if k.endswith(".md.zst")}
-    guide = next(t for k, t in texts.items() if k.endswith("/guide.md.zst"))
-    panel = next(t for k, t in texts.items() if k.endswith("/panel.md.zst"))
-    assert "\n> [figure caption failed: Error code: 500 - out of memory]" in guide
-    assert "\n> [figure caption — vision-7b, unverified]\n> Front panel drawing" in panel
-    assert len(model.requests) == 8
+    same_stores(tmp_path, golden)
+    guide, = (tmp_path / "rs").rglob("guide.md.zst")
+    panel, = (tmp_path / "rs").rglob("panel.md.zst")
+    assert "\n> [figure caption failed: Error code: 500 - out of memory]" in unzst(guide)
+    assert "\n> [figure caption — vision-7b, unverified]\n> Front panel drawing" in unzst(panel)
+    assert len(model.requests) == 4 * runs(golden)
 
 
-@needs_openai
-def test_python_writer_with_the_rust_exporter_captions(tmp_path, env, model):
-    """docrag-ingest add with exporter = "rust" no longer refuses captions; the Rust exporter asks the model."""
-    from test_export_rust import FIXTURES, fake_docmill
-
-    env = dict(env, DOCRAG_BIN=str(RUST), DOCRAG_DOCMILL=str(fake_docmill(tmp_path, FIXTURES / "paged.json")))
-    texts = {}
-    for exporter in ("python", "rust"):
-        folder = tmp_path / exporter
-        write_cfg(folder, md=folder / "md", extra=f'converter = "docmill"\nexporter = "{exporter}"')
-        (folder / "manual.html").write_text("original")
-        r = ingest(["add", "manual.html", "--vendor", "v", "--tool", "t", "--version", "1",
-                    "--caption-url", model.url, "--caption-model", "m"], folder, env)
-        assert r.returncode == 0, r.stderr
-        texts[exporter] = [store.read_text_maybe_zst(p) for p in sorted((folder / "md").rglob("*.md.zst"))]
-    assert texts["python"] == texts["rust"] and "> [figure caption — m, unverified" in texts["rust"][0]
-
-
-def test_rust_writer_sync_passes_captions_on(setup, model):
-    """writer = "rust": a sync captions the figures it converts instead of refusing the caption options."""
-    from test_sync_rust import onedrive
-
+def test_sync_passes_captions_on(setup, model):
+    """`docrag onedrive` captions the figures it converts."""
     tmp_path, env = setup
-    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "store/md", ingest_command=["false"],
-                    extra='converter = "docmill"\nwriter = "rust"')
+    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "store/md")
     (tmp_path / "store").mkdir()
     sync = write(tmp_path / "OneDrive", {"board.html": "Board\nA figure\n"})
-    r = onedrive(cfg, env, sync, "--debounce-minutes", "0", "--caption-url", model.url, "--caption-model", "m")
+    r = docrag(["onedrive", str(sync), "--vendor", "acme", "--tool", "pmic", "--debounce-minutes", "0",
+                "--caption-url", model.url, "--caption-model", "m"], cfg, env)
     assert r.returncode == 0, r.stderr
     (md,) = (tmp_path / "store/md").rglob("board.md.zst")
-    assert "> [figure caption — m, unverified]\n> Seen: Be exact and concise." in store.read_text_maybe_zst(md)
+    assert "> [figure caption — m, unverified]\n> Seen: Be exact and concise." in unzst(md)

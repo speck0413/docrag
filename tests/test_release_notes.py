@@ -1,4 +1,4 @@
-"""Operational promises accompanying the 0.4.0 fixes."""
+"""Operational promises in the docs, and release notes taken from CHANGELOG.md."""
 import configparser
 import json
 import re
@@ -9,7 +9,9 @@ from datetime import date
 import pytest
 
 from conftest import REPO, docrag
-from docrag_ingest import __version__
+
+# The version being released, as Cargo.toml names it (versions move together; AGENTS.md rule 7).
+__version__ = re.search(r'^version = "([^"]+)"', (REPO / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
 
 @pytest.mark.parametrize("document", ["README.md", "docs/DEPLOYMENT.md"])
@@ -32,18 +34,19 @@ def test_service_unit_and_mounts():
     assert service["User"] == "docrag" and service["Restart"] == "on-failure"
     assert service.getint("LimitNOFILE") > 512
     assert unit["Install"]["WantedBy"] == "multi-user.target"
-    assert "docrag-ingest add" in deploy.split("## Server")[1].split("docrag serve")[0]
+    assert "`docrag init`" in deploy.split("## Server")[1].split("docrag serve")[0]  # the writer is docrag itself
     assert "unregistered stage" in deploy and "clean-stages" in deploy
     assert "empty mountpoint" in deploy and ".docrag-owner" in deploy
 
 
 def test_example_store_and_missing_path(tmp_path, env):
-    from docrag_ingest import store
-    from conftest import write_cfg
-    opts = store.IngestOpts("docs", "ti", "tmp102", "A")
-    row = store.ingest_file(tmp_path / "md", tmp_path / "raw", "datasheet.pdf", b"source", opts,
-                            lambda *_: ("text", "test"))
-    result = docrag(["stat", row["path"], "absent.md"], write_cfg(tmp_path, md=tmp_path / "md"), env)
+    from conftest import add, write_cfg
+    source = tmp_path / "datasheet.md"  # README's example path, from a source docrag converts without docmill
+    source.write_text("# TMP102\n\ntext\n", encoding="utf-8")
+    made = add(tmp_path / "store", [source], tmp_path, env, vendor="ti", tool="tmp102", version="A")
+    assert made.returncode == 0, made.stderr
+    path = json.loads(made.stdout)["results"][0]["path"]
+    result = docrag(["stat", path, "absent.md"], write_cfg(tmp_path, md=tmp_path / "store" / "md"), env)
     good, bad = json.loads(result.stdout)
     assert result.returncode == 1 and bad["error"] and good["version"] == "vA"
     readme = (REPO / "README.md").read_text(encoding="utf-8")
@@ -59,11 +62,11 @@ def test_copyable_commands_name_this_release(document):
     assert named <= {__version__.removesuffix("-dev")}, named
 
 
-def test_sync_commands_say_which_writer_they_use():
+def test_sync_commands_are_docrags_own():
+    """One writer since 0.5.0: the syncs and the index are docrag commands, and no docrag-ingest is left to name."""
     text = " ".join((REPO / "docs/DEPLOYMENT.md").read_text(encoding="utf-8").split())
-    assert "`docrag-ingest onedrive` and `docrag-ingest sharepoint` always use the Python writer" in text
-    assert "`docrag onedrive`" in text and "`docrag sharepoint`" in text and "whatever `writer` says" in text
-    assert "until you run a full `docrag-ingest index`" in text
+    assert "`docrag onedrive" in text and "`docrag sharepoint" in text and "`docrag index`" in text
+    assert "docrag-ingest" not in text
 
 
 def test_local_outputs_ignored(tmp_path):

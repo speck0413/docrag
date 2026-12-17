@@ -92,7 +92,18 @@ impl Lock {
             )));
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(wfs::contained(&up, &name)?)?;
+        let mut file = match OpenOptions::new().read(true).write(true).create(true).truncate(false).open(wfs::contained(&up, &name)?) {
+            Ok(file) => file,
+            // Named, as Python's OSError names its file.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                return Err(Error::Invalid(format!(
+                    "Writers need write access to md/, raw/ and archive/. Check permissions for {} and retry. {}",
+                    path.display(),
+                    wfs::py_os_error(&e, Some(path))
+                )))
+            }
+            Err(e) => return Err(e.into()),
+        };
         let deadline = Instant::now() + wait;
         while try_lock(&file).is_err() {
             if Instant::now() >= deadline {

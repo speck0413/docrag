@@ -1,0 +1,1048 @@
+{
+ "test_gzip_crc_precedes_damaged_padding": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. CRC check failed 0x92cd050d != 0x5496c5b1",
+   "files": []
+  }
+ ],
+ "test_inodes_for_staging_and_store[1000]": [
+  {
+   "files": [
+    "d/0.md",
+    "d/1.md",
+    "d/10.md",
+    "d/11.md",
+    "d/12.md",
+    "d/13.md",
+    "d/14.md",
+    "d/15.md",
+    "d/16.md",
+    "d/17.md",
+    "d/18.md",
+    "d/19.md",
+    "d/2.md",
+    "d/3.md",
+    "d/4.md",
+    "d/5.md",
+    "d/6.md",
+    "d/7.md",
+    "d/8.md",
+    "d/9.md"
+   ],
+   "members": [
+    [
+     "d/0.md",
+     "d/0.md"
+    ],
+    [
+     "d/1.md",
+     "d/1.md"
+    ],
+    [
+     "d/10.md",
+     "d/10.md"
+    ],
+    [
+     "d/11.md",
+     "d/11.md"
+    ],
+    [
+     "d/12.md",
+     "d/12.md"
+    ],
+    [
+     "d/13.md",
+     "d/13.md"
+    ],
+    [
+     "d/14.md",
+     "d/14.md"
+    ],
+    [
+     "d/15.md",
+     "d/15.md"
+    ],
+    [
+     "d/16.md",
+     "d/16.md"
+    ],
+    [
+     "d/17.md",
+     "d/17.md"
+    ],
+    [
+     "d/18.md",
+     "d/18.md"
+    ],
+    [
+     "d/19.md",
+     "d/19.md"
+    ],
+    [
+     "d/2.md",
+     "d/2.md"
+    ],
+    [
+     "d/3.md",
+     "d/3.md"
+    ],
+    [
+     "d/4.md",
+     "d/4.md"
+    ],
+    [
+     "d/5.md",
+     "d/5.md"
+    ],
+    [
+     "d/6.md",
+     "d/6.md"
+    ],
+    [
+     "d/7.md",
+     "d/7.md"
+    ],
+    [
+     "d/8.md",
+     "d/8.md"
+    ],
+    [
+     "d/9.md",
+     "d/9.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_inodes_for_staging_and_store[100]": [
+  {
+   "error": "Not enough free inodes on <staging>. Free at least 104 inodes in total or split the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_inodes_for_staging_and_store[263]": [
+  {
+   "error": "Not enough free inodes on <tmp>/raw. Free at least 264 inodes in total or split the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_inodes_for_staging_and_store[264]": [
+  {
+   "files": [
+    "d/0.md",
+    "d/1.md",
+    "d/10.md",
+    "d/11.md",
+    "d/12.md",
+    "d/13.md",
+    "d/14.md",
+    "d/15.md",
+    "d/16.md",
+    "d/17.md",
+    "d/18.md",
+    "d/19.md",
+    "d/2.md",
+    "d/3.md",
+    "d/4.md",
+    "d/5.md",
+    "d/6.md",
+    "d/7.md",
+    "d/8.md",
+    "d/9.md"
+   ],
+   "members": [
+    [
+     "d/0.md",
+     "d/0.md"
+    ],
+    [
+     "d/1.md",
+     "d/1.md"
+    ],
+    [
+     "d/10.md",
+     "d/10.md"
+    ],
+    [
+     "d/11.md",
+     "d/11.md"
+    ],
+    [
+     "d/12.md",
+     "d/12.md"
+    ],
+    [
+     "d/13.md",
+     "d/13.md"
+    ],
+    [
+     "d/14.md",
+     "d/14.md"
+    ],
+    [
+     "d/15.md",
+     "d/15.md"
+    ],
+    [
+     "d/16.md",
+     "d/16.md"
+    ],
+    [
+     "d/17.md",
+     "d/17.md"
+    ],
+    [
+     "d/18.md",
+     "d/18.md"
+    ],
+    [
+     "d/19.md",
+     "d/19.md"
+    ],
+    [
+     "d/2.md",
+     "d/2.md"
+    ],
+    [
+     "d/3.md",
+     "d/3.md"
+    ],
+    [
+     "d/4.md",
+     "d/4.md"
+    ],
+    [
+     "d/5.md",
+     "d/5.md"
+    ],
+    [
+     "d/6.md",
+     "d/6.md"
+    ],
+    [
+     "d/7.md",
+     "d/7.md"
+    ],
+    [
+     "d/8.md",
+     "d/8.md"
+    ],
+    [
+     "d/9.md",
+     "d/9.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_space_checked_before_first_member[tar.gz]": [
+  {
+   "error": "Not enough free space to unpack t.tar.gz. Free at least 67,108,884 bytes in total on <staging> or split the archive and retry.",
+   "files": []
+  },
+  {
+   "files": [
+    "a.md",
+    "b.md"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ],
+    [
+     "b.md",
+     "b.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_space_checked_before_first_member[zip]": [
+  {
+   "error": "Not enough free space to unpack t.zip. Free at least 67,108,884 bytes in total on <staging> or split the archive and retry.",
+   "files": []
+  },
+  {
+   "files": [
+    "a.md",
+    "b.md"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ],
+    [
+     "b.md",
+     "b.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_across_compression_frames_and_padding[gzip]": [
+  {
+   "files": [
+    "first.md",
+    "nested/second.md"
+   ],
+   "members": [
+    [
+     "first.md",
+     "first.md"
+    ],
+    [
+     "nested/second.md",
+     "nested/second.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_across_compression_frames_and_padding[zstd]": [
+  {
+   "files": [
+    "first.md",
+    "nested/second.md"
+   ],
+   "members": [
+    [
+     "first.md",
+     "first.md"
+    ],
+    [
+     "nested/second.md",
+     "nested/second.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_bomb_ratio_and_limits": [
+  {
+   "error": "Unsafe compression ratio in bomb.tar.zst. Repack with less compression and retry.",
+   "files": []
+  },
+  {
+   "files": [
+    "a.md",
+    "b.md"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ],
+    [
+     "b.md",
+     "b.md"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "error": "many.tar.gz is too large once unpacked. Split the archive and retry (limits: 2 entries, 1 GB).",
+   "files": [
+    "a.md",
+    "b.md"
+   ]
+  }
+ ],
+ "test_tar_damage[gzip-bad-later-header]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Invalid or missing TAR header.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-bit]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. CRC check failed 0x33394809 != 0xb84c6736",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-cut]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Compressed file ended before the end-of-stream marker was reached",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-empty]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Invalid or missing TAR header.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-end]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Incomplete TAR end marker.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-garbage]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Not a gzipped file (b'br')",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-header]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Invalid or missing TAR header.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[gzip-trailing]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Invalid trailing TAR data.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-bit]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. zstd decompressor error: Restored data doesn't match checksum",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-cut]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Incomplete zstd frame.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-empty]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Incomplete zstd frame.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-end]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Incomplete TAR end marker.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-garbage]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. zstd decompressor error: Unknown frame descriptor",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-header]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Invalid or missing TAR header.",
+   "files": []
+  }
+ ],
+ "test_tar_damage[zstd-trailing]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Invalid trailing TAR data.",
+   "files": []
+  }
+ ],
+ "test_tar_duplicates": [
+  {
+   "error": "Duplicate archive member doc/a.md in dup.tar.gz. Rename or remove it and retry.",
+   "files": [
+    "doc/a.md"
+   ]
+  }
+ ],
+ "test_tar_long_names[0]": [
+  {
+   "files": [
+    "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md"
+   ],
+   "members": [
+    [
+     "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md",
+     "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_long_names[1]": [
+  {
+   "files": [
+    "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md"
+   ],
+   "members": [
+    [
+     "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md",
+     "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_long_names[2]": [
+  {
+   "files": [
+    "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md"
+   ],
+   "members": [
+    [
+     "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md",
+     "folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/folder-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/document.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_members_links_and_devices[tar.gz]": [
+  {
+   "files": [
+    "p/a.md",
+    "p/deep/er/c.txt",
+    "p/sub/b.PDF",
+    "p/sub/fig.png"
+   ],
+   "members": [
+    [
+     "p/a.md",
+     "p/a.md"
+    ],
+    [
+     "p/deep/er/c.txt",
+     "p/deep/er/c.txt"
+    ],
+    [
+     "p/sub/b.PDF",
+     "p/sub/b.PDF"
+    ]
+   ],
+   "warnings": [
+    "Skipped symbolic link sub/link.md in t.tar.gz.",
+    "Skipped hard link sub/hard.md in t.tar.gz."
+   ]
+  }
+ ],
+ "test_tar_members_links_and_devices[tar.zst]": [
+  {
+   "files": [
+    "p/a.md",
+    "p/deep/er/c.txt",
+    "p/sub/b.PDF",
+    "p/sub/fig.png"
+   ],
+   "members": [
+    [
+     "p/a.md",
+     "p/a.md"
+    ],
+    [
+     "p/deep/er/c.txt",
+     "p/deep/er/c.txt"
+    ],
+    [
+     "p/sub/b.PDF",
+     "p/sub/b.PDF"
+    ]
+   ],
+   "warnings": [
+    "Skipped symbolic link sub/link.md in t.tar.zst.",
+    "Skipped hard link sub/hard.md in t.tar.zst."
+   ]
+  }
+ ],
+ "test_tar_members_links_and_devices[tgz]": [
+  {
+   "files": [
+    "p/a.md",
+    "p/deep/er/c.txt",
+    "p/sub/b.PDF",
+    "p/sub/fig.png"
+   ],
+   "members": [
+    [
+     "p/a.md",
+     "p/a.md"
+    ],
+    [
+     "p/deep/er/c.txt",
+     "p/deep/er/c.txt"
+    ],
+    [
+     "p/sub/b.PDF",
+     "p/sub/b.PDF"
+    ]
+   ],
+   "warnings": [
+    "Skipped symbolic link sub/link.md in t.tgz.",
+    "Skipped hard link sub/hard.md in t.tgz."
+   ]
+  }
+ ],
+ "test_tar_members_links_and_devices[tzst]": [
+  {
+   "files": [
+    "p/a.md",
+    "p/deep/er/c.txt",
+    "p/sub/b.PDF",
+    "p/sub/fig.png"
+   ],
+   "members": [
+    [
+     "p/a.md",
+     "p/a.md"
+    ],
+    [
+     "p/deep/er/c.txt",
+     "p/deep/er/c.txt"
+    ],
+    [
+     "p/sub/b.PDF",
+     "p/sub/b.PDF"
+    ]
+   ],
+   "warnings": [
+    "Skipped symbolic link sub/link.md in t.tzst.",
+    "Skipped hard link sub/hard.md in t.tzst."
+   ]
+  }
+ ],
+ "test_tar_metadata_is_bounded_before_buffering[chain-at-limit]": [
+  {
+   "files": [
+    "long/name.md"
+   ],
+   "members": [
+    [
+     "long/name.md",
+     "long/name.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_metadata_is_bounded_before_buffering[chain]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. More than 32 TAR long-name or PAX headers precede one member. Repack the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_tar_metadata_is_bounded_before_buffering[globals]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. TAR global PAX headers are limited to 1 MiB in all. Repack the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_tar_metadata_is_bounded_before_buffering[long-name]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. TAR long names and PAX headers are limited to 1 MiB each. Repack the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_tar_metadata_is_bounded_before_buffering[pax]": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. TAR long names and PAX headers are limited to 1 MiB each. Repack the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_tar_non_utf8_name": [
+  {
+   "error": "The name 'caf\\udcff\\udcfe.md' is not valid UTF-8. Rename it and retry.",
+   "files": []
+  }
+ ],
+ "test_tar_pax_path_and_size_override": [
+  {
+   "files": [
+    "after.md",
+    "renamed/by/pax.md"
+   ],
+   "members": [
+    [
+     "after.md",
+     "after.md"
+    ],
+    [
+     "renamed/by/pax.md",
+     "renamed/by/pax.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_tar_slip[../evil.md]": [
+  {
+   "error": "invalid file name: ../evil.md (in slip.tar.zst). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_tar_slip[/abs.md]": [
+  {
+   "error": "invalid file name: /abs.md (in slip.tar.zst). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_tar_slip[C:/abs.md]": [
+  {
+   "error": "invalid file name: C:/abs.md (in slip.tar.zst). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_tar_slip[a/../../evil.md]": [
+  {
+   "error": "invalid file name: a/../../evil.md (in slip.tar.zst). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_bomb_ratio": [
+  {
+   "error": "Unsafe compression ratio in dense.zip. Repack with less compression and retry.",
+   "files": []
+  }
+ ],
+ "test_zip_bzip2_and_lzma_members[12]": [
+  {
+   "files": [
+    "a.md",
+    "sub/b.txt"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ],
+    [
+     "sub/b.txt",
+     "sub/b.txt"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "error": "Cannot unpack archive. Check the archive and retry.",
+   "files": [
+    "a.md"
+   ]
+  }
+ ],
+ "test_zip_bzip2_and_lzma_members[14]": [
+  {
+   "files": [
+    "a.md",
+    "sub/b.txt"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ],
+    [
+     "sub/b.txt",
+     "sub/b.txt"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "error": "Cannot unpack archive. Check the archive and retry.",
+   "files": [
+    "a.md"
+   ]
+  }
+ ],
+ "test_zip_damage": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Bad CRC-32 for file 'ignored.exe'",
+   "files": [
+    "first.md"
+   ]
+  },
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. File is not a zip file",
+   "files": [
+    "first.md"
+   ]
+  },
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. File is not a zip file",
+   "files": [
+    "first.md"
+   ]
+  },
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. File is not a zip file",
+   "files": [
+    "first.md"
+   ]
+  }
+ ],
+ "test_zip_declared_size_limit_before_any_file": [
+  {
+   "error": "big.zip is too large once unpacked. Split the archive and retry (limits: 10 entries, 1 GB).",
+   "files": []
+  }
+ ],
+ "test_zip_duplicates_and_file_folder_clash": [
+  {
+   "error": "Duplicate archive member a.md in dup.zip. Rename or remove it and retry.",
+   "files": [
+    "a.md"
+   ]
+  },
+  {
+   "error": "A file and folder share a name in clash.zip at x.md/y.md. Rename one and repack the archive.",
+   "files": [
+    "a.md",
+    "x.md"
+   ]
+  },
+  {
+   "error": "A file and folder share a name in clash.zip at x.md. Rename one and repack the archive.",
+   "files": [
+    "x.md/y.md"
+   ]
+  }
+ ],
+ "test_zip_encrypted": [
+  {
+   "error": "Cannot unpack encrypted ZIP files. Decrypt the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_zip_entry_limit_counts_folders_and_skipped_files": [
+  {
+   "files": [
+    "last.md"
+   ],
+   "members": [
+    [
+     "last.md",
+     "last.md"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "error": "many.zip is too large once unpacked. Split the archive and retry (limits: 3 entries, 1 GB).",
+   "files": [
+    "last.md"
+   ]
+  }
+ ],
+ "test_zip_local_name_mismatch": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. File name in directory 'a.md' and header b'b.md' differ.",
+   "files": []
+  }
+ ],
+ "test_zip_members_names_and_skips[]": [
+  {
+   "files": [
+    "a.md",
+    "deep/er/c.txt",
+    "sub/b.PDF",
+    "sub/fig.png"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ],
+    [
+     "deep/er/c.txt",
+     "deep/er/c.txt"
+    ],
+    [
+     "sub/b.PDF",
+     "sub/b.PDF"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_zip_members_names_and_skips[docs/v1/]": [
+  {
+   "files": [
+    "docs/v1/a.md",
+    "docs/v1/deep/er/c.txt",
+    "docs/v1/sub/b.PDF",
+    "docs/v1/sub/fig.png"
+   ],
+   "members": [
+    [
+     "docs/v1/a.md",
+     "docs/v1/a.md"
+    ],
+    [
+     "docs/v1/deep/er/c.txt",
+     "docs/v1/deep/er/c.txt"
+    ],
+    [
+     "docs/v1/sub/b.PDF",
+     "docs/v1/sub/b.PDF"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_zip_name_encodings": [
+  {
+   "files": [
+    "caf├⌐.md",
+    "plain.md"
+   ],
+   "members": [
+    [
+     "caf├⌐.md",
+     "caf├⌐.md"
+    ],
+    [
+     "plain.md",
+     "plain.md"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "error": "'utf-8' codec can't decode byte 0xff in position 3: invalid start byte",
+   "files": [
+    "caf├⌐.md",
+    "plain.md"
+   ]
+  }
+ ],
+ "test_zip_overlapping_entries": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. Overlapped entries: 'a.md' (possible zip bomb)",
+   "files": []
+  }
+ ],
+ "test_zip_prepended_data_and_comment": [
+  {
+   "files": [
+    "a.md"
+   ],
+   "members": [
+    [
+     "a.md",
+     "a.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[../evil.md]": [
+  {
+   "error": "invalid file name: ../evil.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[..\\\\evil.md]": [
+  {
+   "error": "invalid file name: ..\\evil.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[/abs.md]": [
+  {
+   "error": "invalid file name: /abs.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[C:/abs.md]": [
+  {
+   "error": "invalid file name: C:/abs.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[C:rel.md]": [
+  {
+   "error": "invalid file name: C:rel.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[\\\\\\\\host\\\\share\\\\abs.md]": [
+  {
+   "error": "invalid file name: \\\\host\\share\\abs.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[a/../../evil.md]": [
+  {
+   "error": "invalid file name: a/../../evil.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[ok/../x.md]": [
+  {
+   "error": "invalid file name: ok/../x.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_symlink_is_skipped_with_a_warning": [
+  {
+   "files": [
+    "real.md"
+   ],
+   "members": [
+    [
+     "real.md",
+     "real.md"
+    ]
+   ],
+   "warnings": [
+    "Skipped symbolic link link.md in links.zip."
+   ]
+  }
+ ],
+ "test_zip_unicode_path_extra_field": [
+  {
+   "files": [
+    "über.md"
+   ],
+   "members": [
+    [
+     "über.md",
+     "über.md"
+    ]
+   ],
+   "warnings": []
+  }
+ ],
+ "test_zip_unportable_names[CON.md]": [
+  {
+   "error": "invalid file name: CON.md. Use a portable relative path.",
+   "files": []
+  }
+ ],
+ "test_zip_unportable_names[a//b.md]": [
+  {
+   "error": "invalid file name: a//b.md. Use a portable relative path.",
+   "files": []
+  }
+ ],
+ "test_zip_unportable_names[a<b.md]": [
+  {
+   "error": "invalid file name: a<b.md. Use a portable relative path.",
+   "files": []
+  }
+ ],
+ "test_zip_unportable_names[dir /x.md]": [
+  {
+   "error": "invalid file name: dir /x.md. Use a portable relative path.",
+   "files": []
+  }
+ ],
+ "test_zip_unportable_names[dir./x.md]": [
+  {
+   "error": "invalid file name: dir./x.md. Use a portable relative path.",
+   "files": []
+  }
+ ],
+ "test_zip_unportable_names[tab\\there.md]": [
+  {
+   "error": "invalid file name: tab\there.md. Use a portable relative path.",
+   "files": []
+  }
+ ],
+ "test_zip_unsupported_method": [
+  {
+   "error": "Cannot unpack archive. Check the archive and retry. That compression method is not supported",
+   "files": []
+  }
+ ]
+}

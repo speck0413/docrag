@@ -1,6 +1,7 @@
-"""The Rust writer imports Markdown that links images as the Python writer does: the same links are imported,
-renamed, re-encoded and rewritten, with the same warnings, limits and errors, and the stores match byte for byte,
-figures included (the Rust writer re-encodes each image as Pillow's PNG encoder does, on the same zlib).
+"""docrag imports Markdown that links images as docrag 0.4's Python writer did: the same links are imported, renamed,
+re-encoded and rewritten, with the same warnings, limits and errors, and the stores match the Python writer's (kept
+as goldens) byte for byte, figures included (docrag re-encodes each image as Pillow's PNG encoder does, on the same
+zlib).
 
 The images cover every kind Pillow reads for the import (tests/image_kinds.py). JPEG pixels follow Pillow's
 libjpeg-turbo on x86-64, whose inverse DCT is SIMD code: for coefficients a real encoder writes it equals libjpeg's
@@ -19,9 +20,9 @@ from pathlib import Path
 
 import pytest
 
-from conftest import docrag, ingest, write_cfg
+from conftest import docrag, py_ingest, write_cfg
 from image_kinds import damaged, kinds
-from test_writer_publish_rust import ARGS, add, both, setup, stores, write  # noqa: F401 (setup is a fixture)
+from test_writer_publish_rust import ARGS, both, portable, setup, write  # noqa: F401 (setup is a fixture)
 
 
 def exact_tree(root: Path) -> dict:
@@ -60,48 +61,65 @@ def pixels(a, b) -> str:
     return f"; {len(bad)} pixels differ, first at ({x}, {y}): {pa.getpixel((x, y))} vs {pb.getpixel((x, y))}"
 
 
-def same_stores(tmp_path: Path) -> dict:
-    py, rs = (exact_tree(p) for p in stores(tmp_path).values())
-    assert py.keys() == rs.keys()
-    # Names, sizes and the first differing byte only: pytest's diff of two large byte strings can take hours.
-    differ = []
-    for key in py:
-        a, b = py[key][0], rs[key][0]
-        if py[key] != rs[key]:
-            at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-            differ.append(f"{key}: {len(a)} vs {len(b)} bytes, first difference at {at}{pixels(a, b)}")
-    assert differ == []
-    return py
+def masked(tree: dict, old: str) -> dict:
+    """`tree` with `old` (a run's temporary folder in file contents) as <tmp>."""
+    return {k: (v[0].replace(old.encode(), b"<tmp>"), v[1]) if isinstance(v[0], bytes) else v for k, v in tree.items()}
+
+
+def same_stores(tmp_path: Path, golden, mask: str = "") -> dict:
+    """The store docrag wrote (tmp_path/rs) is byte for byte the one docrag-ingest wrote, with `mask` (a URL of the
+    temporary folder that files record) masked. Returns it."""
+    rs = exact_tree(tmp_path / "rs")
+    if mask:
+        rs = masked(rs, mask)
+
+    def python():
+        py = exact_tree(tmp_path / "py")
+        if mask:
+            py = masked(py, mask)
+        assert py.keys() == rs.keys()
+        # While recording: names, sizes, the first differing byte and pixels, which the golden's hashes do not show.
+        differ = []
+        for key in py:
+            a, b = py[key][0], rs[key][0]
+            if py[key] != rs[key]:
+                at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                differ.append(f"{key}: {len(a)} vs {len(b)} bytes, first difference at {at}{pixels(a, b)}")
+        assert differ == []
+        return py
+
+    golden.check(rs, python, normalize=portable)
+    return rs
 
 
 def figures(tree: dict) -> list[str]:
     return [k for k in tree if k.endswith(".png") and "_assets/" in k]
 
 
-def test_every_image_kind_is_imported_byte_for_byte(setup):
+def test_every_image_kind_is_imported_byte_for_byte(setup, golden):
     tmp_path, env = setup
     images = kinds()
     links = "\n".join(f"![{name}](img/{name})" for name in images)
     docs = write(tmp_path / "docs", {"guide.md": f"# Every kind\n\n{links}\n",
                                      **{f"img/{name}": data for name, data in images.items()}})
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
     row, = json.loads(r.stdout)["results"]
     assert "warnings" not in row, row
-    tree = same_stores(tmp_path)
+    tree = same_stores(tmp_path, golden)
     assert len(figures(tree)) == len(images)
     text = next(v[0] for k, v in tree.items() if k.endswith("guide.md.zst"))
     assert text  # compressed Markdown, compared above
 
 
 @pytest.mark.parametrize("name", sorted(damaged()))
-def test_damaged_images_are_refused_as_python_refuses(setup, name):
+def test_damaged_images_are_refused_as_python_refuses(setup, golden, name):
     tmp_path, env = setup
     docs = write(tmp_path / "docs", {"page.md": f"# Broken\n\n![x](img/{name})\n", f"img/{name}": damaged()[name]})
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 1, r.stdout
     assert "Could not finish page.md" in r.stderr
-    same_stores(tmp_path)
+    same_stores(tmp_path, golden)
 
 
 LINKS = """# Links
@@ -129,7 +147,7 @@ across lines](img/a.png)
 """
 
 
-def test_links_warnings_and_rewrites_match(setup):
+def test_links_warnings_and_rewrites_match(setup, golden):
     tmp_path, env = setup
     images = kinds()
     docs = write(tmp_path / "docs", {
@@ -145,7 +163,7 @@ def test_links_warnings_and_rewrites_match(setup):
         ".hidden/x.png": images["png_1.png"],
         "notes.txt": "plain\n",
     })
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 0, r.stderr
     rows = {row["path"].rsplit("/", 1)[1]: row for row in json.loads(r.stdout)["results"]}
     warnings = rows["links.md.zst"]["warnings"]
@@ -153,24 +171,24 @@ def test_links_warnings_and_rewrites_match(setup):
     assert any("inside code" in w for w in warnings) and any("reference-style" in w for w in warnings)
     assert any("alt text runs across lines" in w for w in warnings)
     assert any("escaped or inside an HTML comment or autolink" in w for w in warnings)
-    tree = same_stores(tmp_path)
+    tree = same_stores(tmp_path, golden)
     assert len(figures(tree)) == 10
     # A single file brings no images: its links are reported missing and left as they are.
-    r = both(tmp_path, env, str(docs / "sub" / "page.md"), *ARGS, "--version", "2")
+    r = both(tmp_path, env, golden, str(docs / "sub" / "page.md"), *ARGS, "--version", "2")
     assert r.returncode == 0 and len(json.loads(r.stdout)["results"][0]["warnings"]) == 2
-    same_stores(tmp_path)
+    same_stores(tmp_path, golden)
 
 
-def test_link_refusals_match(setup):
+def test_link_refusals_match(setup, golden):
     tmp_path, env = setup
     png = kinds()["png_RGB.png"]
     docs = write(tmp_path / "docs", {
         "alias.md": "![x](old_assets/fig_001.png)\n",
         "ok.md": "![x](pic.png)\n", "pic.png": png,
     })
-    r = both(tmp_path, env, str(docs / "alias.md"), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs / "alias.md"), *ARGS, "--version", "1")
     assert r.returncode == 1 and "on its own because its image link old_assets/fig_001.png" in r.stderr
-    r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
     assert r.returncode == 1 and "because image link old_assets/fig_001.png is missing" in r.stderr
     # urlsplit's own refusals end the add, as in Python.
     for link, says in [("http://[bad/a.png", "Invalid IPv6 URL"), ("//x[::1]/a.png", "Invalid IPv6 URL"),
@@ -178,30 +196,34 @@ def test_link_refusals_match(setup):
                        ("//[nothost]/a.png", "does not appear to be an IPv4 or IPv6 address"),
                        ("//[v1x]/a.png", "IPvFuture")]:
         bad = write(tmp_path / "bad", {"url.md": f"![x]({link})\n"})
-        r = both(tmp_path, env, str(bad / "url.md"), *ARGS, "--version", "1")
+        r = both(tmp_path, env, golden, str(bad / "url.md"), *ARGS, "--version", "1")
         assert r.returncode == 1 and says in r.stderr, (link, r.stderr)
     fine = write(tmp_path / "fine", {"url.md": "![x](//[::1]:8/a.png) ![y](http://[fe80::1%25eth0]/b.png)\n"})
-    assert both(tmp_path, env, str(fine / "url.md"), *ARGS, "--version", "1").returncode == 0
-    if os.name != "nt":
-        (docs / "alias.md").unlink()
-        outside = write(tmp_path / "outside", {"secret.png": png})
-        (docs / "link.png").symlink_to(outside / "secret.png")
-        (docs / "ok.md").write_text("![x](link.png)\n")
-        r = both(tmp_path, env, str(docs), *ARGS, "--version", "1")
-        assert r.returncode == 1 and "is a link or points outside the folder" in r.stderr, r.stderr
-    same_stores(tmp_path)
+    assert both(tmp_path, env, golden, str(fine / "url.md"), *ARGS, "--version", "1").returncode == 0
+    same_stores(tmp_path, golden)
 
 
-def test_reimports_replacements_and_missing_images_match(setup):
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_linked_image_outside_the_folder_is_refused(setup, golden):
+    tmp_path, env = setup
+    outside = write(tmp_path / "outside", {"secret.png": kinds()["png_RGB.png"]})
+    docs = write(tmp_path / "docs", {"ok.md": "![x](link.png)\n"})
+    (docs / "link.png").symlink_to(outside / "secret.png")
+    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
+    assert r.returncode == 1 and "is a link or points outside the folder" in r.stderr, r.stderr
+    same_stores(tmp_path, golden)
+
+
+def test_reimports_replacements_and_missing_images_match(setup, golden):
     tmp_path, env = setup
     images = kinds()
     docs = write(tmp_path / "docs", {"guide.md": "# G\n![a](a.png) ![b](b.jpg)\n", "a.png": images["png_RGB.png"],
                                      "b.jpg": images["jpeg_sub0.jpg"]})
 
     def run(*args, code=0, says=""):
-        r = both(tmp_path, env, *args, *ARGS, "--version", "1")
+        r = both(tmp_path, env, golden, *args, *ARGS, "--version", "1")
         assert r.returncode == code and says in r.stderr, r.stderr
-        same_stores(tmp_path)
+        same_stores(tmp_path, golden)
         return r
 
     run(str(docs))
@@ -228,7 +250,7 @@ def test_reimports_replacements_and_missing_images_match(setup):
     run(str(docs), "--replace")
 
 
-def test_archives_bring_their_images(setup):
+def test_archives_bring_their_images(setup, golden):
     tmp_path, env = setup
     images = kinds()
     members = {"manual/guide.md": b"# G\n![a](img/a.gif) ![up](../top.png)\n", "manual/img/a.gif": images["gif_P.gif"],
@@ -245,13 +267,13 @@ def test_archives_bring_their_images(setup):
             t.addfile(info, io.BytesIO(data))
     inputs = write(tmp_path / "in", {"docs.zip": zipped.getvalue(), "more/docs.tar.gz": tarred.getvalue()})
     for version, path in (("1", inputs / "docs.zip"), ("2", inputs / "more")):
-        r = both(tmp_path, env, str(path), *ARGS, "--version", version)
+        r = both(tmp_path, env, golden, str(path), *ARGS, "--version", version)
         assert r.returncode == 0, r.stderr
-    assert len(figures(same_stores(tmp_path))) == 6
+    assert len(figures(same_stores(tmp_path, golden))) == 6
 
 
-def test_github_import_brings_images(tmp_path, env):
-    """`--from-github` with images: the Rust writer's GitHub import stores what Python's stores."""
+def test_github_import_brings_images(tmp_path, env, golden):
+    """`--from-github` with images: docrag's GitHub import stores what the Python writer's stored."""
     images = kinds()
     repo = tmp_path / "host/org/manual.git"
     repo.mkdir(parents=True)
@@ -266,14 +288,17 @@ def test_github_import_brings_images(tmp_path, env):
         subprocess.run(["git", *args], cwd=repo, env=clean, check=True, input=given, timeout=120,
                        stdin=None if given is not None else subprocess.DEVNULL)
     base = f'github_base_url="{repo.parents[1].as_uri()}"'
-    out = {}
-    for w in ("py", "rs"):
+    args = ["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
+
+    def run(w: str) -> str:
         (tmp_path / w).mkdir()
         cfg = write_cfg(tmp_path / f"cfg-{w}", md=tmp_path / w / "md", extra=base)
-        args = ["--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
-        r = ingest(["add", *args], cfg, env) if w == "py" else docrag(["writer-add", *args], cfg, env)
+        r = py_ingest(args, cfg, env) if w == "py" else docrag(args, cfg, env)
         assert r.returncode == 0, r.stderr
-        out[w] = r.stdout.replace(str(tmp_path / w), "STORE")
-    assert out["py"] == out["rs"]
-    assert "Missing image gone.png" in out["rs"]
-    assert len(figures(same_stores(tmp_path))) == 2
+        return r.stdout.replace(str(tmp_path / w), "STORE")
+
+    rs = run("rs")
+    golden.check(rs, lambda: run("py"), normalize=lambda v: v.replace("\\\\", "/") if os.name == "nt" else v)
+    assert "Missing image gone.png" in rs
+    # The manifest records the repository's URL as its source.
+    assert len(figures(same_stores(tmp_path, golden, mask=repo.parents[1].as_uri()))) == 2

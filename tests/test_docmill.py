@@ -1,12 +1,17 @@
+"""docrag converts with docmill (DOCRAG_DOCMILL or docmill_binary), and writes the Markdown docrag 0.4's Python writer
+exported from docmill's DoclingDocument JSON (tests/goldens/test_docmill.json). The stand-in docmill here writes a
+document built with docling-core."""
+
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from conftest import REPO, docrag, ingest, write_cfg
-from docrag_ingest import cli, ingest as pipeline
+from conftest import REPO, docrag, ingest, py_ingest, write_cfg
+from units_helpers import docling_json, manifests, text, with_docmill
+
+ARGS = ["--vendor", "v", "--tool", "test", "--version", "1"]
 
 
 @pytest.fixture
@@ -22,7 +27,7 @@ _, command, src, *args = sys.argv
 assert command == 'convert' and args[:-1] == ['--to', 'json', '--image-export-mode', 'embedded', '-o']
 if Path(src).read_bytes() == b'bad':
     sys.exit('broken document')
-(Path(args[-1]) / (Path(src).stem + '.json')).write_text({doc.model_dump_json()!r})
+(Path(args[-1]) / (Path(src).stem + '.json')).write_text({docling_json(doc)!r})
 """)
     if os.name == "nt":
         exe = tmp_path / "fake.cmd"
@@ -35,19 +40,17 @@ if Path(src).read_bytes() == b'bad':
     return env
 
 
-ARGS = ["--vendor", "v", "--tool", "test", "--version", "1"]
-
-
-@pytest.mark.parametrize("rust", [True, False])
-@pytest.mark.parametrize("override", [True, False])
-def test_docmill_selection(tmp_path, fake, rust, override):
-    cfg = 'converter = "docling"' if override else 'converter = "docmill"'
-    if not override:
-        cfg += f'\ndocmill_binary = "{Path(fake.pop("DOCRAG_DOCMILL")).name}"'
+@pytest.mark.parametrize("command", ["ingest", "add"])
+@pytest.mark.parametrize("setting", ["environment", "config"])
+def test_docmill_selection(tmp_path, fake, command, setting):
+    """docmill is found through DOCRAG_DOCMILL or docmill_binary, for `docrag add` and for `docrag ingest`, which
+    hands the files to it."""
+    cfg = ""
+    if setting == "config":
+        cfg = f'docmill_binary = "{Path(fake.pop("DOCRAG_DOCMILL")).name}"'
     write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, extra=cfg)
     (tmp_path / "a b.html").write_text("original")
-    args = ["a b.html", *ARGS] + (["--converter", "docmill"] if override else [])
-    r = docrag(["ingest", *args], tmp_path, fake) if rust else ingest(["add", *args], tmp_path, fake)
+    r = docrag([command, "a b.html", *ARGS], tmp_path, fake)
     assert r.returncode == 0, r.stderr
     manifest = next((tmp_path / "md").rglob("manifest.tsv"))
     assert "docmill/schema-" in manifest.read_text()
@@ -56,51 +59,47 @@ def test_docmill_selection(tmp_path, fake, rust, override):
 
 
 def test_docmill_rejections(tmp_path, fake):
-    with pytest.raises(ValueError, match="converter"):
-        cli.validate_config({"converter": "unknown"})
-    write_cfg(tmp_path, md=tmp_path / "md", extra='converter = "docmill"')
-    for name, data, message, flags in [
-        ("x.html", "bad", "broken document", []),
-        ("empty.pdf", "ok", "no PDF pages", []),
-        ("x.pdf", "ok", "own OCR", ["--ocr"]),
+    write_cfg(tmp_path, md=tmp_path / "md")
+    for name, data, message in [
+        ("x.html", "bad", "broken document"),
+        ("empty.pdf", "ok", "no PDF pages"),
     ]:
         (tmp_path / name).write_text(data)
-        r = ingest(["add", name, *ARGS, *flags], tmp_path, fake)
+        r = ingest(["add", name, *ARGS], tmp_path, fake)
         assert r.returncode == 1 and message in r.stderr, r.stderr
         assert not list(tmp_path.rglob("manifest.tsv"))
 
 
-def test_a_docmill_writer_needs_no_docling_or_torch(tmp_path, fake):
-    """install.sh --docmill installs the writer without Docling or torch: docmill conversions still work, and a
-    Docling conversion says plainly what to change."""
-    no_docling = ("import runpy, sys; sys.modules.update(docling=None, torch=None, torchvision=None); "
-                  "runpy.run_module('docrag_ingest', run_name='__main__')")
-    write_cfg(tmp_path, md=tmp_path / "md", extra='converter = "docmill"')
-    (tmp_path / "a.html").write_text("original")
-    run = lambda *args: subprocess.run([sys.executable, "-c", no_docling, "add", *args, *ARGS], cwd=tmp_path, env=fake,
-                                       capture_output=True, text=True, timeout=300)
-    r = run("a.html")
-    assert r.returncode == 0, r.stderr
-    assert "Converted by fake" in next((tmp_path / "md").rglob("manifest.tsv")).read_text()
-
-    (tmp_path / "b.html").write_text("other")
-    r = run("b.html", "--converter", "docling")
-    assert r.returncode == 1 and "Traceback" not in r.stderr
-    assert 'Docling is not installed' in r.stderr and 'converter = "docmill"' in r.stderr
-    assert "Check the document" not in r.stderr
-
-
 @pytest.mark.skipif(not os.getenv("DOCRAG_DOCMILL"), reason="Set DOCRAG_DOCMILL to a real binary")
-def test_real_docmill(tmp_path: Path):
-    text, version = pipeline.convert_document(REPO / "tests/fixtures/stations.pdf", tmp_path, "stations.md",
-                                              converter="docmill")
-    assert version.startswith("docmill/schema-")
-    assert "<!-- page: 1 -->" in text and "Elm Ridge" in text and "328" in text
+def test_real_docmill(tmp_path: Path, env):
+    env["DOCRAG_DOCMILL"] = os.environ["DOCRAG_DOCMILL"]
+    r = ingest(["add", str(REPO / "tests/fixtures/stations.pdf"), *ARGS, "--md", "md", "--raw", "raw",
+                "--archive", "archive"], tmp_path, env)
+    assert r.returncode == 0, r.stderr
+    row, = manifests(tmp_path / "md").values()
+    assert row["docling_version"].startswith("docmill/schema-")
+    md = text(tmp_path / "md" / row["md_path"])
+    assert "<!-- page: 1 -->" in md and "Elm Ridge" in md and "328" in md
 
 
-def test_indexed_pages_match_core(tmp_path):
-    from contextlib import ExitStack
+def exported(tmp_path: Path, env: dict, golden, doc, name: str = "doc.html") -> str:
+    """The Markdown `docrag add` writes for `doc` (given to the stand-in docmill as its JSON): it must be the
+    Markdown docrag-ingest wrote for the same JSON. Returns it."""
+    env = with_docmill(tmp_path, env)
+    (tmp_path / "in").mkdir()
+    (tmp_path / "in" / name).write_text(docling_json(doc))
 
+    def run(writer, store: str) -> str:
+        r = writer(["add", str(tmp_path / "in" / name), *ARGS, "--no-compress", "--no-index", "--md", f"{store}/md",
+                    "--raw", f"{store}/raw", "--archive", f"{store}/archive"], tmp_path, env)
+        assert r.returncode == 0, r.stderr
+        return (tmp_path / store / "md/docs/v/test/v1" / (Path(name).stem + ".md")).read_text(encoding="utf-8")
+
+    return golden.check(run(docrag, "rs"), lambda: run(py_ingest, "py"))
+
+
+def test_indexed_pages_match_core(tmp_path, env, golden):
+    """Page markers of a long document with grouped headings: the 101st page is marked too."""
     from docling_core.types.doc import BoundingBox, DoclingDocument, ProvenanceItem, Size
 
     doc = DoclingDocument(name="long")
@@ -110,38 +109,29 @@ def test_indexed_pages_match_core(tmp_path):
     for page in (1, 2, 101):
         prov = ProvenanceItem(page_no=page, charspan=(0, 4), bbox=BoundingBox(l=0, t=10, r=50, b=0))
         doc.add_heading(text=f"Page {page}", parent=group if page < 3 else None, prov=prov)
-    with ExitStack() as stack:
-        args = (doc, tmp_path, "long.md", None, stack, "", "")
-        expected = pipeline._export(*args)
-        assert "Page 101" in expected
-        assert pipeline._export(*args, index_pages=True) == expected
+    md = exported(tmp_path, env, golden, doc, "long.pdf")
+    assert "Page 101" in md and "<!-- page: 101 -->" in md
 
 
-def test_missing_docmill_does_not_fall_back(tmp_path, monkeypatch):
-    src = tmp_path / "manual.html"
-    src.write_text("content")
-    monkeypatch.setenv("DOCRAG_DOCMILL", str(tmp_path / "unavailable"))
-    with pytest.raises(ValueError, match="DOCRAG_DOCMILL"):
-        pipeline.convert_document(src, tmp_path, "manual.md", converter="docmill")
+def test_missing_docmill_does_not_fall_back(tmp_path, env):
+    (tmp_path / "manual.html").write_text("content")
+    env["DOCRAG_DOCMILL"] = str(tmp_path / "unavailable")
+    r = ingest(["add", "manual.html", *ARGS, "--md", "md", "--raw", "raw", "--archive", "archive"], tmp_path, env)
+    assert r.returncode == 1 and "DOCRAG_DOCMILL" in r.stderr, r.stderr
+    assert not (tmp_path / "raw").exists() and not list(tmp_path.rglob("manifest.tsv"))
 
 
-def test_invalid_converter_config(tmp_path, env):
-    write_cfg(tmp_path, md=tmp_path / "md", extra='converter = "unknown"')
+@pytest.mark.parametrize("key", ["converter", "writer", "exporter", "indexer"])
+def test_removed_converter_keys_are_refused(tmp_path, env, key):
+    write_cfg(tmp_path, md=tmp_path / "md", extra=f'{key} = "docmill"')
     r = docrag(["sources"], tmp_path, env)
-    assert r.returncode != 0 and "converter" in r.stderr
+    assert r.returncode != 0 and f"Remove {key} from docrag.toml" in r.stderr, r.stderr
+    assert "no longer applies" in r.stderr
 
 
-def test_remote_converter_override_rejected(tmp_path, env):
-    write_cfg(tmp_path, url="http://127.0.0.1:1", allow_upload=True)
-    r = docrag(["ingest", "a.html", *ARGS, "--converter", "docmill"], tmp_path, env)
-    assert r.returncode and "remote server" in r.stderr
-
-
-def test_docmill_exports_as_docling_without_private_meta(tmp_path, monkeypatch):
+def test_docmill_exports_as_docling_without_private_meta(tmp_path, env, golden):
     """docmill's `docmill__*` metadata must not leak into the Markdown (docling-core printed `[2]` and `True`), and
     a picture's text children are left out, as docrag exports Docling's documents (docmill runs Docling's pipeline)."""
-    import json
-
     from docling_core.types.doc import DocItemLabel, DoclingDocument, ImageRef
     from PIL import Image
 
@@ -150,24 +140,14 @@ def test_docmill_exports_as_docling_without_private_meta(tmp_path, monkeypatch):
     for word in ("SCAN 47", "3.25  mA"):
         doc.add_text(label=DocItemLabel.TEXT, text=word, parent=pic)
     doc.add_text(label=DocItemLabel.TEXT, text="[Page 1 has no text layer]")
-    data = json.loads(doc.model_dump_json())
+    data = doc.export_to_dict()
     data["pictures"][0]["meta"] = {"docmill__label_rows": [2]}
     data["texts"][2]["meta"] = {"docmill__no_text_layer": True}
-    program = tmp_path / "fake.py"
-    program.write_text(f"""import sys
-from pathlib import Path
-(Path(sys.argv[-1]) / (Path(sys.argv[2]).stem + '.json')).write_text({json.dumps(data)!r})
-""")
-    if os.name == "nt":
-        exe = tmp_path / "fake.cmd"
-        exe.write_text(f'@"{sys.executable}" "{program}" %*')
-    else:
-        exe = program
-        exe.write_text(f"#!{sys.executable}\n" + exe.read_text())
-        exe.chmod(0o700)
-    monkeypatch.setenv("DOCRAG_DOCMILL", str(exe))
-    src = tmp_path / "scan.html"
-    src.write_text("original")
-    text, _ = pipeline.convert_document(src, tmp_path, "scan.md", converter="docmill")
-    assert "SCAN 47" not in text and "read by OCR" not in text
-    assert "[2]" not in text and "True" not in text and "[Page 1 has no text layer]" in text
+
+    class Given:  # the edited JSON, as docmill would write it
+        def export_to_dict(self):
+            return data
+
+    md = exported(tmp_path, env, golden, Given(), "scan.html")
+    assert "SCAN 47" not in md and "read by OCR" not in md
+    assert "[2]" not in md and "True" not in md and "[Page 1 has no text layer]" in md

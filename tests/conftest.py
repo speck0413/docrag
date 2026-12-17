@@ -159,7 +159,7 @@ def jsonable(value, subs: list[tuple[str, str]] = ()):
         value = bytes(value)
         try:
             if len(value) <= 2000:
-                return {"text": value.decode("utf-8")}
+                return {"text": jsonable(value.decode("utf-8"), subs)}
         except UnicodeDecodeError:
             pass
         if len(value) <= 256:

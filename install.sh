@@ -16,7 +16,7 @@ set -euo pipefail
 umask 027  # documents can be private: nothing here is world-readable
 args=("$@")
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 check=0 reader_only='' host='' port='' service='' folder='' docmill='' upload=''
@@ -77,6 +77,7 @@ restore() {  # put back the previous programs exactly as they were; safe to repe
   elif [ -e "$up/absent/venv" ]; then rm -rf "$venv"; fi
   if [ -e "$up/prev/docling-models" ]; then rm -rf "$folder/bin/docling-models"; mv "$up/prev/docling-models" "$folder/bin/docling-models"
   elif [ -e "$up/absent/docling-models" ]; then rm -rf "$folder/bin/docling-models"; fi
+  if [ -e "$up/prev/docrag.toml" ]; then mv -f "$up/prev/docrag.toml" "$folder/docrag.toml"; fi  # before 0.4's keys came out
   rm -rf "$up"
 }
 locked=
@@ -214,7 +215,11 @@ glibc_bundle=0; [ -f "$bundle/libonnxruntime.so.1" ] && glibc_bundle=1
 missing=()   # problems this script cannot fix without root
 it=()        # commands for IT, in order
 notes=()     # things that work but deserve a look
-[ -z "${docmill_moved:-}" ] || notes+=("docmill is now $docmill. Set docmill_binary = \"$docmill\" in $folder/docrag.toml too, then restart the service.")
+# A docrag.toml without docmill_binary gets it below; one that names another docmill is the owner's to edit.
+if [ -n "${docmill_moved:-}" ] && grep -q '^docmill_binary[[:space:]]*=' "$folder/docrag.toml" 2>/dev/null \
+    && ! grep -qxF "docmill_binary = \"$docmill\"" "$folder/docrag.toml"; then
+  notes+=("docmill is now $docmill. Set docmill_binary = \"$docmill\" in $folder/docrag.toml too, then restart the service.")
+fi
 need() { missing+=("$1"); [ -z "${2:-}" ] || it+=("$2"); }
 
 # --- What this machine has -------------------------------------------------------------------
@@ -328,8 +333,9 @@ it+=(${sudoers[@]+"${sudoers[@]}"} ${firewall[@]+"${firewall[@]}"})
 if [ "$reader_only" = 0 ] && [ "$glibc_bundle" = 1 ]; then
   notes+=("With search = true, the first index build downloads the small search model from huggingface.co. Behind a proxy, set HTTPS_PROXY in env.sh.")
 fi
+no_curl=0  # the models can't be downloaded: stop before anything changes, as for a folder that isn't writable
 if [ "$bundled_docmill" = 1 ] && ! models_ok "$folder/bin/docling-models"; then
-  command -v curl >/dev/null 2>&1 || need "curl, to download docmill's models." "sudo dnf install -y curl"
+  command -v curl >/dev/null 2>&1 || { no_curl=1; need "curl, to download docmill's models." "sudo dnf install -y curl"; }
   notes+=("Installing downloads docmill's models (about 410 MB) from $models_url. Behind a proxy, set HTTPS_PROXY before running install.sh; offline, set DOCRAG_DOCLING_MODELS_URL to a file:// copy of that file.")
 fi
 # A 0.4 install's Python writer: install.sh made venv/ and bin/docrag-ingest, so it removes them (kept until the
@@ -344,7 +350,6 @@ fi
 # docrag.toml keys of 0.4's writers that docrag now refuses: the lines install.sh wrote are removed on upgrade, and
 # the writer gets its docmill_binary. Any other line naming those keys is yours to remove; docrag names it.
 toml="$folder/docrag.toml"
-old_keys='^(ingest_command|converter|writer|exporter|indexer)[[:space:]]*='
 toml_edit=0
 if [ "$reader_only" = 0 ] && [ -f "$toml" ]; then
   if grep -qxF "ingest_command = [\"$folder/bin/docrag-ingest\"]" "$toml" || grep -qxE 'converter = "docmill"|exporter = "rust"|indexer = "rust"|writer = "rust" +# bin/docrag writes the store itself: no Python' "$toml" \
@@ -353,7 +358,6 @@ elif [ -f "$toml" ] && grep -qxF "ingest_command = [\"$folder/bin/docrag-ingest\
   toml_edit=1
 fi
 
-report() {
 report() {
   printf '\ndocrag %s for %s, as %s in %s\n' "$version" \
     "$(case "$mode" in reader) echo 'reading only' ;; *) echo 'reading and writing' ;; esac)" "$me" "$folder"
@@ -377,7 +381,7 @@ if [ "$check" = 1 ]; then
   # Exit 0 only when nothing is missing and IT has nothing left to do; --check never goes on to install.
   [ ${#missing[@]} -eq 0 ] && [ "$required_it" -eq 0 ] && exit 0 || exit 1
 fi
-if [ "$writable" = 0 ]; then
+if [ "$writable" = 0 ] || [ "$no_curl" = 1 ]; then
   report
   printf '\nNothing was installed yet. Send the commands above to IT, then run this again, with the same options:\n  %s %s\n' "$0" "${args[*]}"
   exit 1
@@ -451,7 +455,7 @@ keep "$folder/docrag.toml" 0640 <<EOF
 # docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.
 $(printf '%-29s' "allow_upload = $upload")# true: anyone who can reach the server may add documents (no logins)
 $search_line
-max_conversions = 4          # about 2 GB of RAM each for large PDFs
+max_conversions = 4          # about 4 GB of RAM each for large PDFs
 $converter
 
 [paths]                      # relative to this file
@@ -534,7 +538,7 @@ if [ -e "$up/new/docling-models" ]; then  # a folder, kept whole in prev/ like t
   mv "$up/new/docling-models" "$folder/bin/docling-models"
 fi
 [ "$glibc_bundle" = 1 ] || rm -f "$folder/bin/libonnxruntime.so.1" "$folder/bin/libpdfium.so"  # left by a glibc bundle; kept in prev/
-[ "$reader_only" = 0 ] || [ "$bundled_docmill" = 1 ] || rm -f "$folder/bin/docmill"  # the --docmill given now runs; kept in prev/
+[ "$reader_only" = 1 ] || [ "$bundled_docmill" = 1 ] || rm -f "$folder/bin/docmill"  # the --docmill given now runs; kept in prev/
 [ "$old_wrapper" = 0 ] || rm -f "$folder/bin/docrag-ingest"  # 0.4's Python writer; kept in prev/
 if [ "$old_venv" = 1 ]; then mv "$venv" "$up/prev/venv"; fi
 touch "$up/committed"

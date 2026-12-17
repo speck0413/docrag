@@ -501,7 +501,8 @@ fn main() {
     if std::env::var_os("ORT_DISABLE_TELEMETRY").is_none() {
         std::env::set_var("ORT_DISABLE_TELEMETRY", "1");
     }
-    let args: Vec<String> = std::env::args().collect();
+    // Lossy: a path that is not UTF-8 reaches clap intact, and the writer refuses it with a sentence.
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let config = engine::load_config(config_arg(&args).as_deref());
     let pre_cfg = config.clone().unwrap_or_default();
     let mut cmd = Cli::command();

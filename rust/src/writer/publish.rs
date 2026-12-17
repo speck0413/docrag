@@ -1412,7 +1412,8 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
                 message += &format!(" Published {published} of {} files. Rerunning the same command skips files already \
                                      in the store.", files.len());
             }
-            Err(Failure { exists, interrupted: false, message: message.split_whitespace().collect::<Vec<_>>().join(" ") })
+            // One line, as Python printed it: line breaks become spaces, tabs stay.
+            Err(Failure { exists, interrupted: false, message: message.lines().collect::<Vec<_>>().join(" ") })
         }
     }
 }

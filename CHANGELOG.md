@@ -4,8 +4,27 @@
 
 Unreleased
 
-The development stream that moves the writer from Python to Rust (see AGENTS.md, Roadmap). Python stays the
-default writer and the store format is unchanged; everything below is opt-in.
+docrag is one program. The Python writer is gone: `docrag` converts with docmill and writes, indexes and serves
+the store. The store format is unchanged. The entries after the first describe the steps of the port; the opt-in
+keys and hidden commands they name are gone.
+
+- **One program, no Python.** `docrag-ingest`, its wheel, `constraints.txt`, torch and Docling (Python) are removed.
+  - The writer commands are public: `docrag add`, `init`, `clean-stages`, `index`, `onedrive` and `sharepoint`,
+    with the arguments, output and exit codes `docrag-ingest` had. `docrag ingest` and server uploads run
+    `docrag add` from the same program. Messages start with `docrag error:` and `docrag warning:`.
+  - Conversion is docmill with the release's Docling models (`docrag-<ver>-docling-models.tar.gz`). Against
+    Docling on the 0.5.0 corpus: HTML 11919/11919, DOCX 1544/1544, PPTX 592/592, XLSX 332/332, PDF 299/301.
+  - Removed config keys `writer` (above `[paths]`), `ingest_command`, `converter`, `exporter` and `indexer` are
+    refused with a sentence saying to remove them. `writer = true` under `[paths]` stays. Removed flags:
+    `--converter` and `--ocr`. Removed hidden commands: `writer-add`, `writer-store`, `export-md`, `index-build`
+    and the `writer-sync-*` and `writer-import-github` aliases.
+  - Bundles: the `-no-python` bundles are now the bundles, under the plain names. `linux-x86_64-glibc` and
+    `windows-x86_64` carry docmill, pdfium and ONNX Runtime; the static `linux-x86_64` carries no docmill.
+  - `install.sh` upgrades a 0.4 install: it removes only the venv and `bin/docrag-ingest` it made and the
+    `docrag.toml` lines it wrote for them, adds `docmill_binary`, downloads the models, and keeps the store.
+    `--no-python` is gone; `--docmill PATH` remains for a docmill of your own.
+  - Parity with docrag 0.4's writer is tested against committed goldens (`tests/goldens`, recorded by
+    `scripts/record_goldens.py`). Python remains only as the test harness.
 
 - **Markdown export in Rust (phase 1), off by default.** With `exporter = "rust"` in `docrag.toml` the writer
   hands the converted document to `docrag export-md`, which writes the stored Markdown (page markers, figure
@@ -123,24 +142,25 @@ default writer and the store format is unchanged; everything below is opt-in.
 
 ### Known limits and upgrading
 
-- **The Rust paths are experimental.** `writer`, `exporter` and `indexer = "rust"` are checked by parity only:
-  the tests and `scripts/export_parity.py` and `index_parity.py` compare them with Python on the same input.
-  There are no answer-quality benchmark numbers for them, and the defaults stay `python` and Docling.
-- **After switching `indexer`, run a full `docrag-ingest index` (or `docrag index-build`).** An `add` refreshes
-  only the version folders it touches, so until then a store holds indexes from both builders.
-- The Rust writer refuses, with a plain message, documents docling-core quietly rewrites as it reads them: a list
-  item outside a list, picture or table `annotations`, and schema versions before 1.11. Add those with
-  `writer = "python"`.
-- The Rust exporter refuses item `meta` it does not write yet (`language`, `entities`, `tabular_chart`, `code`, more
+- **Upgrade every writer host together.** Stop docrag 0.4's `docrag-ingest` and any scheduled syncs on every
+  host first. docrag 0.5 finishes 0.4's journals and stages, and the store stays byte-identical for the same
+  converted documents.
+- New conversions use docmill. Documents already in the store keep their Markdown and citations; reconverting
+  one of the two differing PDFs (RP2040, RP2350 datasheets) can move its citations.
+- docrag refuses, with a plain message, documents docling-core quietly rewrites as it reads them: a list item
+  outside a list, picture or table `annotations`, and schema versions before 1.11. Report such a document and the
+  message to the docrag maintainers.
+- The exporter refuses item `meta` it does not write yet (`language`, `entities`, `tabular_chart`, `code`, more
   than one custom field, and meta inside lists, inline groups, table cells or on groups in paged Markdown).
-- The MIME types the Rust check accepts are Python 3.13's built-in table; Python also reads the system's MIME
-  files, so on some machines it accepts a few more. Error reasons name the first failure only, where pydantic
-  lists all of them.
-- With `writer = "rust"`, the static `linux-x86_64` bundle refuses a PDF that keeps a figure (it cannot load
-  pdfium); use the glibc bundle. Install `libpdfium.so` (or `pdfium.dll`) with `docrag`: without it the Rust
-  writer refuses such PDFs too, saying where the library goes.
-- The Rust syncs have no per-file timeout, as the Python syncs have none.
-- Tested with docmill 0.3.4 (commit f9218fd, default build).
+- The MIME types the check accepts are Python 3.13's built-in table. Error reasons name the first failure only,
+  where pydantic lists all of them.
+- The static `linux-x86_64` bundle refuses a PDF that keeps a figure (it cannot load pdfium); use the glibc
+  bundle. Install `libpdfium.so` (or `pdfium.dll`) with `docrag`: without it such PDFs are refused too, with a
+  message saying where the library goes.
+- An index docrag 0.4 built is rebuilt by docrag at the next full `docrag index` (an `add` rebuilds only the
+  version folders it touches).
+- The syncs have no per-file timeout.
+- Tested with the docmill the bundles carry (commit ec98d55, `docling` feature).
 
 ## 0.4.2
 

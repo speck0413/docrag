@@ -1,10 +1,17 @@
 """Regenerate tests/fixtures/export/*.json, the small DoclingDocument graphs the Rust exporter is checked against.
 
-Each graph exercises parts of `ingest.py` `_export`: pages (one empty), picture placement in and out of the body
+Each graph exercises parts of the Markdown exporter: pages (one empty), picture placement in and out of the body
 tree, skipped small pictures, captions and footnotes with formatting, a hyperlink and line breaks, a list that mixes
 enumerated and plain items, OCR text children, a table, a code block holding a literal page marker, text that needs
 escaping, list items holding blocks, and a table inside a table cell.
-`stations.json` is Docling's own graph of tests/fixtures/stations.pdf (needs Docling and its cached models).
+`stations.json` is Docling's own graph of tests/fixtures/stations.pdf, made with the pipeline docrag 0.4 used
+(layout model, TableFormer ACCURATE, no OCR, page and picture images at scale 2). It needs Docling and its cached
+models, which the test environment does not have: `uv run --with docling python scripts/make_export_fixtures.py
+--stations`.
+
+This script makes only the inputs. The expected Markdown and figures (tests/goldens/test_export_rust.json) were
+recorded from docrag 0.4's Python exporter, which 0.5.0 removed; a changed or new graph here needs its expected
+output reviewed by hand, as there is no second exporter to record it from.
 
     uv run python scripts/make_export_fixtures.py [--stations]
 """
@@ -151,10 +158,17 @@ def nested() -> DoclingDocument:
 
 
 def stations() -> DoclingDocument:
-    sys.path.insert(0, str(OUT.parents[2] / "src"))
-    from docrag_ingest import ingest
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+    from docling.document_converter import DocumentConverter, PdfFormatOption
 
-    return ingest._docling(OUT.parents[1] / "fixtures" / "stations.pdf", ocr=False)
+    opts = PdfPipelineOptions(do_ocr=False, do_table_structure=True, generate_picture_images=True, images_scale=2.0)
+    opts.table_structure_options.mode = TableFormerMode.ACCURATE
+    converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
+    result = converter.convert(str(OUT.parents[1] / "fixtures" / "stations.pdf"))
+    if result.status != "success":
+        sys.exit("Docling could not convert tests/fixtures/stations.pdf completely. Check its install and retry.")
+    return result.document
 
 
 def main() -> None:

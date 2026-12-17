@@ -265,7 +265,7 @@ mod ffi {
     fn load() -> Result<Pdfium, String> {
         let path = super::library_path()?;
         let lib = open_library(&path).map_err(|e| {
-            format!("Cannot load pdfium from {} ({e}), which the Rust writer needs to read the text a PDF prints \
+            format!("Cannot load pdfium from {} ({e}), which docrag needs to read the text a PDF prints \
                      inside its figures. Keep the {} that comes with docrag beside the docrag program, or set \
                      DOCRAG_PDFIUM to it.", path.display(), super::LIBRARY)
         })?;
