@@ -709,9 +709,19 @@ def check_names(root: Path, rel: str) -> None:
                 parent = None
 
 
+def _without_verbatim_prefix(path: Path) -> Path:
+    """On Windows, Path.resolve() (ntpath.realpath) keeps the \\\\?\\ prefix when a file changes between its two
+    lookups: another writer replacing or deleting it (.claim.json, .docrag-owner) can fail the first with "access
+    denied" and the second with "not found". The prefix alone never means a link."""
+    s = str(path)
+    if s.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + s[8:])
+    return Path(s[4:]) if s.startswith("\\\\?\\") else path
+
+
 def contained(root: Path, rel: str) -> Path:
     path = root / rel
-    base, resolved = root.resolve(), path.resolve()
+    base, resolved = (_without_verbatim_prefix(p.resolve()) for p in (root, path))
     if resolved != base / rel or not resolved.is_relative_to(base):
         raise ValueError(f"Invalid destination {path}. Remove links and retry.")
     return path

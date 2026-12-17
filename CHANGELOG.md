@@ -37,8 +37,17 @@ default writer and the store format is unchanged; everything below is opt-in.
   `clean-stages`, `index`, `onedrive` and `sharepoint` take the same arguments and answer with the same output and
   exit codes (hidden while experimental). With `ingest_command = ["docrag"]`, `docrag ingest` needs no Python. The
   Rust add publishes several files in groups of up to 500 with one journal and one manifest rewrite each, as the
-  Python writer does, instead of one per document. `converter = "docling"` (the default) converts with docmill in
-  the Rust writer, which says so once on stderr; the manifest names docmill's schema as before.
+  Python writer does, instead of one per document; the Rust OneDrive and SharePoint syncs do the same, one
+  snapshot per run, starting over when another writer publishes meanwhile, as `docrag-ingest`'s syncs do.
+  `converter = "docling"` (the default) converts with docmill in
+  the Rust writer, which says so once on stderr; the manifest names docmill's schema as before. Failures read as
+  docrag-ingest words them: a full disk names the store folder, operating system errors read `[Errno N] ...`, index
+  scan warnings start with `docrag-ingest warning:`, and a caption server's broken JSON gives Python's
+  `json.loads` error.
+- **Fixed (Windows): concurrent adds to a new store could fail** with "Invalid destination ...\.claim.json (or
+  .docrag-owner). Remove links and retry." Python's `Path.resolve()` keeps the `\\?\` prefix when another writer
+  replaces or deletes the file between its two lookups; that prefix is no longer taken for a link. The Rust
+  writer resolves paths without it and was not affected.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
   the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full
