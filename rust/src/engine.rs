@@ -413,7 +413,7 @@ pub fn destination(
     let resolve = |key: &str, flag: Option<&str>, configured: &str| {
         let path = flag.unwrap_or(configured);
         if path.trim().is_empty() {
-            return Err(format!("Set {key}_dir to a non-empty path in docrag.toml or pass --{key} with a non-empty path."));
+            return Err(format!("Set {key}_dir to a non-empty path in docrag.toml (--config or DOCRAG_CONFIG) or pass --{key} with a non-empty path."));
         }
         Ok(PathBuf::from(path))
     };

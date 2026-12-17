@@ -141,7 +141,7 @@ def closed_port() -> int:
 
 @needs_openai
 @pytest.mark.parametrize("case", ["busy", "refused", "no_image", "flat_error", "no_choices", "null", "wrong_shape",
-                                  "rate_then_ok", "text_answer"])
+                                  "rate_then_ok", "text_answer", "broken_json", "not_utf8"])
 def test_failures_are_written_as_python_writes_them(tmp_path, monkeypatch, model, case):
     """Captioning is best effort: the figure stays, with the reason in place of the caption. The client retries
     a 5xx, 408, 409 or 429 answer and a connection failure twice, honouring retry-after-ms."""
@@ -171,6 +171,12 @@ def test_failures_are_written_as_python_writes_them(tmp_path, monkeypatch, model
             model.queue(429, {"error": {"message": "slow down"}}, **{"retry-after-ms": "5"})
             model.queue(200, {"choices": [{"message": {"content": "after a retry"}}]})
         requests = 2
+    elif case == "broken_json":  # labelled JSON but not JSON: json.loads' own error, where it stopped
+        model.queue(200, b'{"choices": [\n  {"message": }]}', times=4)
+        marker = "Expecting value: line 2 column 15 (char 28)"
+    elif case == "not_utf8":
+        model.queue(200, b'{"choices": "\xe4"}', times=4)
+        marker = "'utf-8' codec can't decode byte 0xe4 in position 13: invalid continuation byte"
     elif case == "text_answer":  # a JSON answer labelled as text is still read
         model.queue(200, {"choices": [{"message": {"content": "labelled text"}}]}, times=4,
                     **{"Content-Type": "text/plain"})

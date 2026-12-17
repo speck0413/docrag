@@ -158,6 +158,40 @@ def test_docling_converts_with_docmill(setup):
         assert r.returncode == 0 and "Docling" not in r.stderr, r.stderr
 
 
+def test_failures_are_worded_as_docrag_ingest_words_them(setup):
+    """A store path left empty, and a folder the index cannot read: the same sentences, prefix and error text."""
+    tmp_path, env = setup
+    write_cfg(tmp_path / "empty", extra='converter = "docmill"', ingest_command=None)
+    doc = write(tmp_path / "docs", {"a.txt": "A\n"}) / "a.txt"
+    py, rs = (f(["add", str(doc), *ARGS, "--version", "1"], tmp_path / "empty", env) for f in (ingest, docrag))
+    assert py.returncode == rs.returncode == 1 and py.stderr == rs.stderr, (py.stderr, rs.stderr)
+    assert "in docrag.toml (--config or DOCRAG_CONFIG) or pass --md" in rs.stderr
+
+    if os.name == "nt" or os.geteuid() == 0:
+        return  # a folder cannot be made unreadable to its owner there
+    for w in ("py", "rs"):
+        (tmp_path / w).mkdir()
+        assert run(tmp_path, env, w, ["add", str(doc), *ARGS, "--version", "1", "--no-index"]).returncode == 0
+        (tmp_path / w / "md/docs/locked").mkdir()
+    # Python's own indexer, and the Rust one in `docrag index`, each walking its own store.
+    write_cfg(tmp_path / "py-index", extra='converter = "docmill"', ingest_command=None)
+    write_cfg(tmp_path / "rs-index", extra='converter = "docmill"\nindexer = "rust"', ingest_command=None)
+    warnings = {}
+    for w, f in (("py", ingest), ("rs", docrag)):
+        locked = tmp_path / w / "md/docs/locked"
+        locked.chmod(0)
+        try:
+            r = f(["index", *roots(tmp_path / w)], tmp_path / f"{w}-index", env)
+        finally:
+            locked.chmod(0o700)
+        assert r.returncode == 0, r.stderr
+        warnings[w] = [line.replace(str((tmp_path / w).resolve()), "STORE") for line in r.stderr.splitlines()
+                       if "warning" in line]
+    assert warnings["py"] == warnings["rs"] == [
+        "docrag-ingest warning: Store scan incomplete. Check permissions and retry. "
+        "[Errno 13] Permission denied: 'STORE/md/docs/locked'"], warnings
+
+
 def test_a_onedrive_sync_publishes_in_groups_as_python_does(setup):
     """`docrag onedrive` prepares the run's documents against one snapshot and publishes them together (one journal,
     as sharepoint.py's PublicationBatch), so no conversion sees an earlier document of the run in the manifest. A

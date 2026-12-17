@@ -1261,12 +1261,18 @@ struct Failure {
     message: String,
 }
 
-fn describe(e: &Error) -> String {
+/// The reason cli.py gives for a failed add of `current` into the store at `md` (an operating system error does
+/// not name its file here, so Python's fallbacks apply: the store folder and the document).
+fn describe(e: &Error, md: &Path, current: &str) -> String {
     match e {
-        Error::Io(io) if io.raw_os_error() == Some(28) => "The disk holding the store is full. Free space and retry.".into(),
-        Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
-            format!("Writers need write access to md/, raw/ and archive/. Check permissions for the requested path and retry. {io}")
+        Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => {
+            format!("The disk holding {} is full. Free space and retry.", md.display())
         }
+        Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
+            format!("Writers need write access to md/, raw/ and archive/. Check permissions for {current} and retry. {}",
+                    wfs::py_os_error(io, None))
+        }
+        Error::Io(io) => wfs::py_os_error(io, None),
         other => other.to_string(),
     }
 }
@@ -1285,7 +1291,8 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
     }
-    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: describe(&e) };
+    // Before any file is collected an error reaches cli.py `main`, which words it as `init::message` does.
+    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: super::init::message(&e) };
     let roots = Roots::resolve(&md_dir, &originals.raw, &originals.archive).map_err(wrap)?;
     super::validate_roots(&roots).map_err(wrap)?;
     let index = if a.index { true } else if a.no_index { false } else { cfg.search };
@@ -1392,7 +1399,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         Err(e) if files.is_empty() => Err(wrap(e)),
         Err(e) => {
             let exists = matches!(e, Error::Exists(_));
-            let reason = describe(&e);
+            let reason = describe(&e, &md_dir, &current);
             let published = results.iter().filter(|r| r["status"] == "ingested").count();
             let mut message = format!("Could not finish {current}. {}.", reason.trim_end_matches('.'));
             if files.len() > 1 {
@@ -1571,7 +1578,7 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
         ingest_path(roots, h.rel, h.path, &Opts { markdown_name: name, ..o.clone() }, None)
     })();
     outcome.map_err(|e| {
-        let message = format!("Could not finish {current}. {}.", describe(&e).trim_end_matches('.'));
+        let message = format!("Could not finish {current}. {}.", describe(&e, &roots.md, current).trim_end_matches('.'));
         (matches!(e, Error::Exists(_)), message.split_whitespace().collect::<Vec<_>>().join(" "))
     })
 }
@@ -1587,8 +1594,13 @@ pub struct SyncBatch {
     publishing: bool,
 }
 
+/// A failed document as a sync reports it (sharepoint.py: `f"{rel}: {exc}"`, the exception's own text).
 fn sync_error(e: &Error) -> String {
-    if is_batch_changed(e) { BATCH_CHANGED.to_owned() } else { describe(e) }
+    match e {
+        e if is_batch_changed(e) => BATCH_CHANGED.to_owned(),
+        Error::Io(io) => wfs::py_os_error(io, None),
+        other => other.to_string(),
+    }
 }
 
 impl SyncBatch {
@@ -1694,5 +1706,24 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
             eprintln!("docrag-ingest error: {}", f.message);
             if f.exists { store::EXIT_EXISTS } else { 1 }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn failures_read_as_cli_py_words_them() {
+        let full = Error::Io(io::Error::from_raw_os_error(libc::ENOSPC));
+        // cli.py: `exc.filename or md`; a failed write names no file, so the store folder as given.
+        assert_eq!(describe(&full, Path::new("store/md"), "a.pdf"), "The disk holding store/md is full. Free space and retry.");
+        let denied = Error::Io(io::Error::from_raw_os_error(libc::EACCES));
+        assert_eq!(describe(&denied, Path::new("md"), "a.pdf"),
+                   "Writers need write access to md/, raw/ and archive/. Check permissions for a.pdf and retry. \
+                    [Errno 13] Permission denied");
+        assert_eq!(sync_error(&Error::Io(io::Error::from_raw_os_error(libc::EIO))), "[Errno 5] Input/output error");
+        assert_eq!(sync_error(&Error::Invalid(BATCH_CHANGED.into())), BATCH_CHANGED);
     }
 }

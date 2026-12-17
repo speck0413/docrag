@@ -274,7 +274,10 @@ fn post(url: &str, body: &V, timeout: Duration) -> Result<V, String> {
             Attempt::Answer(kind, bytes) => {
                 let parsed = serde_json::from_slice::<V>(&bytes);
                 if kind.ends_with("json") {
-                    return parsed.map_err(|e| format!("The caption server answered with invalid JSON ({e})."));
+                    // httpx's `response.json()` is `json.loads(bytes)`: its exception's text, where it fails.
+                    return parsed.map_err(|e| {
+                        py_json_error(&bytes).unwrap_or_else(|| format!("The caption server answered with invalid JSON ({e})."))
+                    });
                 }
                 // Python reads a non-JSON content type as JSON when it parses, else as text.
                 return Ok(parsed.unwrap_or_else(|_| V::String(String::from_utf8_lossy(&bytes).into_owned())));
@@ -282,6 +285,246 @@ fn post(url: &str, body: &V, timeout: Duration) -> Result<V, String> {
         }
     }
     unreachable!("the last attempt returns")
+}
+
+/// The text of the exception Python's `json.loads(bytes)` raises for `bytes`: the UTF-8 `UnicodeDecodeError`, or the
+/// `JSONDecodeError` of CPython's C scanner (`_json.c`, Python 3.11 and 3.12 wording) with its line, column and
+/// character position. None where Python would read it (NaN, a lone surrogate escape, deep nesting) or decodes
+/// it otherwise (a UTF-16 or UTF-32 body).
+fn py_json_error(bytes: &[u8]) -> Option<String> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes); // `detect_encoding`: utf-8-sig
+    if bytes.len() >= 2 && (bytes[0] == 0 || bytes[1] == 0 || bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")) {
+        return None;
+    }
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => return Some(py_utf8_error(bytes, &e)),
+    };
+    let s: Vec<char> = text.chars().collect();
+    let failure = |msg: &str, pos: usize| {
+        let before = &s[..pos];
+        let line = before.iter().filter(|&&c| c == '\n').count() + 1;
+        let col = pos - before.iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1) + 1;
+        Some(format!("{msg}: line {line} column {col} (char {pos})"))
+    };
+    let mut scanner = PyScanner { s: &s, depth: 0 };
+    let start = scanner.ws(0);
+    match scanner.value(start) {
+        Err(Fail::Stop(pos)) => failure("Expecting value", pos),
+        Err(Fail::Msg(msg, pos)) => failure(msg, pos),
+        Err(Fail::Python) => None,
+        Ok(end) => {
+            let end = scanner.ws(end);
+            if end != s.len() { failure("Extra data", end) } else { None }
+        }
+    }
+}
+
+/// `UnicodeDecodeError` text of Python's UTF-8 decoder at the first bad sequence.
+fn py_utf8_error(bytes: &[u8], e: &std::str::Utf8Error) -> String {
+    let at = e.valid_up_to();
+    let (len, reason) = match e.error_len() {
+        None => (bytes.len() - at, "unexpected end of data"),
+        Some(n) if matches!(bytes[at], 0x80..=0xc1 | 0xf5..=0xff) => (n, "invalid start byte"),
+        Some(n) => (n, "invalid continuation byte"),
+    };
+    if len == 1 {
+        format!("'utf-8' codec can't decode byte 0x{:02x} in position {at}: {reason}", bytes[at])
+    } else {
+        format!("'utf-8' codec can't decode bytes in position {at}-{}: {reason}", at + len - 1)
+    }
+}
+
+enum Fail {
+    /// `StopIteration(pos)`: no value starts there ("Expecting value").
+    Stop(usize),
+    Msg(&'static str, usize),
+    /// Python reads what serde_json refuses: no Python error to give.
+    Python,
+}
+
+/// CPython's C JSON scanner, reduced to finding where and why it fails. Positions count characters.
+struct PyScanner<'a> {
+    s: &'a [char],
+    depth: usize,
+}
+
+impl PyScanner<'_> {
+    fn at(&self, i: usize) -> Option<char> {
+        self.s.get(i).copied()
+    }
+
+    fn ws(&self, mut i: usize) -> usize {
+        while matches!(self.at(i), Some(' ' | '\t' | '\n' | '\r')) {
+            i += 1;
+        }
+        i
+    }
+
+    fn word(&self, i: usize, w: &str) -> bool {
+        w.chars().enumerate().all(|(k, c)| self.at(i + k) == Some(c))
+    }
+
+    /// `scan_once_unicode`: the end of the value starting at `i`.
+    fn value(&mut self, i: usize) -> Result<usize, Fail> {
+        match self.at(i) {
+            None => Err(Fail::Stop(i)),
+            Some('"') => self.string(i + 1),
+            Some('{') | Some('[') if self.depth >= 100 => Err(Fail::Python), // serde's limit; Python goes deeper
+            Some('{') => {
+                self.depth += 1;
+                let end = self.object(i + 1);
+                self.depth -= 1;
+                end
+            }
+            Some('[') => {
+                self.depth += 1;
+                let end = self.array(i + 1);
+                self.depth -= 1;
+                end
+            }
+            Some('n') if self.word(i, "null") => Ok(i + 4),
+            Some('t') if self.word(i, "true") => Ok(i + 4),
+            Some('f') if self.word(i, "false") => Ok(i + 5),
+            Some('N') if self.word(i, "NaN") => Err(Fail::Python),
+            Some('I') if self.word(i, "Infinity") => Err(Fail::Python),
+            Some('-') if self.word(i + 1, "Infinity") => Err(Fail::Python),
+            Some(_) => self.number(i),
+        }
+    }
+
+    /// `_match_number_unicode`.
+    fn number(&self, start: usize) -> Result<usize, Fail> {
+        let digit = |i: usize| self.at(i).is_some_and(|c| c.is_ascii_digit());
+        let mut i = start;
+        if self.at(i) == Some('-') {
+            i += 1;
+        }
+        match self.at(i) {
+            Some('1'..='9') => {
+                while digit(i) {
+                    i += 1;
+                }
+            }
+            Some('0') => i += 1,
+            _ => return Err(Fail::Stop(start)),
+        }
+        if self.at(i) == Some('.') && digit(i + 1) {
+            i += 1;
+            while digit(i) {
+                i += 1;
+            }
+        }
+        if matches!(self.at(i), Some('e' | 'E')) {
+            let mut j = i + 1;
+            if matches!(self.at(j), Some('+' | '-')) {
+                j += 1;
+            }
+            if digit(j) {
+                while digit(j) {
+                    j += 1;
+                }
+                i = j;
+            }
+        }
+        Ok(i)
+    }
+
+    /// `_parse_object_unicode`, from just after `{`.
+    fn object(&mut self, i: usize) -> Result<usize, Fail> {
+        let mut i = self.ws(i);
+        if self.at(i) == Some('}') {
+            return Ok(i + 1);
+        }
+        loop {
+            if self.at(i) != Some('"') {
+                return Err(Fail::Msg("Expecting property name enclosed in double quotes", i));
+            }
+            i = self.ws(self.string(i + 1)?);
+            if self.at(i) != Some(':') {
+                return Err(Fail::Msg("Expecting ':' delimiter", i));
+            }
+            let start = self.ws(i + 1);
+            let end = self.value(start)?;
+            i = self.ws(end);
+            match self.at(i) {
+                Some('}') => return Ok(i + 1),
+                Some(',') => i = self.ws(i + 1),
+                _ => return Err(Fail::Msg("Expecting ',' delimiter", i)),
+            }
+        }
+    }
+
+    /// `_parse_array_unicode`, from just after `[`.
+    fn array(&mut self, i: usize) -> Result<usize, Fail> {
+        let mut i = self.ws(i);
+        if self.at(i) == Some(']') {
+            return Ok(i + 1);
+        }
+        loop {
+            let end = self.value(i)?;
+            i = self.ws(end);
+            match self.at(i) {
+                Some(']') => return Ok(i + 1),
+                Some(',') => i = self.ws(i + 1),
+                _ => return Err(Fail::Msg("Expecting ',' delimiter", i)),
+            }
+        }
+    }
+
+    /// `scanstring_unicode` (strict), from just after the opening quote.
+    fn string(&self, mut end: usize) -> Result<usize, Fail> {
+        let begin = end - 1;
+        let hex = |i: usize| self.at(i).and_then(|c| c.to_digit(16));
+        loop {
+            let mut next = end;
+            let c = loop {
+                match self.at(next) {
+                    None => return Err(Fail::Msg("Unterminated string starting at", begin)),
+                    Some(c @ ('"' | '\\')) => break c,
+                    Some(c) if (c as u32) <= 0x1f => return Err(Fail::Msg("Invalid control character at", next)),
+                    Some(_) => next += 1,
+                }
+            };
+            next += 1;
+            if c == '"' {
+                return Ok(next);
+            }
+            match self.at(next) {
+                None => return Err(Fail::Msg("Unterminated string starting at", begin)),
+                Some('u') => {
+                    next += 1;
+                    end = next + 4;
+                    if end >= self.s.len() {
+                        return Err(Fail::Msg("Invalid \\uXXXX escape", next - 1));
+                    }
+                    let mut code = 0;
+                    for k in next..end {
+                        code = code * 16 + hex(k).ok_or(Fail::Msg("Invalid \\uXXXX escape", end - 5))?;
+                    }
+                    if (0xd800..0xdc00).contains(&code)
+                        && end + 6 < self.s.len()
+                        && self.at(end) == Some('\\')
+                        && self.at(end + 1) == Some('u')
+                    {
+                        let mut low = 0;
+                        for k in end + 2..end + 6 {
+                            low = low * 16 + hex(k).ok_or(Fail::Msg("Invalid \\uXXXX escape", end + 1))?;
+                        }
+                        if (0xdc00..0xe000).contains(&low) {
+                            end += 6;
+                        } else {
+                            return Err(Fail::Python); // a lone surrogate, which serde refuses
+                        }
+                    } else if (0xd800..0xe000).contains(&code) {
+                        return Err(Fail::Python);
+                    }
+                }
+                Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't') => end = next + 1,
+                Some(_) => return Err(Fail::Msg("Invalid \\escape", next - 1)),
+            }
+        }
+    }
 }
 
 /// `_parse_status_error_response`: `Error code: N`, then ` - <message>` from a JSON body's error message.
@@ -303,6 +546,47 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn json_errors_read_as_python_raises_them() {
+        // `str(exc)` of `json.loads(bytes)`, Python 3.11 and 3.12 (3.13 words a trailing comma differently).
+        let cases: [(&[u8], &str); 27] = [
+            (b"", "Expecting value: line 1 column 1 (char 0)"),
+            (b"not json", "Expecting value: line 1 column 1 (char 0)"),
+            (b"{", "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+            (b"[", "Expecting value: line 1 column 2 (char 1)"),
+            (b"{\"a\": }", "Expecting value: line 1 column 7 (char 6)"),
+            (b"{\"a\" 1}", "Expecting ':' delimiter: line 1 column 6 (char 5)"),
+            (b"{\"a\": 1 \"b\": 2}", "Expecting ',' delimiter: line 1 column 9 (char 8)"),
+            (b"[1 2]", "Expecting ',' delimiter: line 1 column 4 (char 3)"),
+            (b"{\"choices\": [}", "Expecting value: line 1 column 14 (char 13)"),
+            (b"\"abc", "Unterminated string starting at: line 1 column 1 (char 0)"),
+            (b"\"a\\qb\"", "Invalid \\escape: line 1 column 3 (char 2)"),
+            (b"\"a\\u12\"", "Invalid \\uXXXX escape: line 1 column 4 (char 3)"),
+            (b"\"a\\u12g4\"", "Invalid \\uXXXX escape: line 1 column 4 (char 3)"),
+            (b"\"\x01\"", "Invalid control character at: line 1 column 2 (char 1)"),
+            (b"01", "Extra data: line 1 column 2 (char 1)"),
+            (b"1.", "Extra data: line 1 column 2 (char 1)"),
+            (b"-", "Expecting value: line 1 column 1 (char 0)"),
+            (b"tru", "Expecting value: line 1 column 1 (char 0)"),
+            (b"{\"a\":1}x", "Extra data: line 1 column 8 (char 7)"),
+            (b"\xff", "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"),
+            (b"\xe4A", "'utf-8' codec can't decode byte 0xe4 in position 0: invalid continuation byte"),
+            (b"\xf0\x9fA", "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte"),
+            (b"\xe4\xb8", "'utf-8' codec can't decode bytes in position 0-1: unexpected end of data"),
+            (b"{\"a\":\n  [1,\n   x]}", "Expecting value: line 3 column 4 (char 15)"),
+            (b"\"\\ud800\\u12x4\"", "Invalid \\uXXXX escape: line 1 column 9 (char 8)"),
+            (b"\xef\xbb\xbf{", "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+            (b"  \n  ", "Expecting value: line 2 column 3 (char 5)"),
+        ];
+        for (body, text) in cases {
+            assert_eq!(py_json_error(body).as_deref(), Some(text), "{:?}", String::from_utf8_lossy(body));
+        }
+        // Python reads these (or reads them otherwise): no Python error to copy.
+        for body in [&b"NaN"[..], b"[-Infinity]", b"\"\\ud800\"", b"{\"a\": 1}", b"\xff\xfe{\x00"] {
+            assert_eq!(py_json_error(body), None, "{:?}", String::from_utf8_lossy(body));
+        }
+    }
 
     #[test]
     fn python_lines_and_values() {
