@@ -76,6 +76,8 @@ restore() {  # put back the previous programs exactly as they were; safe to repe
   elif [ -e "$up/prev/record" ]; then mv -f "$up/prev/record" "$state"; fi
   if [ -e "$up/prev/venv" ]; then rm -rf "$venv"; mv "$up/prev/venv" "$venv"
   elif [ -e "$up/absent/venv" ]; then rm -rf "$venv"; fi
+  if [ -e "$up/prev/docling-models" ]; then rm -rf "$folder/bin/docling-models"; mv "$up/prev/docling-models" "$folder/bin/docling-models"
+  elif [ -e "$up/absent/docling-models" ]; then rm -rf "$folder/bin/docling-models"; fi
   rm -rf "$up"
 }
 locked=
@@ -195,7 +197,19 @@ if [ "$rust" = 1 ] && { [ -z "$docmill" ] || [ "$docmill" = "$folder/bin/docmill
   [ -f "$bundle/docmill" ] && [ -x "$bundle/docmill" ] \
     || fail "--no-python converts with docmill, and this bundle has none. Pass your docmill executable with --docmill PATH."
   docmill=$folder/bin/docmill bundled_docmill=1
+  [ -f "$bundle/docling-models.sums" ] && [ -d "$bundle/docling-parse-resources" ] \
+    || fail "This bundle's docmill comes without docling-models.sums or docling-parse-resources. Extract the whole bundle and retry."
 fi
+# docmill's Docling models (layout and tables, about 410 MB) are one download per release, checked against the
+# SHA-256 the bundle pins and kept beside docmill in bin/docling-models with docling-parse's resources.
+models_url=${DOCRAG_DOCLING_MODELS_URL:-https://github.com/speck0413/docrag/releases/download/v$version/docrag-$version-docling-models.tar.gz}
+models_ok() {  # $1 holds exactly the files docling-models.sums names (and folders), each with its pinned SHA-256
+  [ -d "$1" ] || return 1
+  [ -z "$(cd "$1" && find . -path ./docling-parse-resources -prune -o ! -type f ! -type d -print)" ] || return 1
+  [ "$(cd "$1" && find . -path ./docling-parse-resources -prune -o -type f -printf '%P\n' | sort)" \
+    = "$(awk '{print $2}' "$bundle/docling-models.sums" | sort)" ] || return 1
+  (cd "$1" && sha256sum --quiet --strict -c "$bundle/docling-models.sums") >/dev/null 2>&1
+}
 [ "$rust" = 0 ] || mode=rust
 wheel=
 if [ "$reader_only" = 0 ] && [ "$rust" = 0 ]; then
@@ -361,6 +375,10 @@ elif [ -n "$docmill" ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
 elif [ "$reader_only" = 0 ] && [ ! -x "$folder/venv/bin/docrag-ingest" ]; then
   notes+=("Installing the writer downloads about 3 GB from pypi.org, files.pythonhosted.org and download.pytorch.org, and the first conversion downloads models from huggingface.co. Behind a proxy, set HTTPS_PROXY before running install.sh and in env.sh.")
 fi
+if [ "$bundled_docmill" = 1 ] && ! models_ok "$folder/bin/docling-models"; then
+  command -v curl >/dev/null 2>&1 || need "curl, to download docmill's models." "sudo dnf install -y curl"
+  notes+=("Installing downloads docmill's models (about 410 MB) from $models_url. Behind a proxy, set HTTPS_PROXY before running install.sh; offline, set DOCRAG_DOCLING_MODELS_URL to a file:// copy of that file.")
+fi
 if [ -n "$docmill" ]; then
   notes+=("docmill is for evaluation: it has not yet passed the benchmark against Docling, and re-converting a store with Docling later can move citations.")
 fi
@@ -513,6 +531,26 @@ if [ "$bundled_docmill" = 1 ]; then
   cp "$bundle/docmill" "$up/new/docmill"
   chmod 0755 "$up/new/docmill"
   [ "$(sha256sum < "$bundle/docmill")" = "$(sha256sum < "$up/new/docmill")" ]
+  models="$up/new/docling-models"
+  mkdir "$models"
+  if models_ok "$folder/bin/docling-models"; then  # the models this release pins are installed: link them
+    while read -r _ name; do
+      mkdir -p "$models/$(dirname "$name")"
+      ln "$folder/bin/docling-models/$name" "$models/$name"
+    done < "$bundle/docling-models.sums"
+  else
+    echo "Downloading docmill's models (about 410 MB)..."
+    curl -fsSL --retry 3 -o "$up/models.tar.gz" "$models_url" \
+      || { echo "install.sh: could not download $models_url. Check the network (or HTTPS_PROXY), or set DOCRAG_DOCLING_MODELS_URL to a copy of that file." >&2; false; }
+    # Only files and folders, inside the folder: the archive is checked before anything is unpacked.
+    [ -z "$(tar -tvzf "$up/models.tar.gz" | awk '$1 !~ /^[-d]/')" ]
+    [ -z "$(tar -tzf "$up/models.tar.gz" | awk '/^\// || /(^|\/)\.\.(\/|$)/')" ]
+    tar -xzf "$up/models.tar.gz" -C "$models" --no-same-owner --no-same-permissions
+    rm -f "$up/models.tar.gz"
+    models_ok "$models" \
+      || { echo "install.sh: $models_url does not hold the models this release pins (docling-models.sums). Download it again." >&2; false; }
+  fi
+  cp -R "$bundle/docling-parse-resources" "$models/docling-parse-resources"
 fi
 [ "$("$up/new/docrag" --version 2>&1)" = "docrag $version" ]  # the staged reader runs
 if [ "$(cat "$state")" != "$record" ]; then ln -f "$state" "$up/prev/record"; write_record; fi  # the link keeps the old record whole
@@ -582,6 +620,10 @@ fi
 for name in $programs; do
   [ ! -e "$up/new/$name" ] || mv -f "$up/new/$name" "$folder/bin/$name"
 done
+if [ -e "$up/new/docling-models" ]; then  # a folder, kept whole in prev/ like the venv
+  if [ -e "$folder/bin/docling-models" ]; then mv "$folder/bin/docling-models" "$up/prev/docling-models"; else touch "$up/absent/docling-models"; fi
+  mv "$up/new/docling-models" "$folder/bin/docling-models"
+fi
 [ "$glibc_bundle" = 1 ] || rm -f "$folder/bin/libonnxruntime.so.1" "$folder/bin/libpdfium.so"  # left by a glibc bundle; kept in prev/
 touch "$up/committed"
 trap - ERR INT TERM HUP

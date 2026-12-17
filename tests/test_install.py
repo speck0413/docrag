@@ -1046,14 +1046,44 @@ def test_no_python_choices_are_checked_and_kept(tmp_path: Path, env: dict[str, s
     assert not ran.exists(), ran.read_text()
 
 
+def bundled_docmill(tmp_path: Path, b: Path) -> dict[str, str]:
+    """A bundle's docmill, as release.yml packs it: docmill, docling-parse's resources and the models' pins, with
+    stand-in models served from a file:// URL (DOCRAG_DOCLING_MODELS_URL), so no test reaches the network."""
+    import hashlib
+    import tarfile
+
+    shutil.copy(fake_docmill(tmp_path), b / "docmill")
+    (b / "docling-parse-resources" / "glyphs").mkdir(parents=True)
+    (b / "docling-parse-resources" / "glyphs" / "standard.json").write_text("{}")
+    models = tmp_path / "models-src"
+    models.mkdir()
+    (models / "tableformer").mkdir()
+    for name, data in (("heron.onnx", b"layout"), ("tableformer/encoder.onnx", b"tables"),
+                       ("LICENSE-APACHE", b"Apache-2.0")):
+        (models / name).write_bytes(data)
+    (b / "docling-models.sums").write_text("".join(
+        f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(models).as_posix()}\n"
+        for f in sorted(models.rglob("*")) if f.is_file()))
+    tarball = tmp_path / "docling-models.tar.gz"
+    with tarfile.open(tarball, "w:gz") as t:
+        t.add(models, arcname=".")
+    return {"DOCRAG_DOCLING_MODELS_URL": tarball.as_uri()}
+
+
 def test_no_python_installs_a_bundled_docmill_with_the_other_programs(tmp_path: Path, env: dict[str, str]):
     b, traps, ran = no_python_bundle(tmp_path)
-    env = env | traps
-    shutil.copy(fake_docmill(tmp_path), b / "docmill")
+    env = env | traps | bundled_docmill(tmp_path, b)
     folder = tmp_path / "docrag"
+    r = run(b, ["--check", "--no-python", "--service", "system", str(folder)], env)
+    assert "downloads docmill's models (about 410 MB) from file://" in r.stdout, r.stdout
     r = run(b, ["--no-python", "--service", "system", str(folder)], env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (folder / "bin" / "docmill").read_bytes() == (b / "docmill").read_bytes()
+    models = folder / "bin" / "docling-models"
+    assert sorted(p.name for p in models.iterdir()) == ["LICENSE-APACHE", "docling-parse-resources", "heron.onnx",
+                                                         "tableformer"]
+    assert (models / "tableformer" / "encoder.onnx").read_bytes() == b"tables"
+    assert (models / "docling-parse-resources" / "glyphs" / "standard.json").read_text() == "{}"
     assert f'docmill_binary = "{folder}/bin/docmill"' in (folder / "docrag.toml").read_text()
     note = tmp_path / "note.html"
     note.write_text("<p>x</p>")
@@ -1071,15 +1101,60 @@ def test_no_python_installs_a_bundled_docmill_with_the_other_programs(tmp_path: 
         assert (folder / "bin" / "docrag").read_bytes() == installed and not (folder / ".upgrade").exists()
     finally:
         (b / "docmill").chmod(0o755)
-    r = run(b, [str(folder)], env)  # the bundle's newer docmill comes with the upgrade
+    offline = env | {"DOCRAG_DOCLING_MODELS_URL": (tmp_path / "nowhere.tar.gz").as_uri()}
+    r = run(b, [str(folder)], offline)  # the bundle's newer docmill comes with the upgrade; the models are kept
     assert r.returncode == 0, r.stdout + r.stderr
+    assert "Downloading" not in r.stdout and (models / "heron.onnx").read_bytes() == b"layout"
     assert (folder / "bin" / "docmill").read_text().endswith("# a newer docmill\n")
     assert (folder / "bin" / "docrag").read_bytes() == newer.read_bytes()
 
+    (models / "heron.onnx").write_bytes(b"damaged")  # models that no longer match the pins are downloaded again,
+    r = run(b, [str(folder)], offline)  # and when that fails the install stops with the old set in place
+    assert r.returncode != 0 and "could not download" in r.stderr and "set DOCRAG_DOCLING_MODELS_URL" in r.stderr
+    assert (models / "heron.onnx").read_bytes() == b"damaged" and not (folder / ".upgrade").exists()
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 0 and (models / "heron.onnx").read_bytes() == b"layout", r.stdout + r.stderr
+
+    (b / "docling-models.sums").write_text((b / "docling-models.sums").read_text().replace("heron", "other"))
+    r = run(b, [str(folder)], env)  # a download that is not what the bundle pins is refused
+    assert r.returncode != 0 and "does not hold the models this release pins" in r.stderr
+    assert (models / "heron.onnx").read_bytes() == b"layout"
+
+    (b / "docling-models.sums").unlink()
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 1 and "without docling-models.sums or docling-parse-resources" in r.stderr
     (b / "docmill").unlink()  # a later bundle without docmill: say what to pass instead
     r = run(b, [str(folder)], env)
     assert r.returncode == 1 and "this bundle has none" in r.stderr
     assert not ran.exists(), ran.read_text()
+
+
+@pytest.mark.parametrize("kind", ["link", "parent"])
+def test_no_python_refuses_a_models_archive_with_more_than_files(kind, tmp_path: Path, env: dict[str, str]):
+    import io
+    import tarfile
+
+    b, traps, _ = no_python_bundle(tmp_path)
+    env = env | traps | bundled_docmill(tmp_path, b)
+    tarball = Path(env["DOCRAG_DOCLING_MODELS_URL"].removeprefix("file://"))
+    with tarfile.open(tarball, "r:gz") as t:
+        members = [(m, t.extractfile(m).read() if m.isfile() else None) for m in t.getmembers()]
+    with tarfile.open(tarball, "w:gz") as t:
+        for m, data in members:
+            t.addfile(m, io.BytesIO(data) if data is not None else None)
+        if kind == "link":
+            link = tarfile.TarInfo("escape")
+            link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            t.addfile(link)
+        else:
+            out = tarfile.TarInfo("../outside.onnx")
+            out.size = 1
+            t.addfile(out, io.BytesIO(b"x"))
+    folder = tmp_path / "docrag"
+    r = run(b, ["--no-python", "--service", "system", str(folder)], env)
+    assert r.returncode != 0 and "previous version is still in place" in r.stderr, r.stdout + r.stderr
+    assert not (folder / "bin" / "docling-models").exists() and not (folder / "bin" / "docmill").exists()
+    assert not list(folder.rglob("outside.onnx")) and not list(folder.rglob("escape"))
 
 
 def test_no_python_upgrade_never_makes_a_store_over_a_missing_mount(tmp_path: Path, env: dict[str, str]):
