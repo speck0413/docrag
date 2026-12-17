@@ -62,8 +62,14 @@ fn destination(url: &str) -> String {
 /// A hyperlink as docling-core reads (`AnyUrl | Path`) and writes (`hyperlink_uri`) it: the URL pydantic makes of
 /// it (pydantic-core parses with this same WHATWG `url` crate), else the POSIX path Python makes of it.
 fn link(s: &str) -> String {
+    // pydantic-core's `url` predates percent-encoding `^` in paths, so `^` goes through as a stand-in it keeps.
+    const KEPT: char = '\u{E000}';
     if let Ok(u) = url::Url::parse(s) {
-        return u.into();
+        let kept = (s.contains('^') && !s.contains(KEPT)).then(|| url::Url::parse(&s.replace('^', "\u{E000}")).ok());
+        return match kept.flatten() {
+            Some(k) => String::from(k).replace("%EE%80%80", "^"),
+            None => u.into(),
+        };
     }
     // `PurePosixPath`: empty and "." parts dropped, exactly two leading slashes kept, nothing at all is ".".
     let lead = if s.starts_with("//") && !s.starts_with("///") { "//" } else if s.starts_with('/') { "/" } else { "" };

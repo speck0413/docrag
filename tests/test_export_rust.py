@@ -400,7 +400,8 @@ def test_links_checkboxes_cells_and_lists_as_in_python(tmp_path):
     d = DoclingDocument(name="mix")
     links = ["https://foo.com", "https://foo.com?q=bar", "HTTP://EX.com:80/a/./b/../c", "https://例え.jp/ä",
              "http://es.wikipedia.org/wiki/Faraón", "file:///C:\\TEMP\\ékezet.docx", "#anchor", "a//b/./c/",
-             "./x", "//host/p", "http://", "http://a.com:65536", "", "mailto:x@y.org", "javascript:alert(1)"]
+             "./x", "//host/p", "http://", "http://a.com:65536", "", "mailto:x@y.org", "javascript:alert(1)",
+             "https://en.wikipedia.org/wiki/W^X?a=^#^", "https://a.org/%5E^"]
     for i, link in enumerate(links):
         d.add_text(label=DocItemLabel.TEXT, text=f"link {i}", hyperlink=link)
     d.add_text(label=DocItemLabel.CHECKBOX_SELECTED, text="done")
@@ -434,7 +435,7 @@ def test_links_checkboxes_cells_and_lists_as_in_python(tmp_path):
     py, rs = export_both(tmp_path, doc)
     assert rs == py
     for part in ("(https://foo.com/)", "(https://foo.com/?q=bar)", "(http://ex.com/a/c)", "xn--r8jz45g.jp/%C3%A4",
-                 "Fara%C3%B3n", "(file:///C:/TEMP/%C3%A9kezet.docx)", "(a/b/c)", "- [x] done", "- [ ] spaced",
+                 "Fara%C3%B3n", "(https://en.wikipedia.org/wiki/W^X?a=^#^)", "(https://a.org/%5E^)", "(file:///C:/TEMP/%C3%A9kezet.docx)", "(a/b/c)", "- [x] done", "- [ ] spaced",
                  "| Cell heading |", "１. 第一行", "-   -   -   - deep", "a picture in a list"):
         assert part in py, part
     assert "javascript" not in py and "##" not in py
