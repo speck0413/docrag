@@ -167,18 +167,18 @@ tar -xzf docrag-<ver>-linux-x86_64-glibc-no-python.tar.gz && cd docrag-<ver>-lin
 
 - **What it writes.** `docrag.toml` gets `writer = "rust"`, `exporter = "rust"`, `indexer = "rust"`,
   `converter = "docmill"` and `docmill_binary`, and no `ingest_command`. The first run creates the empty store
-  with `docrag writer-store init`, so the service starts before the first document. Later runs never create a
+  with `docrag init`, so the service starts before the first document. Later runs never create a
   store; if `store/md` is empty (an unmounted disk, or a first run that stopped early) they print the command.
 - **Converting.** The Rust writer converts with docmill only. Pass your executable with `--docmill`; a bundle
   that carries `docmill` beside `docrag` installs it as `bin/docmill`, and `--docmill` may then be left out.
   If docmill moves, re-run with `--docmill` and the new path and set `docmill_binary` to match, as above.
   On glibc, `libpdfium.so` from the bundle is installed beside `docrag`, so PDFs whose figures carry text are
   added as by the Python writer; the static bundle refuses a PDF that keeps a figure.
-- **Adding documents.** `(. /data/docrag/env.sh && docrag writer-add handbook.pdf --vendor acme --tool widget
+- **Adding documents.** `(. /data/docrag/env.sh && docrag add handbook.pdf --vendor acme --tool widget
   --version 4)`: the same arguments, results and exit codes as `docrag-ingest add`. With `--allow-upload`,
   uploads to the server publish the same way.
 - **Search** (glibc bundle): set `search = true`; each add then indexes its version folder in process, and
-  `bin/docrag index-build --md store/md` (from `/data/docrag`, after `. env.sh`) indexes documents already
+  `bin/docrag index` (from `/data/docrag`, after `. env.sh`) indexes documents already
   there. The first index build downloads the small search model from huggingface.co into `cache/`.
 - **Limits.** The Rust writer is experimental in 0.5.0 and refuses, with a plain message, what it cannot do yet
   (see [Experimental Rust exporter](#experimental-rust-exporter)). The mode is fixed per folder: a re-run
@@ -738,13 +738,18 @@ model.
 the Rust port of `docrag-ingest add`: the same arguments, results and exit codes, the same locks and journal, and
 the same store byte for byte (`tests/test_writer_publish_rust.py`), archives included. Both writers can take
 turns on one store. `docrag ingest --from-github` publishes through it too. `docrag-ingest onedrive` and
-`docrag-ingest sharepoint` always use the Python writer, whatever `writer` says; their Rust ports are reachable only
-through the hidden, experimental `docrag writer-sync-onedrive` and `docrag writer-sync-sharepoint`, which take the
-same arguments and publish in the same process. It
-converts with docmill only (set `converter = "docmill"`) and refuses, with a plain message, what it cannot do
-yet: Docling and Markdown that links images. It reads the words a PDF prints inside each figure
-with the pdfium library beside `docrag` (see [Getting it](#getting-it)); without it, and always in the static
-bundle, a PDF that keeps a figure (96 px or more) is refused. With `search = true` it refreshes each touched version folder's index after the add:
+`docrag-ingest sharepoint` always use the Python writer, whatever `writer` says. Every `docrag-ingest` command
+also exists in docrag, done by the Rust writer whatever `writer` says, with the same arguments, output and exit
+codes: `docrag add`, `docrag init`, `docrag clean-stages`, `docrag index` (with the configured `indexer`),
+`docrag onedrive` and `docrag sharepoint` (hidden while experimental). So `ingest_command = ["docrag"]` runs a
+store with no Python. Like Python, an add of several files publishes them in groups of up to 500 with one journal
+each. It converts with docmill: Docling is a Python library, so `converter = "docling"` (the default) and
+`--converter docling` convert with docmill too, and the writer says so once on stderr; the manifest's
+`docling_version` names docmill's schema. `--ocr` is then accepted (docmill reads pages without a text layer
+itself). It refuses, with a plain message, what it cannot do yet: Markdown that links images. It reads the words a
+PDF prints inside each figure with the pdfium library beside `docrag` (see [Getting it](#getting-it)); without it,
+and always in the static bundle, a PDF that keeps a figure (96 px or more) is refused. With `search = true` it
+refreshes each touched version folder's index after the add:
 in process with `indexer = "rust"` (set it beside `writer = "rust"` for a store with no Python), otherwise by
 running `docrag-ingest index`. A failed refresh is a warning on the result; the documents stay stored. SIGTERM
 or Ctrl+C stops an add as with Python: the running docmill is killed, a publication already begun finishes, and

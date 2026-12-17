@@ -66,8 +66,10 @@ text = cfg.read_text(encoding="utf-8").replace("search = false", "search = true"
 keys = ['writer = "rust"', 'exporter = "rust"', 'indexer = "rust"', 'converter = "docmill"', f"docmill_binary = {json.dumps(str(docmill))}"]
 cfg.write_text('allow_originals = ["internal/acme/widget"]\n' + "\n".join(keys) + "\n" + text, encoding="utf-8")
 Path("corpus").mkdir()  # init never makes a store's parent folder
-md = json.loads(run("writer-store", "init", "--md", "corpus/md", "--raw", "corpus/raw", "--archive", "corpus/archive"))["store"]
+md = json.loads(run("init", "--md", "corpus/md", "--raw", "corpus/raw", "--archive", "corpus/archive"))["store"]
 assert Path(md, ".docrag-owner").is_file()
+# The older hidden name still answers (an existing store is confirmed, not made again).
+assert json.loads(run("writer-store", "init", "--md", "corpus/md", "--raw", "corpus/raw", "--archive", "corpus/archive"))["store"] == md
 
 
 def serve(check):
@@ -96,7 +98,7 @@ serve(lambda url: None)  # an empty store serves
 
 with zipfile.ZipFile("bundle.zip", "w") as bundle:
     bundle.writestr("sensor.md", "UVLO_THRESHOLD")
-result = run("writer-add", "bundle.zip", "--category", "internal", "--vendor", "acme", "--tool", "widget", "--version", "2026-12")
+result = run("add", "bundle.zip", "--category", "internal", "--vendor", "acme", "--tool", "widget", "--version", "2026-12")
 path = json.loads(result)["results"][0]["path"]
 assert path in run("find", "sensor")
 assert path in run("grep", "UVLO_THRESHOLD", "/internal")
@@ -113,7 +115,7 @@ assert row["path"] in run("search", "Rainfall")  # indexed in process by the Rus
 # A PDF with text printed inside its figures: the glibc and Windows bundles read it with the pdfium beside docrag;
 # the static bundle cannot load a library and refuses, saying which bundle can.
 returns(sys.argv[3])
-add = subprocess.run([binary, "writer-add", sys.argv[2], "--vendor", "acme", "--tool", "board", "--version", "1"],
+add = subprocess.run([binary, "add", sys.argv[2], "--vendor", "acme", "--tool", "board", "--version", "1"],
                      capture_output=True, encoding="utf-8")
 if native:
     assert add.returncode == 0, add.stderr

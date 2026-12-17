@@ -26,13 +26,19 @@ default writer and the store format is unchanged; everything below is opt-in.
 - `scripts/export_parity.py` compares the two exporters on any documents, byte for byte.
 - **Installs without Python, off by default.** Every platform also ships a `-no-python` bundle (no wheel, no
   `constraints.txt`), and `install.sh --no-python --docmill PATH` installs a server whose writer is the Rust
-  writer in `docrag`: no Python, uv or pip, the store created with `docrag writer-store init`, and `docrag.toml`
+  writer in `docrag`: no Python, uv or pip, the store created with `docrag init`, and `docrag.toml`
   with `writer`, `exporter` and `indexer` set to `"rust"` and `converter = "docmill"`. Service, permissions,
   `--check`, `IT-REQUEST.txt` and all-or-nothing upgrades are as for the Python writer. A bundle that carries a
   `docmill` beside `docrag` installs it as `bin/docmill`, and the glibc and Windows ones carry pdfium as the
   full bundles do (`install.sh --no-python` installs `libpdfium.so` too). Release CI smoke-tests each one (add, grep, search
   where the build has it, serve) and on Linux installs, serves, adds and upgrades it with every Python, pip and
   uv on `PATH` replaced by a stand-in that fails.
+- **Every docrag-ingest command in docrag**, done by the Rust writer: `docrag add` (also `writer-add`), `init`,
+  `clean-stages`, `index`, `onedrive` and `sharepoint` take the same arguments and answer with the same output and
+  exit codes (hidden while experimental). With `ingest_command = ["docrag"]`, `docrag ingest` needs no Python. The
+  Rust add publishes several files in groups of up to 500 with one journal and one manifest rewrite each, as the
+  Python writer does, instead of one per document. `converter = "docling"` (the default) converts with docmill in
+  the Rust writer, which says so once on stderr; the manifest names docmill's schema as before.
 - **Search index in Rust, off by default.** With `indexer = "rust"`, `docrag index-build` refreshes the search
   index with no Python: it decides which indexes are stale, builds them, signs `meta.json` and publishes under
   the same locks as the Python writer. `meta.json` now records the builder (`"indexer"`), and a full
@@ -49,7 +55,7 @@ default writer and the store format is unchanged; everything below is opt-in.
 - **Publishing in Rust (add), off by default.** With `writer = "rust"`, `docrag ingest` and uploads run
   `docrag writer-add` instead of `docrag-ingest add`: same arguments, results and exit codes, and a store
   byte-identical to Python's (names, versions, latest, manifests, read-only originals, `--replace` archiving).
-  docmill conversions only; Docling and Markdown with image links are refused with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
+  docmill conversions only (`converter = "docling"` converts with docmill too); Markdown with image links is refused with a plain message. It unpacks archives, refreshes the search index of each touched version folder (in
   process with `indexer = "rust"`), and `docrag ingest --from-github` publishes through it in process.
   `docrag-ingest onedrive` and `sharepoint` keep the Python writer; their Rust ports are the hidden, experimental
   `docrag writer-sync-onedrive` and `writer-sync-sharepoint`.

@@ -955,7 +955,7 @@ def serve_once(folder: Path, port: int, env: dict[str, str]) -> None:
 
 def writer_add(folder: Path, source: Path, version: str, env: dict[str, str]) -> subprocess.CompletedProcess:
     """The add command install.sh prints for a --no-python install, run as printed."""
-    return subprocess.run([BASH, "-c", f"(. {folder}/env.sh && docrag writer-add {source} --vendor acme --tool widget "
+    return subprocess.run([BASH, "-c", f"(. {folder}/env.sh && docrag add {source} --vendor acme --tool widget "
                                        f"--version {version})"], env=env, capture_output=True, text=True, timeout=120)
 
 
@@ -983,7 +983,7 @@ def test_no_python_install_serves_adds_and_upgrades_without_python(tmp_path: Pat
     store = folder / "store"
     assert all((store / role / ".docrag-owner").is_file() for role in ("md", "raw", "archive"))
     assert all((store / role).stat().st_mode & 0o007 == 0 for role in ("md", "raw", "archive"))
-    assert f"(. {folder}/env.sh && docrag writer-add manual.pdf" in r.stdout
+    assert f"(. {folder}/env.sh && docrag add manual.pdf" in r.stdout
     request = (folder / "IT-REQUEST.txt").read_text()
     assert "sudo tee /etc/systemd/system/docrag.service" in request and "Rust writer" in request
 
@@ -1094,8 +1094,7 @@ def test_no_python_upgrade_never_makes_a_store_over_a_missing_mount(tmp_path: Pa
     r = run(b, [str(folder)], env)
     assert r.returncode == 1 and "holds no docrag store. If the store's disk isn't mounted, mount it" in r.stdout
     assert not list((store / "md").iterdir())
-    cmd = (f"mkdir -p '{folder}/store' && '{folder}/bin/docrag' writer-store init --md '{folder}/store/md' "
-           f"--raw '{folder}/store/raw' --archive '{folder}/store/archive'")
+    cmd = f"mkdir -p '{folder}/store' && '{folder}/bin/docrag' --config '{folder}/docrag.toml' init"
     assert cmd in r.stdout
     shutil.rmtree(store)  # a first install that stopped early: the printed command makes the store as printed
     made = subprocess.run([BASH, "-c", cmd], capture_output=True, text=True, env=env)

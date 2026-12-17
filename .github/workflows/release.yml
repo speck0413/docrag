@@ -340,7 +340,7 @@ jobs:
           "${as[@]}" bash "$f/start.sh" & pid=$!
           health; stop
           printf '<p>Rainfall</p>\n' | "${as[@]}" tee "$home/note.html" > /dev/null
-          add() { "${as[@]}" "${nopy[@]}" bash -c ". '$f/env.sh' && docrag writer-add '$home/note.html' --vendor acme --tool widget --version $1"; }
+          add() { "${as[@]}" "${nopy[@]}" bash -c ". '$f/env.sh' && docrag add '$home/note.html' --vendor acme --tool widget --version $1"; }
           add 1
           # An upgrade: re-run the installer, then the writer must still work.
           "${as[@]}" "${nopy[@]}" ./install.sh "$f"

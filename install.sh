@@ -469,7 +469,7 @@ indexer = \"rust\""
 converter = \"docmill\"
 docmill_binary = \"$docmill\""
 if [ "$glibc_bundle" = 0 ]; then search_line="search = false               # this build has no local search; the linux-x86_64-glibc bundle has it"
-elif [ "$rust" = 1 ]; then search_line="search = false               # true once you have built an index: bin/docrag index-build --md store/md"
+elif [ "$rust" = 1 ]; then search_line="search = false               # true once you have built an index: bin/docrag index"
 elif [ "$reader_only" = 1 ]; then search_line="search = false               # true once the writer's host has built an index (docrag-ingest index)"
 else search_line="search = false               # true once you have built an index: bin/docrag-ingest index"; fi
 keep "$folder/docrag.toml" 0640 <<EOF
@@ -595,14 +595,15 @@ store_problem=''
 init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag-ingest' --config '$folder/docrag.toml' init"
 init=("$folder/bin/docrag-ingest" init)
 if [ "$rust" = 1 ]; then  # the Rust writer's init, with the paths docrag.toml was written with
-  init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag' writer-store init --md '$folder/store/md' --raw '$folder/store/raw' --archive '$folder/store/archive'"
-  init=("$folder/bin/docrag" writer-store init)
+  init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag' --config '$folder/docrag.toml' init"
+  init=("$folder/bin/docrag" --config "$folder/docrag.toml" init)
 fi
 if [ "$reader_only" = 0 ] && [ -z "$state_seen" ]; then
   if ! out=$(env -u DOCRAG_CONFIG "${init[@]}" --md "$folder/store/md" --raw "$folder/store/raw" \
       --archive "$folder/store/archive" 2>&1 >/dev/null); then
     out=${out##*$'\n'}
-    store_problem="Creating the store in $folder/store failed: ${out#docrag error: } Fix that, then run: $init_cmd"
+    out=${out#docrag error: }
+    store_problem="Creating the store in $folder/store failed: ${out#docrag-ingest error: } Fix that, then run: $init_cmd"
   fi
 elif [ "$reader_only" = 0 ] && [ ! -e "$folder/store/md/.docrag-owner" ] && grep -q '^md_dir = "store/md"' "$folder/docrag.toml"; then
   store_problem="$folder/store/md holds no docrag store. If the store's disk isn't mounted, mount it and run install.sh again. Only if this is a new store (a first install that stopped early, or a 0.4.1 install with no documents yet), create it with: $init_cmd"
@@ -634,7 +635,7 @@ echo "Next:"
 if [ "$reader_only" = 0 ] && [ -e "$folder/store/md/.docrag-owner" ] && [ -z "$(ls "$folder/store/md" 2>/dev/null)" ]; then
   echo "  - Add documents (the service also starts on the empty store):"
   if [ "$rust" = 1 ]; then
-    echo "     (. $folder/env.sh && docrag writer-add manual.pdf --vendor acme --tool widget --version 1)"
+    echo "     (. $folder/env.sh && docrag add manual.pdf --vendor acme --tool widget --version 1)"
   else
     echo "     $folder/bin/docrag-ingest add manual.pdf --vendor acme --tool widget --version 1"
   fi

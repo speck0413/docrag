@@ -303,9 +303,10 @@ enum Cmd {
     /// Writer syncs: writer-sync-onedrive, writer-sync-sharepoint, writer-import-github (hidden)
     #[command(flatten)]
     Sync(sync::SyncCmd),
-    /// `docrag-ingest add` done by the Rust writer (`writer = "rust"`): same arguments, output and exit codes
-    #[command(hide = true, name = "writer-add")]
-    WriterAdd(writer::publish::AddArgs),
+    /// docrag-ingest's commands done by the Rust writer: add (also writer-add), init, clean-stages, index,
+    /// onedrive, sharepoint; same arguments, output and exit codes
+    #[command(flatten)]
+    Writer(writer::cli::WriterCmd),
 }
 
 struct McpClient {
@@ -593,8 +594,8 @@ fn main() {
         Ok(c) => c,
         Err(e) => e.exit(),
     };
-    if let Cmd::WriterAdd(add) = &cli.cmd {
-        std::process::exit(writer::publish::main(add, cli.config.as_deref()));
+    if let Cmd::Writer(cmd) = cli.cmd {
+        std::process::exit(writer::cli::run(cmd, cli.config.as_deref()));
     }
     // Pure functions of their files for the writer: no configuration or network.
     if let Cmd::ExportMd { graph, stage, name, out, figure_text, ocr_words, caption_url, caption_model } = &cli.cmd {
@@ -611,7 +612,7 @@ fn main() {
         return;
     }
     if let Cmd::Sync(cmd) = cli.cmd {
-        std::process::exit(sync::run(cmd, cli.config.as_deref()));
+        std::process::exit(sync::run(cmd, cli.config.as_deref(), false));
     }
     if let Cmd::WriterStore { action, md, raw, archive, plans } = &cli.cmd {
         std::process::exit(writer::init::run(*action, md, raw, archive, plans.as_deref()));
@@ -954,7 +955,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::CheckDocling { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) | Cmd::WriterAdd(_) => unreachable!("handled before configuration"),
+            Cmd::ExportMd { .. } | Cmd::CheckDocling { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) | Cmd::Writer(_) => unreachable!("handled before configuration"),
             Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());

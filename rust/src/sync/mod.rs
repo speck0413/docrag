@@ -374,10 +374,11 @@ impl SyncOpts {
 
 // ---------- the hidden subcommands ----------
 
-/// Run a writer subcommand; returns the exit code.
-pub fn run(cmd: SyncCmd, config: Option<&Path>) -> i32 {
+/// Run a writer subcommand; returns the exit code. `rust`: publish with the Rust writer whatever `writer` says
+/// (`docrag onedrive`, `docrag sharepoint`).
+pub fn run(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> i32 {
     writer::stop::install();
-    match execute(cmd, config) {
+    match execute(cmd, config, rust) {
         Ok(code) => code,
         // Any failure after a signal (git or a download cut short too) is the interruption.
         Err(e) if writer::stop::stopping() || matches!(e, IngestError::Interrupted(_)) => {
@@ -386,11 +387,11 @@ pub fn run(cmd: SyncCmd, config: Option<&Path>) -> i32 {
             1
         }
         Err(IngestError::Exists(e)) => {
-            eprintln!("docrag error: {e}");
+            eprintln!("docrag-ingest error: {e}");
             store::EXIT_EXISTS
         }
         Err(e) => {
-            eprintln!("docrag error: {}", e.message());
+            eprintln!("docrag-ingest error: {}", e.message());
             1
         }
     }
@@ -447,13 +448,13 @@ pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
     }
 }
 
-fn execute(cmd: SyncCmd, config: Option<&Path>) -> Result<i32, IngestError> {
+fn execute(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> Result<i32, IngestError> {
     let fail = IngestError::Failed;
     let cfg = crate::engine::load_config(config).map_err(fail)?;
     let common = match &cmd {
         SyncCmd::Onedrive { common, .. } | SyncCmd::Sharepoint { common, .. } | SyncCmd::Github { common, .. } => common,
     };
-    let o = options(&cfg, config, common, false).map_err(fail)?;
+    let o = options(&cfg, config, common, rust).map_err(fail)?;
     let report = match cmd {
         SyncCmd::Onedrive { folder, debounce_minutes, source_url_base, .. } => {
             sharepoint::sync_onedrive_folder(&folder, &o, debounce_minutes, &source_url_base, None).map_err(fail)?

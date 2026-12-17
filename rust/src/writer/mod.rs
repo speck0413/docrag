@@ -6,6 +6,7 @@
 //! replay, stage cleanup and `init`. Every path given to these functions is already resolved (see `Roots`).
 
 pub mod fs;
+pub mod cli;
 pub mod convert;
 pub mod figtext;
 pub mod init;
