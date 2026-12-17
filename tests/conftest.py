@@ -178,3 +178,21 @@ def empty_store(md: Path) -> None:
     from docrag_ingest import store
     with store.Lock(md / ".ingest.lock"):
         store.ownership(md, md.parent / "raw", claim=True)
+
+
+@pytest.fixture(autouse=True)
+def _diagnose_hang(request):  # TEMPORARY: find the Windows CI hang
+    import faulthandler
+    from _pytest.faulthandler import fault_handler_stderr_fd_key
+    fd = request.config.stash.get(fault_handler_stderr_fd_key, None)
+    if fd is None:
+        yield
+        return
+    out = os.fdopen(os.dup(fd), "w")
+    out.write(f"\nDIAG start {request.node.nodeid}\n")
+    out.flush()
+    faulthandler.dump_traceback_later(180, repeat=True, file=out)
+    yield
+    faulthandler.cancel_dump_traceback_later()
+    out.write(f"DIAG end {request.node.nodeid}\n")
+    out.close()
