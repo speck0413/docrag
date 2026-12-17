@@ -46,8 +46,14 @@ def exact_tree(root: Path) -> dict:
 def same_stores(tmp_path: Path) -> dict:
     py, rs = (exact_tree(p) for p in stores(tmp_path).values())
     assert py.keys() == rs.keys()
+    # Names, sizes and the first differing byte only: pytest's diff of two large byte strings can take hours.
+    differ = []
     for key in py:
-        assert py[key] == rs[key], key
+        a, b = py[key][0], rs[key][0]
+        if py[key] != rs[key]:
+            at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            differ.append(f"{key}: {len(a)} vs {len(b)} bytes, first difference at {at}")
+    assert differ == []
     return py
 
 
