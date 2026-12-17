@@ -108,7 +108,7 @@ fn hash_embed(text: &str) -> Vec<f32> {
     v
 }
 
-const REBUILD: &str = "Missing, stale or incomplete search index. Run docrag-ingest index.";
+const REBUILD: &str = "Missing, stale or incomplete search index. Run docrag index.";
 
 #[derive(PartialEq)]
 struct Stamp {
@@ -678,7 +678,7 @@ fn search_snapshot(md_root: &Path, originals: &store::Originals, query_vec: &[f3
                 .filter_entry(|e| e.depth() == 0 || !store::is_hidden(&e.file_name().to_string_lossy()))
                 .all(|e| e.is_ok_and(|e| !e.file_type().is_file()));
         return Err(if new_store {
-            "The store has no documents yet, so there is nothing to search. Add one with docrag-ingest add, then run docrag-ingest index.".into()
+            "The store has no documents yet, so there is nothing to search. Add one with docrag add, then run docrag index.".into()
         } else {
             REBUILD.into()
         });

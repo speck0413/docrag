@@ -1,13 +1,12 @@
-//! The `docrag-ingest` commands in docrag, done by the Rust writer: `add`, `init`, `clean-stages`, `index`,
-//! `onedrive` and `sharepoint` take docrag-ingest's arguments and answer with its stdout, stderr sentences and exit
-//! codes (0 ok, 3 the version exists with different content, 1 any other error), so `ingest_command` can name
-//! docrag itself and Python can go. `add` is also `writer-add`, the name `docrag ingest` hands over to.
+//! The writer's commands: `add`, `init`, `clean-stages`, `index`, `onedrive` and `sharepoint`. They keep the
+//! arguments, stdout, stderr sentences and exit codes of docrag 0.4's `docrag-ingest` (0 ok, 3 the version exists
+//! with different content, 1 any other error). `docrag ingest` and the server hand uploads to `add`.
 
 use super::{check_format, init, publish, recover, validate_roots, Roots};
 use crate::sync::{self, SyncCmd};
 use std::path::{Path, PathBuf};
 
-/// The store a maintenance command works on, as docrag-ingest takes it.
+/// The store a maintenance command works on.
 #[derive(clap::Args, Debug)]
 pub struct Scope {
     #[arg(long, help = "Override md_dir in the selected store")]
@@ -21,19 +20,16 @@ pub struct Scope {
 #[derive(clap::Subcommand)]
 pub enum WriterCmd {
     /// Add files, folders or archives (.zip, .tar.gz, .tar.zst) of PDF, DOCX, PPTX, XLSX, HTML, CSV, MD, TXT
-    #[command(hide = true, name = "add", alias = "writer-add")]
+    #[command(name = "add")]
     Add(publish::AddArgs),
     /// Create an empty store (or confirm an existing one), so a server can start before the first document
-    #[command(hide = true)]
     Init(Scope),
     /// Remove abandoned stages only after stopping all writers on every host
-    #[command(hide = true, name = "clean-stages")]
+    #[command(name = "clean-stages")]
     CleanStages(Scope),
     /// Build or refresh the search index of the whole store
-    #[command(hide = true)]
     Index(Scope),
     /// Ingest new files from a OneDrive-synced SharePoint folder
-    #[command(hide = true)]
     Onedrive {
         folder: PathBuf,
         #[arg(long, default_value_t = 10.0, help = "Skip files changed in the last N minutes")]
@@ -44,7 +40,6 @@ pub enum WriterCmd {
         common: sync::Common,
     },
     /// Pull a SharePoint file or folder via Microsoft Graph
-    #[command(hide = true)]
     Sharepoint {
         url: String,
         #[arg(long)]
@@ -63,10 +58,10 @@ pub fn run(cmd: WriterCmd, config: Option<&Path>) -> i32 {
     let scope = match cmd {
         WriterCmd::Add(a) => return publish::main(&a, config),
         WriterCmd::Onedrive { folder, debounce_minutes, source_url_base, common } => {
-            return sync::run(SyncCmd::Onedrive { folder, debounce_minutes, source_url_base, common }, config, true);
+            return sync::run(SyncCmd::Onedrive { folder, debounce_minutes, source_url_base, common }, config);
         }
         WriterCmd::Sharepoint { url, tenant_id, client_id, no_backfill, common } => {
-            return sync::run(SyncCmd::Sharepoint { url, tenant_id, client_id, no_backfill, common }, config, true);
+            return sync::run(SyncCmd::Sharepoint { url, tenant_id, client_id, no_backfill, common }, config);
         }
         WriterCmd::Init(s) => (Action::Init, s),
         WriterCmd::CleanStages(s) => (Action::CleanStages, s),
@@ -75,7 +70,7 @@ pub fn run(cmd: WriterCmd, config: Option<&Path>) -> i32 {
     match maintain(scope.0, &scope.1, config) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("docrag-ingest error: {e}");
+            eprintln!("docrag error: {e}");
             1
         }
     }
@@ -115,7 +110,7 @@ fn maintain(action: Action, s: &Scope, config: Option<&Path>) -> Result<i32, Str
             let pending = roots.md.join(".pending.json");
             if pending.exists() || super::fs::maybe_present(&pending) {
                 eprintln!("A publication remains journalled, so readers still refuse the store. Fix the problems \
-                           reported above and run docrag-ingest clean-stages again.");
+                           reported above and run docrag clean-stages again.");
                 return Ok(1);
             }
         }
@@ -130,26 +125,8 @@ fn maintain(action: Action, s: &Scope, config: Option<&Path>) -> Result<i32, Str
                 check_format(&roots.md).map_err(failed)?;
                 recover::recover(&roots, recover::Recovery::default()).map_err(failed)?;
             }
-            match publish::Indexer::of(&cfg, config) {
-                publish::Indexer::Rust => {
-                    let (rebuilt, fresh) = crate::indexer::refresh(&roots.md, &[])?;
-                    emit(serde_json::json!({ "indexed": rebuilt, "up_to_date": fresh }));
-                }
-                // indexer = "python": the Python indexer builds the index, as docrag-ingest index does.
-                publish::Indexer::Python { command, config } => {
-                    let mut c = std::process::Command::new(&command[0]);
-                    c.args(&command[1..]).arg("index").arg("--md").arg(&roots.md).arg("--raw").arg(&roots.raw);
-                    c.arg("--archive").arg(&roots.archive).env("PYTHONIOENCODING", "utf-8");
-                    if let Some(config) = config {
-                        c.env("DOCRAG_CONFIG", config);
-                    }
-                    let status = c.status().map_err(|e| {
-                        format!("Cannot run {} for the search index. Install docrag-ingest or set indexer = \"rust\". {e}",
-                                command[0])
-                    })?;
-                    return Ok(status.code().unwrap_or(1));
-                }
-            }
+            let (rebuilt, fresh) = crate::indexer::refresh(&roots.md, &[])?;
+            emit(serde_json::json!({ "indexed": rebuilt, "up_to_date": fresh }));
         }
     }
     Ok(0)

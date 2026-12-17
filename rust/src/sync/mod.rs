@@ -1,11 +1,9 @@
 //! Document sources that feed the writer: a OneDrive-synced folder, SharePoint through Microsoft Graph, and a
 //! GitHub repository at one commit (ports of `sharepoint.py` and `github.py`).
 //!
-//! Every file reaches the store through [`ingest`], the one place that publishes. With `writer = "python"` it
-//! hands the file to `docrag-ingest add` (the same contract as `handoff.rs`); with `writer = "rust"` (and always
-//! for `docrag writer-add --from-github`) it publishes in this process with `writer::publish`, and [`prepare`]
-//! and [`refresh_index`] use `writer::init` and the index refresh of the Rust add. The syncs' own files keep the
-//! Python layout, so either program can continue a sync the other started:
+//! Every file reaches the store through [`ingest`] (or [`ingest_batched`]), which publishes it in this process with
+//! `writer::publish`; [`prepare`] and [`refresh_index`] use `writer::init` and the index refresh of `docrag add`.
+//! The syncs' own files keep docrag 0.4's layout, so a sync that 0.4 started continues:
 //! - `md/.sharepoint_delta.json`: `{scope: deltaLink}`, scope = JSON of [url, md, category, vendor, tool, backfill]
 //! - `md/.sharepoint_items.json`: `{"category\tvendor\ttool\tname": [drive, item]}`, written under `.ingest.lock`
 //! - `md/.sharepoint_tokens-<sha256>`: the refresh token (0600), rotated under `.sharepoint_tokens.lock`
@@ -22,7 +20,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 pub const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 
@@ -42,13 +39,9 @@ pub struct Common {
     tool: String,
     #[arg(long, help = "Store plain .md instead of .md.zst")]
     no_compress: bool,
-    #[arg(long, value_parser = ["docling", "docmill"])]
-    converter: Option<String>,
-    #[arg(long)]
-    ocr: bool,
-    #[arg(long, default_value = "")]
+    #[arg(long, default_value = "", help = "OpenAI-compatible vision model URL for figure captions (with --caption-model)")]
     caption_url: String,
-    #[arg(long, default_value = "")]
+    #[arg(long, default_value = "", help = "Vision model name for figure captions")]
     caption_model: String,
     #[arg(long, conflicts_with = "no_index", help = "Refresh the search index")]
     index: bool,
@@ -56,53 +49,10 @@ pub struct Common {
     no_index: bool,
 }
 
-/// The hidden writer subcommands, with the arguments of `docrag-ingest onedrive`, `sharepoint` and `add --from-github`.
-#[derive(clap::Subcommand)]
+/// The syncs `docrag onedrive` and `docrag sharepoint` run (writer/cli.rs).
 pub enum SyncCmd {
-    /// Ingest new files from a OneDrive-synced SharePoint folder
-    #[command(hide = true, name = "writer-sync-onedrive")]
-    Onedrive {
-        folder: PathBuf,
-        #[arg(long, default_value_t = 10.0)]
-        debounce_minutes: f64,
-        #[arg(long, default_value = "")]
-        source_url_base: String,
-        #[command(flatten)]
-        common: Common,
-    },
-    /// Pull a SharePoint file or folder via Microsoft Graph
-    #[command(hide = true, name = "writer-sync-sharepoint")]
-    Sharepoint {
-        url: String,
-        #[arg(long)]
-        tenant_id: String,
-        #[arg(long)]
-        client_id: String,
-        #[arg(long)]
-        no_backfill: bool,
-        #[command(flatten)]
-        common: Common,
-    },
-    /// Import a GitHub repository at one commit
-    #[command(hide = true, name = "writer-import-github")]
-    Github {
-        #[arg(long = "from-github", value_name = "OWNER/REPO")]
-        repo: String,
-        #[arg(long = "ref")]
-        git_ref: Option<String>,
-        #[arg(long = "path", value_name = "SUBFOLDER")]
-        paths: Vec<String>,
-        #[arg(long = "version")]
-        version: Option<String>,
-        #[arg(long)]
-        not_latest: bool,
-        #[arg(long)]
-        replace: bool,
-        #[arg(long)]
-        reconvert: bool,
-        #[command(flatten)]
-        common: Common,
-    },
+    Onedrive { folder: PathBuf, debounce_minutes: f64, source_url_base: String, common: Common },
+    Sharepoint { url: String, tenant_id: String, client_id: String, no_backfill: bool, common: Common },
 }
 
 /// One store and the conversion settings every handed-over file shares.
@@ -115,20 +65,8 @@ pub struct SyncOpts {
     pub tool: String,
     pub compress: bool,
     pub index: bool,
-    writer: Vec<String>,
-    config: Option<PathBuf>,
-    converter: Option<String>,
-    ocr: bool,
-    caption: Option<(String, String)>,
-    /// `writer = "rust"`: publish in this process instead of handing files to docrag-ingest.
-    rust: Option<RustWriter>,
-}
-
-/// The Rust writer's settings for a sync.
-struct RustWriter {
-    converter: String,
     docmill: String,
-    indexer: publish::Indexer,
+    caption: Option<(String, String)>,
 }
 
 /// One file for the writer, with the name and provenance the sync chose.
@@ -194,7 +132,7 @@ pub fn interrupted() -> IngestError {
     IngestError::Interrupted(INTERRUPTED.into())
 }
 
-fn handed<'a>(file: &IngestFile<'a>, o: &'a SyncOpts, w: &'a RustWriter) -> publish::Handed<'a> {
+fn handed<'a>(file: &IngestFile<'a>, o: &'a SyncOpts) -> publish::Handed<'a> {
     publish::Handed {
         path: file.path,
         rel: file.rel,
@@ -211,8 +149,7 @@ fn handed<'a>(file: &IngestFile<'a>, o: &'a SyncOpts, w: &'a RustWriter) -> publ
         source_version: file.source_version,
         graph_identity: file.graph_identity,
         image_root: file.image_root,
-        converter: &w.converter,
-        docmill: &w.docmill,
+        docmill: &o.docmill,
         caption: o.caption.as_ref().map(|(u, m)| (u.as_str(), m.as_str())),
     }
 }
@@ -227,12 +164,9 @@ fn writer_error((exists, message): (bool, String)) -> IngestError {
     }
 }
 
-/// The OneDrive and SharePoint syncs' publication groups with the Rust writer (one snapshot per run, as
-/// sharepoint.py's `PublicationBatch`). None: each file is handed to `docrag-ingest add`, which publishes it alone.
+/// The OneDrive and SharePoint syncs' publication groups (one snapshot per run, as sharepoint.py's
+/// `PublicationBatch`).
 pub fn batch(o: &SyncOpts) -> Result<Option<publish::SyncBatch>, String> {
-    if o.rust.is_none() {
-        return Ok(None);
-    }
     let roots = o.roots()?;
     publish::SyncBatch::new(&roots, &o.category, &o.vendor, &o.tool).map(Some)
 }
@@ -240,11 +174,11 @@ pub fn batch(o: &SyncOpts) -> Result<Option<publish::SyncBatch>, String> {
 /// [`ingest`] into the sync's current group when it has one. A failure reads as Python's sync reports it (the
 /// store's reason alone); [`publish::BATCH_CHANGED`] means another writer published since the snapshot.
 pub fn ingest_batched(file: &IngestFile, o: &SyncOpts, batch: &mut Option<publish::SyncBatch>) -> Result<Value, IngestError> {
-    let (Some(b), Some(w)) = (batch.as_mut(), &o.rust) else { return ingest(file, o) };
+    let Some(b) = batch.as_mut() else { return ingest(file, o) };
     if writer::stop::stopping() {
         return Err(interrupted());
     }
-    b.add(&handed(file, o, w)).map_err(writer_error)
+    b.add(&handed(file, o)).map_err(writer_error)
 }
 
 /// sharepoint.py `_sync_batches`: run the sync, then publish its last group (checking even an unchanged
@@ -273,82 +207,13 @@ pub fn ingest(file: &IngestFile, o: &SyncOpts) -> Result<Value, IngestError> {
     if writer::stop::stopping() {
         return Err(interrupted());
     }
-    if let Some(w) = &o.rust {
-        let roots = o.roots().map_err(IngestError::Failed)?;
-        return publish::add_handed(&roots, &handed(file, o, w)).map_err(writer_error);
-    }
-    let mut c = o.writer_command();
-    c.arg("add").arg(file.path);
-    c.arg(format!("--name={}", file.rel)).arg(format!("--version={}", file.version));
-    if !file.is_latest {
-        c.arg("--not-latest");
-    }
-    if file.replace {
-        c.arg("--replace");
-    }
-    if file.reconvert {
-        c.arg("--reconvert");
-    }
-    if !o.compress {
-        c.arg("--no-compress");
-    }
-    for (flag, value) in [
-        ("--markdown-name", file.markdown_name),
-        ("--source-url", file.source_url),
-        ("--source-version", file.source_version),
-    ] {
-        if !value.is_empty() {
-            c.arg(format!("{flag}={value}"));
-        }
-    }
-    if let Some((drive, item)) = file.graph_identity {
-        c.arg("--graph-identity").arg(drive).arg(item);
-    }
-    if let Some(root) = file.image_root {
-        let mut arg = std::ffi::OsString::from("--image-root=");
-        arg.push(root);
-        c.arg(arg);
-    }
-    o.scope_args(&mut c);
-    c.arg(format!("--category={}", o.category))
-        .arg(format!("--vendor={}", o.vendor))
-        .arg(format!("--tool={}", o.tool));
-    if let Some(converter) = &o.converter {
-        c.arg(format!("--converter={converter}"));
-    }
-    if o.ocr {
-        c.arg("--ocr");
-    }
-    if let Some((url, model)) = &o.caption {
-        c.arg(format!("--caption-url={url}")).arg(format!("--caption-model={model}"));
-    }
-    c.arg("--no-index");
-    let (code, stdout, error) = o.run(c).map_err(IngestError::Failed)?;
-    if code != Some(0) && writer::stop::stopping() {
-        return Err(interrupted()); // docrag-ingest add stopped for the same signal
-    }
-    match code {
-        Some(0) => serde_json::from_slice::<Value>(&stdout)
-            .ok()
-            .and_then(|mut v| v["results"].as_array_mut().and_then(|rows| rows.pop()))
-            .ok_or_else(|| IngestError::Failed(format!("Unreadable output from {}. Check the writer and retry.", o.writer[0]))),
-        Some(store::EXIT_EXISTS) => Err(IngestError::Exists(error)),
-        _ => Err(IngestError::Failed(error)),
-    }
+    let roots = o.roots().map_err(IngestError::Failed)?;
+    publish::add_handed(&roots, &handed(file, o)).map_err(writer_error)
 }
 
 /// Validate the roots, replay an interrupted publication and claim the store (create it when new).
 pub fn prepare(o: &SyncOpts) -> Result<(), String> {
-    if o.rust.is_some() {
-        return writer::init::init_store(&o.md, &o.raw, &o.archive).map(|_| ()).map_err(|e| writer::init::message(&e));
-    }
-    let mut c = o.writer_command();
-    c.arg("init");
-    o.scope_args(&mut c);
-    match o.run(c)? {
-        (Some(0), _, _) => Ok(()),
-        (_, _, error) => Err(error),
-    }
+    writer::init::init_store(&o.md, &o.raw, &o.archive).map(|_| ()).map_err(|e| writer::init::message(&e))
 }
 
 /// Bring the search index up to date after a sync, as Python's `finish_index`: a failed refresh is a warning on the
@@ -357,18 +222,8 @@ pub fn refresh_index(o: &SyncOpts, touched: &mut [Value]) -> Result<Vec<String>,
     if !o.index {
         return Ok(Vec::new());
     }
-    if let Some(w) = &o.rust {
-        // As sharepoint.py `finish_index`: each touched folder once, a failure a warning on its last row.
-        publish::refresh_indexes(&o.roots()?, touched, &w.indexer);
-        return Ok(touched.iter().filter_map(|row| row["warning"].as_str().map(String::from)).collect());
-    }
-    let mut c = o.writer_command();
-    c.arg("index");
-    o.scope_args(&mut c);
-    let (code, _, error) = o.run(c)?;
-    if code != Some(0) {
-        return Err(error);
-    }
+    // As sharepoint.py `finish_index`: each touched folder once, a failure a warning on its last row.
+    publish::refresh_indexes(&o.roots()?, touched);
     Ok(touched.iter().filter_map(|row| row["warning"].as_str().map(String::from)).collect())
 }
 
@@ -376,56 +231,14 @@ impl SyncOpts {
     fn roots(&self) -> Result<writer::Roots, String> {
         writer::Roots::resolve(&self.md, &self.raw, &self.archive).map_err(|e| e.to_string())
     }
-
-    fn writer_command(&self) -> Command {
-        let mut c = Command::new(&self.writer[0]);
-        c.args(&self.writer[1..]).env("PYTHONIOENCODING", "utf-8");
-        // With exporter = "rust" the writer calls back into this same program for `docrag export-md`.
-        if std::env::var_os("DOCRAG_BIN").is_none() {
-            if let Ok(exe) = std::env::current_exe() {
-                c.env("DOCRAG_BIN", exe);
-            }
-        }
-        if let Some(config) = &self.config {
-            c.env("DOCRAG_CONFIG", config);
-        }
-        c
-    }
-
-    fn scope_args(&self, c: &mut Command) {
-        for (key, path) in [("--md=", &self.md), ("--raw=", &self.raw), ("--archive=", &self.archive)] {
-            let mut arg = std::ffi::OsString::from(key);
-            arg.push(path);
-            c.arg(arg);
-        }
-    }
-
-    /// Exit code, stdout and the writer's last error sentence. Other stderr lines pass through.
-    fn run(&self, mut c: Command) -> Result<(Option<i32>, Vec<u8>, String), String> {
-        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let out = c
-            .output()
-            .map_err(|e| format!("Cannot run {}. Install docrag-ingest or set ingest_command. {e}", self.writer[0]))?;
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let mut error = None;
-        for line in stderr.lines() {
-            match line.strip_prefix("docrag-ingest error: ") {
-                Some(e) => error = Some(e.to_string()),
-                None => eprintln!("{line}"),
-            }
-        }
-        let error = error.unwrap_or_else(|| format!("{} failed ({}). Check the writer and retry.", self.writer[0], out.status));
-        Ok((out.status.code(), out.stdout, error))
-    }
 }
 
-// ---------- the hidden subcommands ----------
+// ---------- the commands ----------
 
-/// Run a writer subcommand; returns the exit code. `rust`: publish with the Rust writer whatever `writer` says
-/// (`docrag onedrive`, `docrag sharepoint`).
-pub fn run(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> i32 {
+/// Run `docrag onedrive` or `docrag sharepoint`; returns the exit code.
+pub fn run(cmd: SyncCmd, config: Option<&Path>) -> i32 {
     writer::stop::install();
-    match execute(cmd, config, rust) {
+    match execute(cmd, config) {
         Ok(code) => code,
         // Any failure after a signal (git or a download cut short too) is the interruption.
         Err(e) if writer::stop::stopping() || matches!(e, IngestError::Interrupted(_)) => {
@@ -434,18 +247,17 @@ pub fn run(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> i32 {
             1
         }
         Err(IngestError::Exists(e)) => {
-            eprintln!("docrag-ingest error: {e}");
+            eprintln!("docrag error: {e}");
             store::EXIT_EXISTS
         }
         Err(e) => {
-            eprintln!("docrag-ingest error: {}", e.message());
+            eprintln!("docrag error: {}", e.message());
             1
         }
     }
 }
 
-/// `docrag writer-add --from-github`: the GitHub import with the Rust writer. Returns the exit code, reporting
-/// a failure as `docrag-ingest add` does.
+/// `docrag add --from-github`: the GitHub import. Returns the exit code, reporting a failure as `docrag add` does.
 pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
     writer::stop::install();
     let outcome = (|| -> Result<(), IngestError> {
@@ -462,14 +274,12 @@ pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
             vendor: a.vendor.clone(),
             tool: a.tool.clone(),
             no_compress: a.no_compress,
-            converter: a.converter.clone(),
-            ocr: a.ocr,
             caption_url: a.caption_url.clone(),
             caption_model: a.caption_model.clone(),
             index: a.index,
             no_index: a.no_index,
         };
-        let o = options(&cfg, config, &common, true).map_err(fail)?;
+        let o = options(&cfg, &common).map_err(fail)?;
         let args = github::Args {
             repo: a.from_github.clone().unwrap_or_default(),
             git_ref: a.git_ref.clone(),
@@ -489,19 +299,19 @@ pub fn github_add(a: &publish::AddArgs, config: Option<&Path>) -> i32 {
             1
         }
         Err(e) => {
-            eprintln!("docrag-ingest error: {}", e.message());
+            eprintln!("docrag error: {}", e.message());
             if matches!(e, IngestError::Exists(_)) { store::EXIT_EXISTS } else { 1 }
         }
     }
 }
 
-fn execute(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> Result<i32, IngestError> {
+fn execute(cmd: SyncCmd, config: Option<&Path>) -> Result<i32, IngestError> {
     let fail = IngestError::Failed;
     let cfg = crate::engine::load_config(config).map_err(fail)?;
     let common = match &cmd {
-        SyncCmd::Onedrive { common, .. } | SyncCmd::Sharepoint { common, .. } | SyncCmd::Github { common, .. } => common,
+        SyncCmd::Onedrive { common, .. } | SyncCmd::Sharepoint { common, .. } => common,
     };
-    let o = options(&cfg, config, common, rust).map_err(fail)?;
+    let o = options(&cfg, common).map_err(fail)?;
     let report = match cmd {
         SyncCmd::Onedrive { folder, debounce_minutes, source_url_base, .. } => {
             sharepoint::sync_onedrive_folder(&folder, &o, debounce_minutes, &source_url_base, None).map_err(fail)?
@@ -510,11 +320,6 @@ fn execute(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> Result<i32, Inges
             prepare(&o).map_err(fail)?;
             let token = graph::device_code_login(&tenant_id, &client_id, &o.md).map_err(fail)?;
             sharepoint::pull_from_sharepoint(&url, &token, &o, !no_backfill, None).map_err(fail)?
-        }
-        SyncCmd::Github { repo, git_ref, paths, version, not_latest, replace, reconvert, .. } => {
-            let args = github::Args { repo, git_ref, paths, version, is_latest: !not_latest, replace, reconvert };
-            github::import(&args, &cfg, &o)?;
-            return Ok(0);
         }
     };
     println!("{}", py_dumps(&report, Some(2), true));
@@ -526,8 +331,8 @@ fn execute(cmd: SyncCmd, config: Option<&Path>, rust: bool) -> Result<i32, Inges
     Ok(0)
 }
 
-/// The sync's settings. `rust`: publish with the Rust writer even under `writer = "python"` (`docrag writer-add`).
-fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common, rust: bool) -> Result<SyncOpts, String> {
+/// The sync's settings.
+fn options(cfg: &crate::engine::Config, c: &Common) -> Result<SyncOpts, String> {
     let target = crate::engine::destination(cfg, c.md.as_deref(), c.raw.as_deref(), c.archive.as_deref())?;
     let crate::engine::Source::Local { md_dir, originals, .. } = target else {
         return Err("Run syncs on the writer host with a local store. Pass --md, --raw and --archive.".into());
@@ -539,27 +344,13 @@ fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common, rust:
     if c.caption_url.is_empty() != c.caption_model.is_empty() {
         return Err("Pass --caption-url and --caption-model together.".into());
     }
-    let converter = c.converter.clone().or_else(|| cfg.converter.clone());
-    if converter.as_deref() == Some("docmill") && c.ocr {
-        return Err("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.".into());
-    }
     for (what, value) in [("category", &c.category), ("vendor", &c.vendor), ("tool", &c.tool)] {
         if !store::component(value) {
             return Err(format!("invalid {what}: {value}"));
         }
     }
-    let writer = if cfg.ingest_command.is_empty() { vec!["docrag-ingest".to_string()] } else { cfg.ingest_command.clone() };
-    let rust = if rust || cfg.writer.as_deref() == Some("rust") {
-        Some(RustWriter {
-            converter: converter.unwrap_or_else(|| "docling".into()),
-            docmill: publish::docmill_path(cfg),
-            indexer: publish::Indexer::of(cfg, config),
-        })
-    } else {
-        None
-    };
     Ok(SyncOpts {
-        rust,
+        docmill: publish::docmill_path(cfg),
         md: md_dir,
         raw: originals.raw,
         archive: originals.archive,
@@ -568,10 +359,6 @@ fn options(cfg: &crate::engine::Config, config: Option<&Path>, c: &Common, rust:
         tool: c.tool.clone(),
         compress: !c.no_compress,
         index: if c.index { true } else if c.no_index { false } else { cfg.search },
-        writer,
-        config: config.map(Path::to_path_buf).or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok())),
-        converter: c.converter.clone(),
-        ocr: c.ocr,
         caption: (!c.caption_url.is_empty()).then(|| (c.caption_url.clone(), c.caption_model.clone())),
     })
 }

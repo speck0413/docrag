@@ -1,7 +1,8 @@
-//! Hand-off to the Python ingestion pipeline. Python publishes the store: `docrag ingest`
-//! (standalone) and the server's `/v1/ingest` (server mode) both run `docrag-ingest add` for each file.
+//! Hand-off to the writer: `docrag ingest` (standalone) and the server's `/v1/ingest` (server mode) both run this
+//! program's own `docrag add` as a child process for each upload, so a conversion can be timed out and its stage
+//! cleaned up (AGENTS.md, timeout cleanup exception) without stopping the caller.
 //!
-//! Contract with `docrag-ingest` (src/docrag_ingest/cli.py):
+//! Contract with `docrag add` (writer/publish.rs):
 //!   stdout  {"results": [result, ...]} as JSON (a zip gives one result per file in it)
 //!   exit 0  done; 3 the version exists with different content (rerun with --replace); anything else failed
 
@@ -12,15 +13,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub struct Ingester {
-    /// Program and leading arguments, from `ingest_command` in docrag.toml (default `docrag-ingest`).
+    /// Program and leading arguments: this program (tests name a stand-in).
     pub cmd: Vec<String>,
     pub config: Option<PathBuf>,
-    pub converter: Option<String>,
     pub github_args: Vec<String>,
     pub timeout_secs: u64,
     pub expected_store_id: Option<String>,
-    /// The writer subcommand: `add` (docrag-ingest) or `writer-add` (this program).
-    pub verb: &'static str,
 }
 
 pub struct AddOpts<'a> {
@@ -39,42 +37,6 @@ pub enum Outcome {
     Done(Vec<Value>),
     Exists(String, Vec<Value>),
     Failed(String, Vec<Value>),
-}
-
-// A writer counts only if it can be run: a file without execute permission would fail every ingest.
-fn runnable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        // Ask the OS whether this account may execute it: an execute bit for others only doesn't count.
-        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
-        path.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-fn on_path(program: &str) -> bool {
-    if program.contains('/') || program.contains('\\') {
-        return runnable(Path::new(program));
-    }
-    let exts: Vec<String> = if cfg!(windows) {
-        // A name that already has an extension ("docrag-ingest.exe") is tried as given first.
-        let given = Path::new(program).extension().map(|_| String::new());
-        given
-            .into_iter()
-            .chain(std::env::var("PATHEXT").unwrap_or(".EXE;.CMD;.BAT".into()).split(';').map(|e| e.to_lowercase()))
-            .collect()
-    } else {
-        vec![String::new()]
-    };
-    std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths).any(|d| exts.iter().any(|e| runnable(&d.join(format!("{program}{e}")))))
-        })
-        .unwrap_or(false)
 }
 
 pub fn private_dir(prefix: &str) -> std::io::Result<tempfile::TempDir> {
@@ -262,35 +224,10 @@ pub fn pack_folders(paths: &[PathBuf], name: Option<&str>, tmp: &Path, errors: &
 }
 
 impl Ingester {
-    pub fn new(cmd: &[String]) -> Self {
-        Ingester {
-            config: None,
-            converter: None,
-            github_args: Vec::new(),
-            timeout_secs: 3600,
-            expected_store_id: None,
-            verb: "add",
-            cmd: if cmd.is_empty() {
-                vec!["docrag-ingest".to_string()]
-            } else {
-                cmd.to_vec()
-            },
-        }
-    }
-
-    /// The writer docrag.toml selects: `docrag-ingest add` (or `ingest_command`), or with `writer = "rust"` this
-    /// program's own `writer-add`, which takes the same arguments and answers the same way.
-    pub fn for_config(cfg: &crate::engine::Config) -> Self {
-        if cfg.writer.as_deref() == Some("rust") {
-            if let Ok(exe) = std::env::current_exe() {
-                return Ingester { verb: "writer-add", ..Ingester::new(&[exe.to_string_lossy().into_owned()]) };
-            }
-        }
-        Ingester::new(&cfg.ingest_command)
-    }
-
-    pub fn available(&self) -> bool {
-        on_path(&self.cmd[0])
+    /// `docrag add` of this same program.
+    pub fn new() -> Self {
+        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "docrag".into());
+        Ingester { cmd: vec![exe], config: None, github_args: Vec::new(), timeout_secs: 3600, expected_store_id: None }
     }
 
     /// A single renamed upload or a local batch with its original names.
@@ -305,23 +242,13 @@ impl Ingester {
     ) -> Outcome {
         let mut c = Command::new(&self.cmd[0]);
         c.args(&self.cmd[1..]);
-        c.env("PYTHONIOENCODING", "utf-8");
-        // With exporter = "rust" the writer calls back into this same program for `docrag export-md`.
-        if std::env::var_os("DOCRAG_BIN").is_none() {
-            if let Ok(exe) = std::env::current_exe() {
-                c.env("DOCRAG_BIN", exe);
-            }
-        }
         if let Some(config) = &self.config {
             c.env("DOCRAG_CONFIG", config);
         }
         if let Some(id) = &self.expected_store_id {
             c.env("DOCRAG_EXPECTED_STORE_ID", id);
         }
-        c.arg(self.verb).args(files).args(&self.github_args);
-        if let Some(converter) = &self.converter {
-            c.arg("--converter").arg(converter);
-        }
+        c.arg("add").args(files).args(&self.github_args);
         if let Some(name) = name {
             c.arg(format!("--name={name}"));
         }
@@ -364,7 +291,7 @@ impl Ingester {
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !quiet {
             for line in stderr.lines().filter(|line| {
-                !line.starts_with("docrag-ingest error: ") && !line.starts_with("docrag-ingest result: ")
+                !line.starts_with("docrag error: ") && !line.starts_with("docrag result: ")
             }) {
                 eprintln!("{line}");
             }
@@ -372,14 +299,14 @@ impl Ingester {
         let last_error = stderr
             .lines()
             .rev()
-            .find_map(|l| l.strip_prefix("docrag-ingest error: "))
+            .find_map(|l| l.strip_prefix("docrag error: "))
             .map(String::from)
             .unwrap_or_else(|| format!("{} failed ({})", self.cmd[0], out.status));
         let parsed = serde_json::from_slice::<Value>(&out.stdout);
         let completed_rows = || {
             let completed: Vec<Value> = stderr
                 .lines()
-                .filter_map(|line| line.strip_prefix("docrag-ingest result: "))
+                .filter_map(|line| line.strip_prefix("docrag result: "))
                 .filter_map(|row| serde_json::from_str(row).ok())
                 .collect();
             partial(serde_json::json!({"results": completed}))
@@ -457,7 +384,7 @@ fn discard_stage(md: &Path, job: &Path) {
         let stage = path.join(name);
         if stage.is_dir() && !stage.is_symlink() {
             if let Err(e) = std::fs::remove_dir_all(&stage) {
-                eprintln!("Cannot remove {}. Stop writers and run docrag-ingest clean-stages. {e}", stage.display());
+                eprintln!("Cannot remove {}. Stop writers and run docrag clean-stages. {e}", stage.display());
             }
         }
     }
@@ -523,12 +450,14 @@ fn hung_conversion_is_reaped() {
 #[test]
 fn timeout_keeps_completed_rows() {
     let tmp = private_dir("docrag-timeout-").unwrap();
-    let mut writer = Ingester::new(&[
-        "sh".into(),
-        "-c".into(),
-        r#"echo 'docrag-ingest result: {"status":"ingested","path":"a.md","raw_sha256":"abc"}' >&2; exec sleep 60"#
-            .into(),
-    ]);
+    let mut writer = Ingester {
+        cmd: vec![
+            "sh".into(),
+            "-c".into(),
+            r#"echo 'docrag result: {"status":"ingested","path":"a.md","raw_sha256":"abc"}' >&2; exec sleep 60"#.into(),
+        ],
+        ..Ingester::new()
+    };
     writer.timeout_secs = 1;
     let opts = AddOpts {
         category: "docs",

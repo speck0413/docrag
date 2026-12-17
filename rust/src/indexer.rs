@@ -308,7 +308,7 @@ fn folders(root: &Path) -> Vec<String> {
             }
             Ok(_) => {}
             // As search.py `index_store` warns: the writer's prefix and Python's text of the error.
-            Err(e) => eprintln!("docrag-ingest warning: Store scan incomplete. Check permissions and retry. {}", os_error_text(&e)),
+            Err(e) => eprintln!("docrag warning: Store scan incomplete. Check permissions and retry. {}", os_error_text(&e)),
         }
     }
     out
@@ -321,14 +321,6 @@ fn os_error_text(e: &walkdir::Error) -> String {
         Some(io) => wfs::py_os_error(io, e.path()),
         None => e.to_string(),
     }
-}
-
-/// `docrag index-build --md ROOT [FOLDER...]`: refresh the named version folders' indexes, or every one in the
-/// store. Prints `{"rebuilt": [...], "fresh": N}`.
-pub fn run(md_root: &Path, only: &[String]) -> Result<(), String> {
-    let (rebuilt, fresh) = refresh(md_root, only)?;
-    println!("{}", json!({ "rebuilt": rebuilt, "fresh": fresh }));
-    Ok(())
 }
 
 /// Refresh the named version folders' indexes (every one when `only` is empty); returns the rebuilt folders and

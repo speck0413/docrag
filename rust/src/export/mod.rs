@@ -16,7 +16,6 @@ use base64::Engine as _;
 use serde_json::Value as V;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 /// Figures smaller than this in either dimension are icons and rules, not figures (`MIN_FIGURE_PX` in Python).
@@ -307,24 +306,6 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
     Ok(text)
 }
 
-/// Write the Markdown as `store.stage_markdown` does: zstd level 3 with a checksum for `.zst`, else plain.
-pub fn write_markdown(path: &Path, text: &str) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("Cannot write {}: {e}", path.display());
-    let file = fs::File::create(path).map_err(fail)?;
-    if path.extension().is_some_and(|e| e == "zst") {
-        let mut enc = zstd::stream::Encoder::new(file, 3).map_err(fail)?;
-        enc.include_checksum(true).map_err(fail)?;
-        for line in text.split_inclusive('\n') {
-            enc.write_all(line.as_bytes()).map_err(fail)?;
-        }
-        enc.finish().map_err(fail)?.sync_all().map_err(fail)
-    } else {
-        let mut file = file;
-        file.write_all(text.as_bytes()).map_err(fail)?;
-        file.sync_all().map_err(fail)
-    }
-}
-
 /// A random placeholder per run, so no text in a document (such as a literal `<!-- image -->`) can take a
 /// picture's place.
 pub fn placeholder() -> String {
@@ -332,27 +313,6 @@ pub fn placeholder() -> String {
     let mut bytes = [0u8; 16];
     ring::rand::SystemRandom::new().fill(&mut bytes).expect("system random source");
     format!("<!-- docrag-picture-{} -->", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
-}
-
-/// `docrag export-md GRAPH --stage DIR --name NAME --out FILE [--figure-text JSON]`.
-pub fn run(graph: &Path, stage: &Path, md_name: &str, out: &Path, figure_text: Option<&Path>,
-           caption: Option<&caption::Captioner>) -> Result<(), String> {
-    let read = |p: &Path| fs::read(p).map_err(|e| format!("Cannot read {}: {e}", p.display()));
-    let mut doc: V = serde_json::from_slice(&read(graph)?)
-        .map_err(|e| format!("{} is not valid JSON ({e}). Pass DoclingDocument JSON.", graph.display()))?;
-    if doc["schema_name"] != "DoclingDocument" || !doc["body"].is_object() {
-        return Err("The input is not DoclingDocument JSON. Pass a file saved by Docling or docmill.".into());
-    }
-    schema::validate(&mut doc)?;
-    let figure_text: HashMap<String, String> = match figure_text {
-        Some(p) => serde_json::from_slice(&read(p)?).map_err(|e| {
-            format!("{} is not a JSON object of picture references to text ({e}).", p.display())
-        })?,
-        None => HashMap::new(),
-    };
-    let ph = placeholder();
-    let text = export(&doc, stage, md_name, &Options { placeholder: &ph, figure_text: &figure_text, caption })?;
-    write_markdown(out, &text)
 }
 
 #[cfg(test)]

@@ -424,7 +424,7 @@ pub fn parse_manifest(text: &str, folder: &str) -> Result<Vec<Meta>, &'static st
     Ok(out)
 }
 
-pub const UPDATING: &str = "The store is being updated or needs recovery. Retry shortly. If this persists, an add was interrupted or could not finish: stop all writers, run docrag-ingest clean-stages with the same roots and fix any problem it reports.";
+pub const UPDATING: &str = "The store is being updated or needs recovery. Retry shortly. If this persists, an add was interrupted or could not finish: stop all writers, run docrag clean-stages with the same roots and fix any problem it reports.";
 
 pub fn publication(root: &Path) -> Result<Vec<u8>, String> {
     match fs::read(root.join(".publication")) {
@@ -1882,7 +1882,7 @@ pub fn missing_markdown(md: &Path, originals: &Originals, m: &Meta) -> String {
     let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let original = absolute(&originals.raw).join(&m.raw_path[4..]);
     let quote = |s: &str| format!("'{}'", s.replace('\'', if cfg!(windows) { "''" } else { "'\\''" }));
-    format!("Missing Markdown at {}. Restore it or run docrag-ingest add {} --name={} --category={} --vendor={} --tool={} --version={} --md={} --raw={} --archive={}{}{}",
+    format!("Missing Markdown at {}. Restore it or run docrag add {} --name={} --category={} --vendor={} --tool={} --version={} --md={} --raw={} --archive={}{}{}",
         m.md_path, quote(&original.to_string_lossy()), quote(name), quote(&m.category), quote(&m.vendor),
         quote(&m.tool), quote(&m.version), quote(&absolute(md).to_string_lossy()), quote(&absolute(&originals.raw).to_string_lossy()),
         quote(&absolute(&originals.archive).to_string_lossy()),

@@ -1,8 +1,7 @@
 //! `init`: create an empty store or confirm an existing one (Python `init_store`), and the hidden
 //! `docrag writer-store` command that exposes the core to tests and operators.
 
-use super::fs::{self as wfs, Data};
-use super::journal::{self, Plan};
+use super::fs::{self as wfs};
 use super::lock::Lock;
 use super::ownership::ownership;
 use super::recover::{self, Recovery};
@@ -100,26 +99,6 @@ pub fn init_store(md: &Path, raw: &Path, archive: &Path) -> Result<PathBuf> {
     Ok(roots.md)
 }
 
-/// What `docrag writer-store` does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Action {
-    /// Create an empty store or confirm an existing one (prints {"store": <md>}).
-    Init,
-    /// Finish a journalled publication and remove abandoned stages, as every add does first.
-    Recover,
-    /// Offline maintenance: replay, then remove abandoned stages and temporaries (prints {"removed": n}).
-    CleanStages,
-    /// Publish prepared stages: --plans names a JSON file {"plans": [...], "sources": [original file per plan]}.
-    Commit,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Publication {
-    plans: Vec<Plan>,
-    sources: Vec<PathBuf>,
-}
-
 /// Python's message for a failed writer command (`docrag-ingest` `main`; an operating system error does not name
 /// its file here, so Python's fallbacks apply).
 pub fn message(e: &Error) -> String {
@@ -132,79 +111,6 @@ pub fn message(e: &Error) -> String {
         }
         Error::Io(io) => super::fs::py_os_error(io, None),
         other => other.to_string(),
-    }
-}
-
-fn commit(roots: &Roots, plans: Option<&Path>) -> Result<()> {
-    let Some(file) = plans else { return Err(Error::Invalid("Pass --plans with the publication to commit.".into())) };
-    let publication: Publication = serde_json::from_slice(&fs::read(file)?)
-        .map_err(|e| Error::Invalid(format!("Invalid publication {}. Check the file and retry. {e}", file.display())))?;
-    if publication.plans.len() != publication.sources.len() {
-        return Err(Error::Invalid("Give one source file per plan.".into()));
-    }
-    validate_roots(roots)?;
-    let _lock = Lock::writer(&roots.md)?;
-    check_format(&roots.md)?;
-    recover::recover(roots, Recovery::default())?;
-    ownership(roots, true)?;
-    let mut originals = Vec::new();
-    for (plan, source) in publication.plans.iter().zip(&publication.sources) {
-        journal::validate_plan(plan)?;
-        let rel = plan.row.raw_path.strip_prefix("raw/").unwrap_or_default();
-        let dest = wfs::contained(&roots.raw, &crate::store::clean_rel_name(rel).map_err(Error::Invalid)?)?;
-        let prepared = wfs::prepare_write(&dest, Data::File(source), &plan.row.raw_sha256);
-        match prepared {
-            Ok(tmp) => originals.push((tmp, dest)),
-            Err(e) => {
-                for (tmp, _) in &originals {
-                    let _ = wfs::discard_write(tmp);
-                }
-                return Err(e);
-            }
-        }
-    }
-    let result = journal::commit(roots, &publication.plans, &mut originals, None, None);
-    for (tmp, _) in &originals {
-        let _ = wfs::discard_write(tmp);
-    }
-    result
-}
-
-/// Run `docrag writer-store`; returns the exit code.
-pub fn run(action: Action, md: &Path, raw: &Path, archive: &Path, plans: Option<&Path>) -> i32 {
-    let done = (|| -> Result<i32> {
-        if action == Action::Init {
-            let store = init_store(md, raw, archive)?;
-            println!("{}", serde_json::json!({ "store": store.to_string_lossy() }));
-            return Ok(0);
-        }
-        let roots = Roots::resolve(md, raw, archive)?;
-        match action {
-            Action::Init => unreachable!(),
-            Action::Recover => {
-                validate_roots(&roots)?;
-                recover::recover_add(&roots)?;
-            }
-            Action::Commit => commit(&roots, plans)?,
-            Action::CleanStages => {
-                let removed = recover::clean_stages(&roots)?;
-                println!("{}", serde_json::json!({ "removed": removed }));
-                let pending = roots.md.join(".pending.json");
-                if pending.exists() || wfs::maybe_present(&pending) {
-                    eprintln!("A publication remains journalled, so readers still refuse the store. Fix the problems \
-                               reported above and run docrag writer-store clean-stages again.");
-                    return Ok(1);
-                }
-            }
-        }
-        Ok(0)
-    })();
-    match done {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("docrag error: {}", message(&e));
-            if matches!(e, Error::Exists(_)) { crate::store::EXIT_EXISTS } else { 1 }
-        }
     }
 }
 

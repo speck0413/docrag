@@ -44,10 +44,7 @@ impl ServerCfg {
             return Err((403, "ingest is disabled on this server (allow_upload = false). Set allow_upload = true on the server to enable it.".into()));
         }
         if self.ingester.expected_store_id.is_none() {
-            return Err((403, "This legacy store is read-only. Run docrag-ingest add locally once with an unchanged original and its original metadata to establish ownership, then restart the server.".into()));
-        }
-        if !self.ingester.available() {
-            return Err((503, format!("{} is not installed on this server. Ask the server operator to install the writer.", self.ingester.cmd[0])));
+            return Err((403, "This legacy store is read-only. Run docrag add locally once with an unchanged original and its original metadata to establish ownership, then restart the server.".into()));
         }
         Ok(())
     }
@@ -180,17 +177,12 @@ pub fn run(mut cfg: ServerCfg, host: &str, port: u16) -> Result<(), String> {
             None
         }
         Some(store::StoreIdentity::Legacy(metadata)) => Some(metadata),
-        None => return Err(format!("Cannot identify a store at md_dir {}. Check the mount and configuration. For a new store, run docrag-ingest init on the machine that writes it.", cfg.md.display())),
+        None => return Err(format!("Cannot identify a store at md_dir {}. Check the mount and configuration. For a new store, run docrag init on the machine that writes it.", cfg.md.display())),
     };
     let addr = format!("{host}:{port}");
     if cfg.allow_upload {
-        match cfg.check_upload() {
-            Err((503, _)) => eprintln!(
-                "docrag warning: uploads are enabled but unavailable: {} is not installed. Install docrag-ingest or set ingest_command in docrag.toml, then restart.",
-                cfg.ingester.cmd[0]
-            ),
-            Err((_, why)) => eprintln!("docrag warning: uploads are enabled but unavailable: {why}"),
-            Ok(()) => {}
+        if let Err((_, why)) = cfg.check_upload() {
+            eprintln!("docrag warning: uploads are enabled but unavailable: {why}");
         }
     }
     let service = Arc::new(Service {
@@ -770,7 +762,7 @@ fn legacy_store_mount_identity() {
         warn_unscoped_docs: 0,
         allow_upload: false,
         search: false,
-        ingester: Ingester::new(&[]),
+        ingester: Ingester::new(),
         max_upload_bytes: 1024,
         max_conversions: 1,
     };
@@ -780,7 +772,7 @@ fn legacy_store_mount_identity() {
     cfg.allow_upload = true;
     let (code, message) = cfg.check_upload().unwrap_err();
     assert_eq!(code, 403);
-    assert!(message.contains("docrag-ingest add") && message.contains("restart"));
+    assert!(message.contains("docrag add") && message.contains("restart"));
     std::fs::rename(&cfg.md, tmp.path().join("away")).unwrap();
     assert!(!still_mounted(&cfg, Some(&legacy)));
     std::fs::create_dir(&cfg.md).unwrap();

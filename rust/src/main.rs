@@ -144,12 +144,9 @@ enum Cmd {
         #[arg(short = 'o', long)]
         out_dir: Option<PathBuf>,
     },
-    /// Add documents (PDF, Office, HTML, CSV, Markdown, text) via docrag-ingest, here or on the server
+    /// Add documents (PDF, Office, HTML, CSV, Markdown, text) here or on the server (allow_upload = true)
     #[command(hide = true)]
     Ingest {
-        /// Override the converter locally. Remote servers choose their own.
-        #[arg(long, value_parser = ["docling", "docmill"])]
-        converter: Option<String>,
         #[arg(required_unless_present = "from_github")]
         paths: Vec<PathBuf>,
         #[arg(long, conflicts_with_all = ["paths", "name"])]
@@ -221,60 +218,10 @@ enum Cmd {
         #[arg(long, help = "Use this local Markdown store directory instead of configured sources")]
         md: Option<PathBuf>,
     },
-    /// Refresh the search index of a store's version folders (the writer calls this with indexer = "rust")
-    #[command(hide = true, name = "index-build")]
-    IndexBuild {
-        /// Markdown store root
-        #[arg(long)]
-        md: PathBuf,
-        /// Version folders inside it (category/vendor/tool/version); all of them when none is given
-        folders: Vec<String>,
-    },
     /// Check DoclingDocument JSON files as the Rust writer checks docmill's output, one JSON line per file (tests)
     #[command(hide = true, name = "check-docling")]
     CheckDocling { files: Vec<PathBuf> },
-    /// Write docrag's Markdown and figures for one DoclingDocument JSON (the writer calls this with exporter = "rust")
-    #[command(hide = true, name = "export-md")]
-    ExportMd {
-        /// DoclingDocument JSON with embedded pictures
-        graph: PathBuf,
-        /// Folder that receives <stem>_assets/ with the figures
-        #[arg(long)]
-        stage: PathBuf,
-        /// Store name of the Markdown (for example sub/x.md.zst); figure links use its stem
-        #[arg(long)]
-        name: String,
-        /// Markdown file to write; a .zst name is compressed as the store compresses it
-        #[arg(long)]
-        out: PathBuf,
-        /// JSON object of picture references to the words the PDF prints inside them
-        #[arg(long)]
-        figure_text: Option<PathBuf>,
-        /// OpenAI-compatible vision model URL for figure captions (with --caption-model)
-        #[arg(long, default_value = "", requires = "caption_model")]
-        caption_url: String,
-        /// Vision model name for figure captions
-        #[arg(long, default_value = "", requires = "caption_url")]
-        caption_model: String,
-    },
-    /// The Rust writer's store core: init, recover, clean-stages, commit (0.5.0, beside the Python writer)
-    #[command(hide = true, name = "writer-store")]
-    WriterStore {
-        action: writer::init::Action,
-        /// Markdown root
-        #[arg(long)]
-        md: PathBuf,
-        /// Originals root
-        #[arg(long)]
-        raw: PathBuf,
-        /// Archive root
-        #[arg(long)]
-        archive: PathBuf,
-        /// For commit: JSON file {"plans": [...], "sources": [original file per plan]}
-        #[arg(long)]
-        plans: Option<PathBuf>,
-    },
-    /// Unpack one .zip, .tar.gz or .tar.zst with the writer's limits and print its members as JSON
+    /// Unpack one .zip, .tar.gz or .tar.zst with the writer's limits and print its members as JSON (tests)
     #[command(hide = true, name = "writer-unpack")]
     WriterUnpack {
         archive: PathBuf,
@@ -297,11 +244,7 @@ enum Cmd {
         #[arg(long, hide = true)]
         test_free_inodes: Option<i64>,
     },
-    /// Writer syncs: writer-sync-onedrive, writer-sync-sharepoint, writer-import-github (hidden)
-    #[command(flatten)]
-    Sync(sync::SyncCmd),
-    /// docrag-ingest's commands done by the Rust writer: add (also writer-add), init, clean-stages, index,
-    /// onedrive, sharepoint; same arguments, output and exit codes
+    /// The writer: add, init, clean-stages, index, onedrive, sharepoint
     #[command(flatten)]
     Writer(writer::cli::WriterCmd),
 }
@@ -441,7 +384,7 @@ fn emit_results(rows: &[Value]) {
     emit(&serde_json::to_string_pretty(&json!({"results": rows})).unwrap());
 }
 
-/// Ingest each file: through `docrag-ingest` on this machine (local store) or the server (remote store).
+/// Ingest each file: through `docrag add` on this machine (local store) or the server (remote store).
 fn run_ingest(
     target: &Source,
     ingester: &Ingester,
@@ -553,23 +496,16 @@ fn config_arg(args: &[String]) -> Option<PathBuf> {
 }
 
 fn main() {
-    // ONNX Runtime sends usage telemetry to Microsoft unless this is set (the glibc bundle's library and the
-    // writer's Python package both do). Set before any thread starts; the writer inherits it.
+    // ONNX Runtime sends usage telemetry to Microsoft unless this is set (the glibc bundle's library does). Set
+    // before any thread starts; the writer and docmill inherit it.
     if std::env::var_os("ORT_DISABLE_TELEMETRY").is_none() {
         std::env::set_var("ORT_DISABLE_TELEMETRY", "1");
     }
     let args: Vec<String> = std::env::args().collect();
     let config = engine::load_config(config_arg(&args).as_deref());
     let pre_cfg = config.clone().unwrap_or_default();
-    let destination = engine::destination(&pre_cfg, None, None, None);
-    let pre_ingester = Ingester::for_config(&pre_cfg);
     let mut cmd = Cli::command();
-    let can_ingest = pre_cfg.allow_upload
-        && match destination {
-            Ok(Source::Remote { .. }) => true,
-            _ => pre_ingester.available(),
-        };
-    if can_ingest {
+    if pre_cfg.allow_upload {
         cmd = cmd.mut_subcommand("ingest", |s| s.hide(false));
     }
     let wants_search = args.iter().any(|a| matches!(a.as_str(), "--help" | "-h" | "help")) || args.len() == 1;
@@ -594,31 +530,8 @@ fn main() {
     if let Cmd::Writer(cmd) = cli.cmd {
         std::process::exit(writer::cli::run(cmd, cli.config.as_deref()));
     }
-    // Pure functions of their files for the writer: no configuration or network.
-    if let Cmd::ExportMd { graph, stage, name, out, figure_text, caption_url, caption_model } = &cli.cmd {
-        let captioner = export::caption::Captioner { url: caption_url, model: caption_model };
-        let caption = (!caption_url.is_empty()).then_some(&captioner);
-        if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), caption) {
-            eprintln!("docrag error: {e}");
-            std::process::exit(1);
-        }
-        return;
-    }
     if let Cmd::CheckDocling { files } = &cli.cmd {
         print!("{}", export::schema::check_files(files));
-        return;
-    }
-    if let Cmd::Sync(cmd) = cli.cmd {
-        std::process::exit(sync::run(cmd, cli.config.as_deref(), false));
-    }
-    if let Cmd::WriterStore { action, md, raw, archive, plans } = &cli.cmd {
-        std::process::exit(writer::init::run(*action, md, raw, archive, plans.as_deref()));
-    }
-    if let Cmd::IndexBuild { md, folders } = &cli.cmd {
-        if let Err(e) = indexer::run(md, folders) {
-            eprintln!("docrag error: {e}");
-            std::process::exit(1);
-        }
         return;
     }
     if let Cmd::WriterUnpack { archive, dest, prefix, max_archive_files, max_unpacked_gb, root, test_free_bytes, test_free_inodes } = &cli.cmd {
@@ -681,7 +594,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut ingester = Ingester::for_config(&cfg);
+    let mut ingester = Ingester::new();
     // The writer gets the configuration this run loaded, also one found in the working folder, so its limits
     // hold even when the writer's own environment names another (an installed writer's env.sh, for example).
     ingester.config = cli.config.clone().or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));
@@ -808,7 +721,6 @@ fn main() {
                 print(format!("{} ({} bytes)", file.name, file.bytes.len()));
             }
             Cmd::Ingest {
-                converter,
                 from_github, git_ref, folders,
                 paths,
                 name,
@@ -829,16 +741,6 @@ fn main() {
                 if let Some(v) = &version { store::check_version(v)?; }
                 let version = version.unwrap_or_default();
                 let target = engine::destination(&cfg, md.as_deref(), raw.as_deref(), archive.as_deref())?;
-                if converter.is_some() && matches!(target, Source::Remote { .. }) {
-                    return Err(Fail::Msg("Set converter on the remote server instead.".into()));
-                }
-                ingester.converter = converter;
-                if matches!(target, Source::Local { .. }) && !ingester.available() {
-                    return Err(Fail::Msg(format!(
-                        "{} is not installed (install the wheel in python/)",
-                        ingester.cmd[0]
-                    )));
-                }
                 if matches!(target, Source::Local { .. }) {
                     engine::check_category(&cfg.categories, &category, false)?;
                 }
@@ -952,8 +854,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
-            Cmd::ExportMd { .. } | Cmd::CheckDocling { .. } | Cmd::IndexBuild { .. } | Cmd::WriterUnpack { .. } | Cmd::Sync(_) | Cmd::Writer(_) => unreachable!("handled before configuration"),
-            Cmd::WriterStore { .. } => unreachable!("handled before configuration"),
+            Cmd::CheckDocling { .. } | Cmd::WriterUnpack { .. } | Cmd::Writer(_) => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 

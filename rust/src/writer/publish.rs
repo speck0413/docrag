@@ -1,15 +1,15 @@
-//! `docrag add` (also `writer-add`): the Rust port of `docrag-ingest add` (cli.py `_execute`, ingest.py `ingest_path`, store.py
-//! `ingest_file`/`_ingest_once`). Same arguments, same stdout `{"results": [...]}`, same exit codes (0 ok, 3 the
-//! version exists with different content, 1 any other error), and the same store, byte for byte: Markdown,
-//! manifests and read-only originals, versions and latest per document, `--replace` archiving the replaced
-//! original. Locks, the journal and its replay are core's (`lock.rs`, `journal.rs`, `recover.rs`).
+//! `docrag add`, ported from docrag 0.4's Python writer (`docrag-ingest add`: cli.py `_execute`, ingest.py
+//! `ingest_path`, store.py `ingest_file`/`_ingest_once`) and still writing its store byte for byte (the goldens in
+//! tests/goldens/): stdout `{"results": [...]}`, exit codes (0 ok, 3 the version exists with different content, 1
+//! any other error), Markdown, manifests and read-only originals, versions and latest per document, `--replace`
+//! archiving the replaced original. Locks, the journal and its replay are in `lock.rs`, `journal.rs`, `recover.rs`.
 //!
 //! Several documents publish in groups of up to 500 with one journal each (`Batch`, store.py `PublicationBatch`),
 //! named against one snapshot; a snapshot that goes stale is retried once, then documents publish one at a time.
 //!
 //! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
 //!
-//! `converter = "docling"` converts with docmill (Docling is a Python library), saying so once on stderr.
+//! Every document that is not plain text converts with docmill (`convert.rs`).
 //! A Markdown file's linked images are imported as Python imports them (`mdimages`, re-encoded by `pillow`).
 //! A PDF that keeps a figure needs pdfium (`figtext`), so the static build and a missing library refuse it.
 
@@ -26,30 +26,40 @@ use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// The arguments of `docrag-ingest add`.
+/// The arguments of `docrag add`.
 #[derive(clap::Args, Debug)]
 #[command(disable_version_flag = true)]
 pub struct AddArgs {
+    /// Files, folders or archives to add
     pub paths: Vec<PathBuf>,
-    #[arg(long = "from-github")]
+    /// Import a GitHub repository (OWNER/REPO) at one commit instead of local files
+    #[arg(long = "from-github", value_name = "OWNER/REPO")]
     pub from_github: Option<String>,
+    /// Branch, tag or commit for --from-github (default: the default branch)
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
-    #[arg(long = "path")]
+    /// Subfolder of the repository for --from-github (repeatable)
+    #[arg(long = "path", value_name = "SUBFOLDER")]
     pub path: Vec<String>,
     /// Store a single file under this relative name
     #[arg(long)]
     pub name: Option<String>,
+    /// Regenerate Markdown and figures even for unchanged originals
     #[arg(long)]
     pub reconvert: bool,
+    /// Add as an older version, not the latest
     #[arg(long = "not-latest")]
     pub not_latest: bool,
+    /// Replace a version that exists with different content (the old original is archived)
     #[arg(long)]
     pub replace: bool,
+    /// Markdown store (default: md_dir in docrag.toml)
     #[arg(long)]
     pub md: Option<String>,
+    /// Originals store (default: raw_dir in docrag.toml)
     #[arg(long)]
     pub raw: Option<String>,
+    /// Folder for replaced originals (default: archive_dir in docrag.toml)
     #[arg(long)]
     pub archive: Option<String>,
     #[arg(long, default_value = "docs")]
@@ -58,20 +68,22 @@ pub struct AddArgs {
     pub vendor: String,
     #[arg(long)]
     pub tool: String,
+    /// Version folder of the documents (for example 1.0)
     #[arg(long = "version")]
     pub doc_version: Option<String>,
+    /// Store plain .md instead of .md.zst
     #[arg(long = "no-compress")]
     pub no_compress: bool,
-    #[arg(long, value_parser = ["docling", "docmill"])]
-    pub converter: Option<String>,
-    #[arg(long)]
-    pub ocr: bool,
+    /// OpenAI-compatible vision model URL for figure captions (with --caption-model)
     #[arg(long = "caption-url", default_value = "")]
     pub caption_url: String,
+    /// Vision model name for figure captions
     #[arg(long = "caption-model", default_value = "")]
     pub caption_model: String,
+    /// Refresh the search index (default: search in docrag.toml)
     #[arg(long, conflicts_with = "no_index")]
     pub index: bool,
+    /// Do not touch the search index
     #[arg(long = "no-index")]
     pub no_index: bool,
 }
@@ -456,7 +468,7 @@ fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &
         };
         if std::env::var("DOCRAG_REPORT_PROGRESS").as_deref() == Ok("1") {
             for res in &completed {
-                eprintln!("docrag-ingest result: {}", ascii(&res.to_string()));
+                eprintln!("docrag result: {}", ascii(&res.to_string()));
             }
         }
         results.extend(completed);
@@ -1285,10 +1297,6 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     if a.caption_url.is_empty() != a.caption_model.is_empty() {
         return Err(fail("Pass --caption-url and --caption-model together.".into()));
     }
-    let converter = a.converter.clone().or(cfg.converter.clone()).unwrap_or_else(|| "docling".into());
-    if converter == "docmill" && a.ocr {
-        return Err(fail("--ocr is for --converter docling. docmill runs its own OCR on pages without a text layer.".into()));
-    }
     let docmill = docmill_path(&cfg);
     let Some(version) = a.doc_version.clone().filter(|_| a.git_ref.is_none() && a.path.is_empty() && !a.paths.is_empty()) else {
         return Err(fail("Supply input paths and --version, or use --from-github with optional --ref and --path.".into()));
@@ -1337,7 +1345,6 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");
         }
-        check_converter(&files, &converter);
         let inputs = if a.name.is_some() && !o.replace { naming_inputs(&files) } else { files.iter().map(|(r, _)| r.clone()).collect() };
         if !files.is_empty() {
             recover::recover_add(&roots)?;
@@ -1375,7 +1382,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     })();
     if index {
         let before = stop::stopping();
-        refresh_indexes(&roots, results, &Indexer::of(&cfg, config));
+        refresh_indexes(&roots, results);
         if !before && stop::stopping() {
             // cli.py: the signal raises KeyboardInterrupt inside the refresh, which skips printing the results, and
             // `main` reports it.
@@ -1421,91 +1428,21 @@ pub fn docmill_path(cfg: &crate::engine::Config) -> String {
     }
 }
 
-/// What the Rust writer says, once per run, when `converter = "docling"` (the default) meets a document to convert.
-pub const DOCLING_NOTE: &str = "docrag-ingest warning: Docling is a Python library, so this writer converts with \
-                                docmill, which writes Docling's document model. Set converter = \"docmill\" in \
-                                docrag.toml to choose it explicitly.";
-
-/// The Rust writer converts with docmill only: `docling` maps to docmill, and the writer says so on stderr once.
-/// The manifest's `docling_version` names docmill's schema (`docmill/schema-…`), so every row shows its converter.
-fn check_converter(files: &[(String, PathBuf)], converter: &str) {
-    static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let any_converted = files.iter().any(|(rel, _)| !store::TEXT_EXTS.contains(&plan::ext_lower(rel).as_str()));
-    if any_converted && converter == "docling" && !NOTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        eprintln!("{DOCLING_NOTE}");
-    }
-}
-
-/// Who refreshes the search index after an add: `docrag index-build`'s code in this process (`indexer = "rust"`),
-/// or `docrag-ingest index` (the Python indexer).
-pub enum Indexer {
-    Rust,
-    Python { command: Vec<String>, config: Option<PathBuf> },
-}
-
-impl Indexer {
-    pub fn of(cfg: &crate::engine::Config, config: Option<&Path>) -> Indexer {
-        if cfg.indexer.as_deref() == Some("rust") {
-            return Indexer::Rust;
-        }
-        let command = if cfg.ingest_command.is_empty() { vec!["docrag-ingest".to_owned()] } else { cfg.ingest_command.clone() };
-        let config = config.map(Path::to_path_buf).or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));
-        Indexer::Python { command, config }
-    }
-
-    /// Refresh the index of each version folder. The Python indexer refreshes every stale folder of the store.
-    fn refresh(&self, roots: &Roots, folders: &[String]) -> std::result::Result<(), String> {
-        match self {
-            Indexer::Rust => crate::indexer::refresh(&roots.md, folders).map(|_| ()),
-            Indexer::Python { command, config } => {
-                let mut c = std::process::Command::new(&command[0]);
-                c.args(&command[1..]).arg("index").arg("--md").arg(&roots.md).arg("--raw").arg(&roots.raw);
-                c.arg("--archive").arg(&roots.archive);
-                c.env("PYTHONIOENCODING", "utf-8").stdin(std::process::Stdio::null());
-                if let Some(config) = config {
-                    c.env("DOCRAG_CONFIG", config);
-                }
-                // A signal stops the refresh, as it stops the Python writer's in-process one; the add reports it.
-                c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
-                let out = c.spawn().and_then(super::convert::wait_unless_stopped);
-                if stop::stopping() {
-                    return Ok(());
-                }
-                let out = out.map_err(|e| format!("Cannot run {} for the search index. Install docrag-ingest or set \
-                                                   indexer = \"rust\". {e}", command[0]))?;
-                if out.status.success() {
-                    return Ok(());
-                }
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                Err(stderr.lines().rev().find_map(|l| l.strip_prefix("docrag-ingest error: ")).map(str::to_owned)
-                    .unwrap_or_else(|| format!("{} index failed ({}).", command[0], out.status)))
-            }
-        }
-    }
-}
-
 /// ingest.py `refresh_indexes`: refresh each affected version folder once, after the add. A stored document
 /// survives an index failure: the failure becomes a warning on the folder's last result.
-pub fn refresh_indexes(roots: &Roots, results: &mut [Value], indexer: &Indexer) {
+pub fn refresh_indexes(roots: &Roots, results: &mut [Value]) {
     let mut last: BTreeMap<String, usize> = BTreeMap::new();
     for (i, r) in results.iter().enumerate() {
         if let Some(path) = r["path"].as_str() {
             last.insert(path.split('/').take(4).collect::<Vec<_>>().join("/"), i);
         }
     }
-    let failed: Vec<(usize, String)> = match indexer {
-        Indexer::Rust => last
-            .iter()
-            .filter_map(|(folder, &i)| indexer.refresh(roots, std::slice::from_ref(folder)).err().map(|e| (i, e)))
-            .collect(),
-        Indexer::Python { .. } if last.is_empty() => Vec::new(),
-        Indexer::Python { .. } => match indexer.refresh(roots, &[]) {
-            Ok(()) => Vec::new(),
-            Err(e) => last.values().map(|&i| (i, e.clone())).collect(),
-        },
-    };
+    let failed: Vec<(usize, String)> = last
+        .iter()
+        .filter_map(|(folder, &i)| crate::indexer::refresh(&roots.md, std::slice::from_ref(folder)).err().map(|e| (i, e)))
+        .collect();
     for (i, error) in failed {
-        let note = format!("Document stored. Run docrag-ingest index to refresh search. {error}");
+        let note = format!("Document stored. Run docrag index to refresh search. {error}");
         let row = results[i].as_object_mut().unwrap();
         let joined = match row.get("warning").and_then(Value::as_str) {
             Some(w) => format!("{w} {note}"),
@@ -1534,7 +1471,6 @@ pub struct Handed<'a> {
     pub graph_identity: Option<(&'a str, &'a str)>,
     /// Folder that a Markdown file's image links resolve against.
     pub image_root: Option<&'a Path>,
-    pub converter: &'a str,
     pub docmill: &'a str,
     /// `--caption-url` and `--caption-model`, when captions are on.
     pub caption: Option<(&'a str, &'a str)>,
@@ -1571,7 +1507,6 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
     let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
     let mut current = "the add";
     let outcome = (|| -> Result<Value> {
-        check_converter(&files, h.converter);
         let inputs = if o.replace { vec![h.rel.to_owned()] } else { naming_inputs(&files) };
         recover::recover_add(roots)?;
         let rows = history(roots, &o)?;
@@ -1651,7 +1586,6 @@ impl SyncBatch {
     pub fn add(&mut self, h: &Handed) -> std::result::Result<Value, (bool, String)> {
         let o = h.opts();
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
-        check_converter(&[(h.rel.to_owned(), h.path.to_path_buf())], h.converter);
         ingest_path(&self.roots, h.rel, h.path, h.image_root, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
     }
 
@@ -1708,7 +1642,7 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
             1
         }
         Err(f) => {
-            eprintln!("docrag-ingest error: {}", f.message);
+            eprintln!("docrag error: {}", f.message);
             if f.exists { store::EXIT_EXISTS } else { 1 }
         }
     }

@@ -182,7 +182,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
         // here can prove otherwise, so the whole plan stays journalled for the operator.
         waiting.push(plan.clone());
         eprintln!("Warning: {} remains journalled. {exc} Fix the problem (restore missing files, or restore the whole \
-                   store from its latest backup if a stage is gone), then run docrag-ingest clean-stages.", row.md_path);
+                   store from its latest backup if a stage is gone), then run docrag clean-stages.", row.md_path);
         if archive_verified {
             failure = Some(exc);
         }
@@ -224,7 +224,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
                 hold_all = true;
                 let affected: Vec<&str> = plans.iter().map(|p| p.row.md_path.as_str()).collect();
                 eprintln!("Warning: Cannot publish {}/manifest.tsv, so {} remain journalled. {e} Fix the folder, then \
-                           run docrag-ingest clean-stages.", folder.display(), affected.join(", "));
+                           run docrag clean-stages.", folder.display(), affected.join(", "));
                 if archive_verified {
                     failure = Some(e);
                 }
@@ -288,7 +288,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
         match r.protected {
             None => {
                 return Err(Error::Io(eio("Publication remains journalled. Fix the problems reported above, then run \
-                                          docrag-ingest clean-stages.")))
+                                          docrag clean-stages.")))
             }
             Some(protected) => protected.extend(waiting.iter().map(|p| md.join(&p.stage))),
         }
