@@ -390,6 +390,57 @@ def test_office_charts_cells_and_hidden_layers_as_in_python(tmp_path):
     assert r.returncode != 0 and "Table of 2000000x2 cells exceeds the limit of 1000000 cells" in r.stderr
 
 
+def test_links_checkboxes_cells_and_lists_as_in_python(tmp_path):
+    """Found converting the docx and HTML corpora with docmill: hyperlinks as pydantic and `Path` normalise them,
+    checkboxes, headings in table cells (plain text there), columns of `1,500`, `True` or `1e999`, Unicode-digit
+    list markers, sub-lists that open several lists at once, and a picture's meta in a list."""
+    from docling_core.types.doc import (DocItemLabel, DoclingDocument, GroupLabel, RichTableCell, TableCell,
+                                        TableData)
+
+    d = DoclingDocument(name="mix")
+    links = ["https://foo.com", "https://foo.com?q=bar", "HTTP://EX.com:80/a/./b/../c", "https://例え.jp/ä",
+             "http://es.wikipedia.org/wiki/Faraón", "file:///C:\\TEMP\\ékezet.docx", "#anchor", "a//b/./c/",
+             "./x", "//host/p", "http://", "http://a.com:65536", "", "mailto:x@y.org", "javascript:alert(1)"]
+    for i, link in enumerate(links):
+        d.add_text(label=DocItemLabel.TEXT, text=f"link {i}", hyperlink=link)
+    d.add_text(label=DocItemLabel.CHECKBOX_SELECTED, text="done")
+    d.add_text(label=DocItemLabel.CHECKBOX_UNSELECTED, text=" spaced")
+
+    def cell(text, r, c, header=False):
+        return TableCell(text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                         end_col_offset_idx=c + 1, column_header=header)
+
+    rows = [["head", "thousands", "bools", "mixed", "overflow", "spaced"], ["", "1,500", "True", "True", "1e999", " 1,500"],
+            ["", "12,345.5", "False", "2", "inf", "2"]]
+    data = TableData(num_rows=3, num_cols=6, table_cells=[cell(t, r, c, r == 0) for r, row in enumerate(rows)
+                                                          for c, t in enumerate(row)])
+    table = d.add_table(data=data)
+    heading = d.add_heading(text="Cell heading", level=2, parent=table)
+    data.table_cells[6] = RichTableCell(**data.table_cells[6].model_dump(), ref=heading.get_ref())
+    east = d.add_group(label=GroupLabel.LIST)
+    for marker, text in (("１.", "第一行"), ("２.", "第二行")):
+        d.add_list_item(text=text, marker=marker, enumerated=True, parent=east)
+    outer = d.add_group(label=GroupLabel.LIST)
+    item = d.add_list_item(text="outer", parent=outer)
+    deep = d.add_group(label=GroupLabel.LIST, parent=item)
+    for _ in range(3):
+        deep = d.add_group(label=GroupLabel.LIST, parent=deep)
+    d.add_list_item(text="deep", parent=deep, enumerated=False)
+    listed = d.add_group(label=GroupLabel.LIST)
+    d.add_list_item(text="before", parent=listed)
+    d.add_picture(parent=listed)
+    doc = d.export_to_dict()
+    doc["pictures"][0]["meta"] = {"description": {"text": "a picture in a list"}}
+    py, rs = export_both(tmp_path, doc)
+    assert rs == py
+    for part in ("(https://foo.com/)", "(https://foo.com/?q=bar)", "(http://ex.com/a/c)", "xn--r8jz45g.jp/%C3%A4",
+                 "Fara%C3%B3n", "(file:///C:/TEMP/%C3%A9kezet.docx)", "(a/b/c)", "- [x] done", "- [ ] spaced",
+                 "| Cell heading |", "１. 第一行", "-   -   -   - deep", "a picture in a list"):
+        assert part in py, part
+    assert "javascript" not in py and "##" not in py
+    assert "| Cell heading |       1,500 | True    |    True | 1e999      | 1,500    |" in py
+
+
 def every_item_type() -> dict:
     """A document holding every item type docling-core 2.110 knows, with most optional fields set."""
     from docling_core.types.doc import (BoundingBox, CodeLanguageLabel, DocItemLabel, DoclingDocument, Formatting,

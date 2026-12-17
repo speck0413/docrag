@@ -59,6 +59,17 @@ fn destination(url: &str) -> String {
     }
     out
 }
+/// A hyperlink as docling-core reads (`AnyUrl | Path`) and writes (`hyperlink_uri`) it: the URL pydantic makes of
+/// it (pydantic-core parses with this same WHATWG `url` crate), else the POSIX path Python makes of it.
+fn link(s: &str) -> String {
+    if let Ok(u) = url::Url::parse(s) {
+        return u.into();
+    }
+    // `PurePosixPath`: empty and "." parts dropped, exactly two leading slashes kept, nothing at all is ".".
+    let lead = if s.starts_with("//") && !s.starts_with("///") { "//" } else if s.starts_with('/') { "/" } else { "" };
+    let body = s.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/");
+    if lead.is_empty() && body.is_empty() { ".".into() } else { format!("{lead}{body}") }
+}
 fn safe(url: &str) -> bool {
     let s = url.trim().replace(['\n', '\r', '\t'], "").to_ascii_lowercase();
     s.split_once(':').is_none_or(|(scheme, _)| {
@@ -78,8 +89,8 @@ fn decorate(t: String, node: &V) -> String {
             s = format!("{marker}{s}{marker}")
         }
     }
-    if let Some(href) = node["hyperlink"].as_str().filter(|v| !v.is_empty() && safe(v)) {
-        s = format!("[{s}]({})", destination(href))
+    if let Some(href) = node["hyperlink"].as_str().map(link).filter(|v| safe(v)) {
+        s = format!("[{s}]({})", destination(&href))
     }
     format!("{}{s}{}", &t[..t.len() - t.trim_start().len()], &t[t.trim_end().len()..])
 }
@@ -154,17 +165,52 @@ fn ascii_digit(c: char) -> char {
     }
 }
 
-// The pinned tabulate counts Unicode scalars (including format controls).
-// Use Python-style digit separators for alignment only. Never reformat a value.
-fn numeric(s: &str) -> bool {
-    let s: String = s.chars().map(ascii_digit).collect();
+/// How tabulate types a cell docling-core aligns a column by (`_type`): nothing, `True`/`False`, a number, or text.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Empty,
+    Bool,
+    Number,
+    Text,
+}
+fn kind(s: &str) -> Kind {
+    if s.is_empty() {
+        Kind::Empty
+    } else if s == "True" || s == "False" {
+        Kind::Bool
+    } else if thousands(s) || float(s) {
+        Kind::Number
+    } else {
+        Kind::Text
+    }
+}
+/// tabulate's `_isnumber_with_thousands_separator`, on the cell as it is: `1,500`, `-1,000.25`, `.5`.
+fn thousands(s: &str) -> bool {
+    let (int, frac) = s.split_once('.').map_or((s, None), |(i, f)| (i, Some(f)));
+    if frac.is_some_and(|f| !f.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    if int.is_empty() {
+        return frac.is_some_and(|f| !f.is_empty());
+    }
+    let mut groups = int.strip_prefix(['+', '-']).unwrap_or(int).split(',');
+    let first = groups.next().unwrap_or_default();
+    (1..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_digit())
+        && groups.all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()))
+}
+/// tabulate's `_isint`/`_isnumber`: Python's `float()` reads it (any Unicode decimal digit, `_` between digits,
+/// spaces around), and it is no overflow to infinity unless spelled `inf`, `-inf` or `nan`.
+fn float(raw: &str) -> bool {
+    let s: String = raw.trim().chars().map(ascii_digit).collect();
     let bytes = s.as_bytes();
     for (i, &b) in bytes.iter().enumerate() {
         if b == b'_' && (i == 0 || !bytes[i - 1].is_ascii_digit() || !bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
             return false;
         }
     }
-    s.replace('_', "").parse::<f64>().is_ok()
+    let special = ["inf", "-inf", "nan"].contains(&raw.to_lowercase().as_str());
+    s.replace('_', "").parse::<f64>().is_ok_and(|v| v.is_finite() || special)
 }
 fn table(rows: &[Vec<String>]) -> String {
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -172,30 +218,30 @@ fn table(rows: &[Vec<String>]) -> String {
         return String::new();
     }
     let mut widths = vec![0; n];
-    let mut right = vec![true; n];
-    let mut present = vec![false; n];
+    let mut kinds = vec![vec![]; n];
     let mut grid = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let mut r = vec![String::new(); n];
         for (j, v) in row.iter().enumerate() {
             let raw = v.replace(['\r', '\n'], " ").replace('|', "&#124;");
-            // docling-core types a column by its cells as they are, so a cell of spaces makes it text; tabulate
-            // then strips body cells but pads the header row as it is (`_align_header`), spaces and all.
-            if i > 0 && !raw.is_empty() && !numeric(raw.trim()) {
-                right[j] = false
+            // docling-core types a column by its body cells as they are (a cell of spaces is text); tabulate then
+            // strips body cells but pads the header row as it is (`_align_header`), spaces and all.
+            if i > 0 {
+                kinds[j].push(kind(&raw))
             }
             r[j] = if i == 0 { raw } else { raw.trim().to_owned() };
             widths[j] = widths[j].max(r[j].chars().count() + if i == 0 { 2 } else { 0 });
-            present[j] |= i > 0 && !r[j].is_empty();
         }
         grid.push(r)
     }
+    // Right-aligned when the column's type is a number (`True` counts as an int there, though all `bool` is not).
+    let right: Vec<bool> = kinds.iter().map(|k| !k.contains(&Kind::Text) && k.contains(&Kind::Number)).collect();
     let mut lines = vec![];
     for (i, r) in grid.iter().enumerate() {
         let mut line = String::from("|");
         for (j, v) in r.iter().enumerate() {
             let w = widths[j];
-            line += &if right[j] && present[j] { format!(" {v:>w$} |") } else { format!(" {v:<w$} |") }
+            line += &if right[j] { format!(" {v:>w$} |") } else { format!(" {v:<w$} |") }
         }
         lines.push(line);
         if i == 0 {
@@ -466,10 +512,11 @@ impl<'a> Writer<'a> {
     }
     /// docling-core's `MarkdownMetaSerializer` after an item's own part: its meta fields, each on its own
     /// paragraph. A caption or footnote written with its item, or an item left out of the page, shows none.
-    /// Meta where docling-core places it differently (in a list or an inline group, or a group's
-    /// meta, which docling-core repeats on each page it spans) is refused rather than misplaced.
-    fn meta(&mut self, n: &V, place: (Role, bool, bool), sep: &str, page: usize, out: &mut Render) {
-        let (role, excluded, inline) = place;
+    /// Meta where docling-core places it differently (on a list item, a group or an indented item in a list, in an
+    /// inline group, or a group's meta, which docling-core repeats on each page it spans) is refused rather than
+    /// misplaced. A block of a list at its first level, or of a list item (indented with it), is written as outside.
+    fn meta(&mut self, n: &V, place: (Role, bool, bool, usize), sep: &str, page: usize, out: &mut Render) {
+        let (role, excluded, inline, level) = place;
         if role == Role::Attached || excluded || !n["meta"].is_object() {
             return;
         }
@@ -482,7 +529,8 @@ impl<'a> Writer<'a> {
             return;
         }
         let group = me.starts_with("#/groups/") || me == "#/body";
-        if self.lists > 0 || inline || group && self.paged
+        let in_list = self.lists > 0 && (group || level > 0 || n["label"] == "list_item");
+        if in_list || inline || group && self.paged
             || matches!(string(&n["label"]), "list" | "ordered_list" | "inline")
         {
             return self.fail(format!("Item {me} has meta where docling-core writes it in a way the Rust exporter \
@@ -706,6 +754,17 @@ impl<'a> Writer<'a> {
                         collapsed = text.replace('\n', " ");
                         text = &collapsed
                     }
+                    // A checkbox is a task-list item, its box followed by a space unless the text brings its own.
+                    let boxed;
+                    if let Some(mark) = match label {
+                        "checkbox_selected" => Some("x"),
+                        "checkbox_unselected" => Some(" "),
+                        _ => None,
+                    } {
+                        let space = if text.starts_with(char::is_whitespace) { "" } else { " " };
+                        boxed = format!("- [{mark}]{space}{text}");
+                        text = &boxed
+                    }
                     if caption {
                         escape(text) // docling-core's `post_process` alone: no hard line breaks, no decoration
                     } else {
@@ -716,14 +775,18 @@ impl<'a> Writer<'a> {
         }
         };
         if heading && !excluded {
-            let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
-            value = format!("{} {}", "#".repeat(k), value.replace("  \n", " "))
+            value = value.replace("  \n", " ");
+            // `_format_heading`: no `#` in a table cell, where Markdown has no headings.
+            if self.in_cell == 0 {
+                let k = if label == "title" { 1 } else { index(&n["level"]).min(5) + 1 };
+                value = format!("{} {value}", "#".repeat(k))
+            }
         }
         let consumed = children.len() < array(&n["children"]).len();
         if label == "list_item" && !excluded {
             let marker = string(&n["marker"]);
             let m = if matches!(marker, "-" | "+" | "*")
-                || marker.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                || marker.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.chars().all(|c| ascii_digit(c).is_ascii_digit()))
             {
                 marker.to_owned()
             } else if marker.chars().any(char::is_alphanumeric) {
@@ -753,23 +816,37 @@ impl<'a> Writer<'a> {
                 let item = format!("{m} {value}{first_sep}{}", parts.join("\n\n"));
                 out.emit(sep(out), &indent(&item, &pad), page);
                 self.gap = true;
-                self.meta(n, (role, excluded, inline), "", page, out);
+                self.meta(n, (role, excluded, inline, level), "", page, out);
                 return;
             }
             // docling-core hangs a sub-list on an empty item only when nothing of the outer list came before it
             // (`_sublist_child_of_part` before any `item_seen`); after a table or an item it is indented as is.
-            let empty_parent = owner.is_some_and(|p| {
-                p["children"][0]["$ref"] == n["self_ref"]
-                    && self.resolve(&p["parent"]).is_some_and(|g| {
-                        g["label"] == "list"
-                            && array(&g["children"])
-                                .iter()
-                                .take_while(|r| r["$ref"] != p["self_ref"])
-                                .filter_map(|r| self.resolve(r))
-                                .all(hidden)
-                    })
-            });
-            let first = if empty_parent && level > 0 { format!("{}-   ", "    ".repeat(level - 1)) } else { pad.clone() };
+            // `_fold_orphan_sublist` puts that item's marker on the sub-list's first line, and so on outwards while
+            // each list is in turn the first thing of its parent list.
+            let mut folds = Vec::new();
+            let mut inner = owner.filter(|p| p["children"][0]["$ref"] == n["self_ref"]);
+            while let Some(p) = inner.filter(|_| folds.len() < level) {
+                let Some(g) = self.resolve(&p["parent"]).filter(|g| g["label"] == "list") else { break };
+                let kids = array(&g["children"]);
+                let pos = kids.iter().position(|r| r["$ref"] == p["self_ref"]).unwrap_or(0);
+                if !kids[..pos].iter().filter_map(|r| self.resolve(r)).all(hidden) {
+                    break;
+                }
+                // `_orphan_sublist_marker`: numbered by position when the list's first child is a numbered item.
+                let numbered = kids.first().and_then(|r| self.resolve(r)).is_some_and(|f| {
+                    f["label"] == "list_item" && f["enumerated"] == true
+                });
+                let marker = if numbered { format!("{}.", pos + 1) } else { "-".to_owned() };
+                let gap = " ".repeat(4usize.saturating_sub(marker.chars().count()).clamp(1, 4));
+                folds.push(format!("{marker}{gap}"));
+                inner = Some(g);
+            }
+            folds.reverse();
+            let first = if folds.is_empty() {
+                pad.clone()
+            } else {
+                format!("{}{}", "    ".repeat(level - folds.len()), folds.concat())
+            };
             value = format!("{first}{m} {}", value.replace('\n', &format!("\n{pad}")))
         } else if !value.is_empty()
             && !value.starts_with(' ')
@@ -798,7 +875,7 @@ impl<'a> Writer<'a> {
         let kids: Vec<&'a V> = children.iter().filter_map(|r| self.resolve(r)).collect();
         let list = matches!(label, "list" | "ordered_list");
         // Meta follows an item's own text, a floating item's footnotes and captions too, and a group's children.
-        let place = (role, excluded, inline);
+        let place = (role, excluded, inline, level);
         let group = me.starts_with("#/groups/") || me == "#/body";
         if !group && !floating {
             self.meta(n, place, sep(out), page, out);
