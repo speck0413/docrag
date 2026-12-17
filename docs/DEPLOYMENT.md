@@ -742,8 +742,8 @@ turns on one store. `docrag ingest --from-github` publishes through it too. `doc
 also exists in docrag, done by the Rust writer whatever `writer` says, with the same arguments, output and exit
 codes: `docrag add`, `docrag init`, `docrag clean-stages`, `docrag index` (with the configured `indexer`),
 `docrag onedrive` and `docrag sharepoint` (hidden while experimental). So `ingest_command = ["docrag"]` runs a
-store with no Python. Like Python, an add of several files publishes them in groups of up to 500 with one journal
-each. It converts with docmill: Docling is a Python library, so `converter = "docling"` (the default) and
+store with no Python. Like Python, an add of several files, and a OneDrive or SharePoint sync run, publishes them
+in groups of up to 500 with one journal each. It converts with docmill: Docling is a Python library, so `converter = "docling"` (the default) and
 `--converter docling` convert with docmill too, and the writer says so once on stderr; the manifest's
 `docling_version` names docmill's schema. `--ocr` is then accepted (docmill reads pages without a text layer
 itself). It refuses, with a plain message, what it cannot do yet: Markdown that links images. It reads the words a
