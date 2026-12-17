@@ -142,7 +142,7 @@ pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str, ca
         Some(Err(e)) => (HashMap::new(), Some(e)),
         None => (HashMap::new(), None),
     };
-    let text = export::export(&doc, stage, md_name, &export::Options { placeholder: &ph, figure_text: &figure_text, ocr_words: true, caption })?;
+    let text = export::export(&doc, stage, md_name, &export::Options { placeholder: &ph, figure_text: &figure_text, caption })?;
     if let Some(e) = no_pdfium {
         if stage.join(format!("{}_assets", export::assets_stem(md_name))).exists() {
             return Err(e);

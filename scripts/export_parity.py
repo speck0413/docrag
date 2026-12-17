@@ -78,10 +78,10 @@ def compare(n: int, doc, label: str, pdf_path: Path | None, out: Path, *, docmil
                 stack.callback(ingest._close, pdf)
         is_pdf = (doc.origin is not None and (doc.origin.mimetype or "").endswith("pdf")) or pdf_path is not None
         t = time.perf_counter()
-        py = ingest._export(doc, py_stage, name, pdf, stack, "", "", index_pages=docmill and is_pdf, ocr_words=docmill)
+        py = ingest._export(doc, py_stage, name, pdf, stack, "", "", index_pages=docmill and is_pdf)
         row["py_secs"] = round(time.perf_counter() - t, 2)
         t = time.perf_counter()
-        rs = ingest._export_rust(doc, rs_stage, name, pdf, stack, ocr_words=docmill)
+        rs = ingest._export_rust(doc, rs_stage, name, pdf, stack)
         row["rs_secs"] = round(time.perf_counter() - t, 2)  # includes saving the JSON for the Rust process
 
         # .md.zst: Python's store.stage_markdown against the Rust exporter writing it, from the same inputs.
@@ -94,8 +94,8 @@ def compare(n: int, doc, label: str, pdf_path: Path | None, out: Path, *, docmil
         words.write_text(json.dumps({p.self_ref: w for p in doc.pictures
                                      if (w := ingest._figure_text(pdf, p, cache, stack))}), encoding="utf-8")
         subprocess.run([os.environ["DOCRAG_BIN"], "export-md", str(graph), "--stage", str(out / str(n) / "zst"),
-                        "--name", name, "--out", str(rs_stage / name), "--figure-text", str(words)]
-                       + (["--ocr-words"] if docmill else []), check=True, stdout=subprocess.DEVNULL)
+                        "--name", name, "--out", str(rs_stage / name), "--figure-text", str(words)],
+                       check=True, stdout=subprocess.DEVNULL)
         graph.unlink()
         shutil.rmtree(out / str(n) / "zst", ignore_errors=True)
     (py_stage / "export.md").write_bytes(py.encode())

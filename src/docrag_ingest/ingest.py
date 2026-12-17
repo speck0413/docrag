@@ -78,17 +78,6 @@ def fill_placeholders(md: str, blocks: list[str]) -> str:
     return text
 
 
-def _ocr_text(doc: Any, pic: Any) -> str:
-    """Words docmill's OCR recognized inside a figure that has no text layer (a scanned drawing), kept as the
-    picture's text children. The Markdown export leaves them out, so they are listed like `_figure_text`."""
-    words = []
-    for ref in getattr(pic, "children", None) or []:
-        text = getattr(ref.resolve(doc), "text", "")
-        if text and text.strip():
-            words.append(" ".join(text.split()))
-    return " · ".join(words)
-
-
 def _figure_text(pdf: Any, pic: Any, cache: dict, stack: ExitStack) -> str:
     """Words the PDF itself prints inside a figure (pin numbers, part values, axis labels) from the text layer,
     so they can be grepped. Docling leaves them out of the Markdown. Empty for raster figures and non-PDFs."""
@@ -186,11 +175,10 @@ def convert_document(src: Path, stage: Path, md_name: str, *, converter: str = "
                 pdf = pypdfium2.PdfDocument(str(src))
                 stack.callback(_close, pdf)
         if exporter == "rust":
-            return _export_rust(doc, stage, md_name, pdf, stack, ocr_words=converter == "docmill",
-                                caption_url=caption_url, caption_model=caption_model), version
+            return _export_rust(doc, stage, md_name, pdf, stack, caption_url=caption_url,
+                                caption_model=caption_model), version
         return _export(doc, stage, md_name, pdf, stack, caption_url, caption_model,
-                       index_pages=converter == "docmill" and src.suffix.lower() == ".pdf",
-                       ocr_words=converter == "docmill"), version
+                       index_pages=converter == "docmill" and src.suffix.lower() == ".pdf"), version
 
 
 def _close(resource: Any) -> None:
@@ -218,7 +206,7 @@ def _page_bodies(doc: Any) -> dict[int, Any]:
 
 
 def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
-            caption_url: str, caption_model: str, *, index_pages: bool = False, ocr_words: bool = False) -> str:
+            caption_url: str, caption_model: str, *, index_pages: bool = False) -> str:
     from docling_core.types.doc import ImageRefMode
 
     cache: dict = {}
@@ -244,8 +232,6 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
         block = f"![{tag}](<{quote(stem)}_assets/{name}>)"
         if words := _figure_text(pdf, pic, cache, stack):
             block += f"\n> [text in figure, from the PDF: {words}]"
-        elif ocr_words and (words := _ocr_text(doc, pic)):
-            block += f"\n> [text in figure, read by OCR: {words}]"
         if caption_url and caption_model:
             from .vision import caption_figure
 
@@ -300,7 +286,7 @@ def _export(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack,
     return text
 
 
-def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack, *, ocr_words: bool,
+def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack, *,
                  caption_url: str = "", caption_model: str = "") -> str:
     """`_export` done by `docrag export-md` (exporter = "rust"): the same Markdown and figures, the figure PNGs
     with the same pixels. The words a PDF prints inside each figure still come from pypdfium2, passed in."""
@@ -319,7 +305,7 @@ def _export_rust(doc: Any, stage: Path, md_name: str, pdf: Any, stack: ExitStack
         doc.save_as_json(graph, image_mode=ImageRefMode.EMBEDDED, indent=None)
         figure_text.write_text(json.dumps(words), encoding="utf-8")
         cmd = [binary, "export-md", str(graph), "--stage", str(stage), "--name", md_name, "--out", str(out),
-               "--figure-text", str(figure_text)] + (["--ocr-words"] if ocr_words else [])
+               "--figure-text", str(figure_text)]
         if caption_url and caption_model:
             cmd += [f"--caption-url={caption_url}", f"--caption-model={caption_model}"]
         try:

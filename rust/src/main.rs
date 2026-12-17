@@ -250,9 +250,6 @@ enum Cmd {
         /// JSON object of picture references to the words the PDF prints inside them
         #[arg(long)]
         figure_text: Option<PathBuf>,
-        /// List the words of each picture's text children (docmill's OCR) when the PDF gave none
-        #[arg(long)]
-        ocr_words: bool,
         /// OpenAI-compatible vision model URL for figure captions (with --caption-model)
         #[arg(long, default_value = "", requires = "caption_model")]
         caption_url: String,
@@ -598,10 +595,10 @@ fn main() {
         std::process::exit(writer::cli::run(cmd, cli.config.as_deref()));
     }
     // Pure functions of their files for the writer: no configuration or network.
-    if let Cmd::ExportMd { graph, stage, name, out, figure_text, ocr_words, caption_url, caption_model } = &cli.cmd {
+    if let Cmd::ExportMd { graph, stage, name, out, figure_text, caption_url, caption_model } = &cli.cmd {
         let captioner = export::caption::Captioner { url: caption_url, model: caption_model };
         let caption = (!caption_url.is_empty()).then_some(&captioner);
-        if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), *ocr_words, caption) {
+        if let Err(e) = export::run(graph, stage, name, out, figure_text.as_deref(), caption) {
             eprintln!("docrag error: {e}");
             std::process::exit(1);
         }

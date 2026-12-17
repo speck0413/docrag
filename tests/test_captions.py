@@ -93,7 +93,7 @@ def exports(tmp_path: Path, url: str, doc=None) -> tuple[str, str]:
     """The Markdown each exporter writes for `doc` with captions from `url`."""
     with ExitStack() as stack:
         py = pipeline._export(doc or picture_doc(), tmp_path / "py", "a.md", None, stack, url, "vision-7b")
-        rs = pipeline._export_rust(doc or picture_doc(), tmp_path / "rs", "a.md", None, stack, ocr_words=False,
+        rs = pipeline._export_rust(doc or picture_doc(), tmp_path / "rs", "a.md", None, stack,
                                    caption_url=url, caption_model="vision-7b")
     return py, rs
 

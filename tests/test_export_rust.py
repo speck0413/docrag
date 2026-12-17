@@ -31,19 +31,18 @@ def pixels(path: Path) -> tuple:
         return img.size, img.mode, img.tobytes()
 
 
-def both(tmp_path: Path, name: str, ocr_words: bool, md_name: str = "sub/a b.md.zst") -> tuple[str, str, Path, Path]:
+def both(tmp_path: Path, name: str, md_name: str = "sub/a b.md.zst") -> tuple[str, str, Path, Path]:
     py_stage, rs_stage = tmp_path / "py", tmp_path / "rs"
     with ExitStack() as stack:
-        py = pipeline._export(load(name), py_stage, md_name, None, stack, "", "", ocr_words=ocr_words)
-        rs = pipeline._export_rust(load(name), rs_stage, md_name, None, stack, ocr_words=ocr_words)
+        py = pipeline._export(load(name), py_stage, md_name, None, stack, "", "")
+        rs = pipeline._export_rust(load(name), rs_stage, md_name, None, stack)
     return py, rs, py_stage, rs_stage
 
 
-@pytest.mark.parametrize("ocr_words", [False, True])
 @pytest.mark.parametrize("name", ["paged", "flat", "lists", "nested", "stations"])
-def test_rust_export_matches_python(tmp_path, monkeypatch, name, ocr_words):
+def test_rust_export_matches_python(tmp_path, monkeypatch, name):
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    py, rs, py_stage, rs_stage = both(tmp_path, name, ocr_words)
+    py, rs, py_stage, rs_stage = both(tmp_path, name)
     assert rs == py
     figures = sorted(p.relative_to(py_stage) for p in py_stage.rglob("*.png"))
     assert figures == sorted(p.relative_to(rs_stage) for p in rs_stage.rglob("*.png"))
@@ -63,8 +62,8 @@ def test_table_digits_beyond_ascii_align_as_in_python(tmp_path, monkeypatch):
     doc = DoclingDocument(name="digits")
     doc.add_table(data=TableData(num_rows=len(rows), num_cols=3, table_cells=cells))
     with ExitStack() as stack:
-        py = pipeline._export(doc, tmp_path / "py", "a.md", None, stack, "", "", ocr_words=False)
-        rs = pipeline._export_rust(doc, tmp_path / "rs", "a.md", None, stack, ocr_words=False)
+        py = pipeline._export(doc, tmp_path / "py", "a.md", None, stack, "", "")
+        rs = pipeline._export_rust(doc, tmp_path / "rs", "a.md", None, stack)
     assert rs == py
     assert "|     ١٢٣ |" in py  # right-aligned as a number
 
@@ -72,29 +71,30 @@ def test_table_digits_beyond_ascii_align_as_in_python(tmp_path, monkeypatch):
 def test_fixtures_cover_the_layout(tmp_path, monkeypatch):
     """The cases the fixtures exist for, so a regenerated fixture cannot quietly drop one."""
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
-    paged, _, stage, _ = both(tmp_path, "paged", True)
+    paged, _, stage, _ = both(tmp_path, "paged")
     assert paged.startswith("## Figures\n\n![fig_005](<a%20b_assets/fig_005.png>)\n\n<!-- page: 1 -->\n\n")
     assert "\n\n<!-- page: 2 -->\n\n\n\n<!-- page: 3 -->\n\n" in paged  # an empty page keeps its marker
     assert "\n\nFigure 1 [pump] curve\n\n![fig_002 (p.1): Figure 1 \\[pump\\] curve](<a%20b_assets/fig_002.png>)\n" \
-           "> [text in figure, read by OCR: P1 · flow m3/h]\n" in paged  # the caption without bold or hyperlink
+           "\n" in paged  # the caption without bold or hyperlink
+    assert "P1" not in paged and "flow m3/h" not in paged  # a picture's text children are not listed, as in Docling
     assert "1. First step\n2. Second step\n3. A plain note\n- A bullet" in paged  # mixed enumeration
     # A footnote sits in the body before its table, but is written after it, plain and with its line break.
     assert "| GND   |       0 |\n\nNote\\_1: at 25 °C\nmeasured\n\n" in paged and paged.count("Note\\_1") == 1
     assert "echo '<!-- page: 2 -->'" in paged and paged.count("<!-- page: 2 -->") == 2
     assert "## Figures\n\n![fig_001 (p.1)](<a%20b_assets/fig_001.png>)\n\n\n<!-- page: 2 -->" in paged  # furniture
     assert "fig_003" not in paged and not (stage / "a b_assets" / "fig_003.png").exists()  # 40 px: skipped
-    flat, _, _, _ = both(tmp_path / "flat", "flat", False)
+    flat, _, _, _ = both(tmp_path / "flat", "flat")
     assert "\n\nDiagram one\nwith\\_two lines\n\n" in flat and "- a) a) lettered\n2. unmarked\n" in flat
     assert flat.endswith("\n\n## Figures\n\n![fig_002](<a%20b_assets/fig_002.png>)\n")
     # Blocks inside a list item: indented to the item's content column, with a blank line before the next item.
-    lists, _, _, _ = both(tmp_path / "lists", "lists", False)
+    lists, _, _, _ = both(tmp_path / "lists", "lists")
     assert "- Start the pool:\n\n  ```\n  SQL> execute start_pool;\n    indented\n  ```\n\n- A plain item\n" in lists
     assert "\n  - sub one\n  - sub two\n\n    ```\n    deep code\n    ```\n\n  A closing paragraph  \n" in lists
     assert "10. Tenth\n\n    ```\n    ten\n    ```\n\n- b) Lettered\n\n  Lettered body.\n\n3. \n   ```\n" in lists
     # A table in a table cell is flattened to its cells' text, unescaped and without its caption.
     assert "| range    | Index options:  min max both_required both_required |" in lists and "Range options" not in lists
     # Blocks directly in a nested list are indented to its level; a sub-list after a table is no empty item.
-    nested, _, _, _ = both(tmp_path / "nested", "nested", False)
+    nested, _, _, _ = both(tmp_path / "nested", "nested")
     assert "- options\n    Encryption options\n\n    | Option " in nested
     assert "| algorithm | string |\n        - AEAD\\_DETERMINISTIC\n        - AEAD\\_RANDOM\n    ```\n    aws: {\n" in nested
     assert "1. Build it with one of:\n    - generic\n        ```\n        ./configure --with-pdo-odbc=generic\n\n" \
@@ -116,9 +116,8 @@ def test_rust_zst_matches_the_store(tmp_path):
 def test_figure_text_from_the_pdf_is_passed_in(tmp_path, monkeypatch):
     monkeypatch.setenv("DOCRAG_BIN", str(RUST))
     monkeypatch.setattr(pipeline, "_figure_text", lambda pdf, pic, cache, stack: "VIN · GND" if pic.prov else "")
-    py, rs, _, _ = both(tmp_path, "paged", True)
+    py, rs, _, _ = both(tmp_path, "paged")
     assert rs == py and "> [text in figure, from the PDF: VIN · GND]" in rs
-    assert "read by OCR" not in rs  # the PDF's own words win over OCR
 
 
 def fake_docmill(tmp_path: Path, graph: Path) -> Path:
@@ -171,7 +170,7 @@ def test_exporter_rejections(tmp_path, env, monkeypatch):
     monkeypatch.setenv("DOCRAG_BIN", str(tmp_path / "missing-docrag"))
     # A missing program is not the document's fault: ConverterMissing is reported without "Check the document".
     with ExitStack() as stack, pytest.raises(pipeline.ConverterMissing, match="Set DOCRAG_BIN to the docrag program"):
-        pipeline._export_rust(load("flat"), tmp_path / "s", "x.md", None, stack, ocr_words=False)
+        pipeline._export_rust(load("flat"), tmp_path / "s", "x.md", None, stack)
 
 
 def test_export_md_refuses_bad_input(tmp_path, env):
