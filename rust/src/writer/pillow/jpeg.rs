@@ -807,14 +807,9 @@ impl Decoder<'_> {
             } else {
                 c.coefs = vec![[0i16; 64]; c.grid_w * c.grid_h];
             }
-            // The upsampler must handle each component's ratio.
-            let (ho, vo) = (mh, mv);
-            let ok = (c.h == ho && c.v == vo)
-                || (c.h * 2 == ho && c.v == vo)
-                || (c.h == ho && c.v * 2 == vo && block == 8)
-                || (c.h * 2 == ho && c.v * 2 == vo)
-                || (ho % c.h == 0 && vo % c.v == 0);
-            if !ok {
+            // The upsampler must handle each component's ratio: whole multiples only (int_upsample and its
+            // special cases).
+            if !(mh.is_multiple_of(c.h) && mv.is_multiple_of(c.v)) {
                 return Err(OS);
             }
         }
@@ -1263,20 +1258,20 @@ impl Decoder<'_> {
         match space {
             Space::Gray => out.extend_from_slice(&up[0]),
             Space::Rgb => {
-                for i in 0..n {
-                    out.extend_from_slice(&[up[0][i], up[1][i], up[2][i]]);
+                for ((&r, &g), &b) in up[0][..n].iter().zip(&up[1][..n]).zip(&up[2][..n]) {
+                    out.extend_from_slice(&[r, g, b]);
                 }
             }
             Space::Cmyk => {
-                for i in 0..n {
-                    out.extend_from_slice(&[up[0][i], up[1][i], up[2][i], up[3][i]]);
+                for (((&c, &m), &y), &k) in up[0][..n].iter().zip(&up[1][..n]).zip(&up[2][..n]).zip(&up[3][..n]) {
+                    out.extend_from_slice(&[c, m, y, k]);
                 }
             }
             Space::YCbCr | Space::Ycck => {
                 let t = YccTables::new();
                 let clamp = |v: i32| v.clamp(0, 255) as u8;
-                for i in 0..n {
-                    let (y, cb, cr) = (up[0][i] as i32, up[1][i] as usize, up[2][i] as usize);
+                for (i, ((&y, &cb), &cr)) in up[0][..n].iter().zip(&up[1][..n]).zip(&up[2][..n]).enumerate() {
+                    let (y, cb, cr) = (y as i32, cb as usize, cr as usize);
                     let r = y + t.cr_r[cr];
                     let g = y + ((t.cb_g[cb] + t.cr_g[cr]) >> 16) as i32;
                     let b = y + t.cb_b[cb];
