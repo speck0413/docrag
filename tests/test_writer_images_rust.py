@@ -78,8 +78,7 @@ def figures(tree: dict) -> list[str]:
     return [k for k in tree if k.endswith(".png") and "_assets/" in k]
 
 
-def test_every_image_kind_is_imported_byte_for_byte(setup, pytestconfig):
-    setup_config = pytestconfig
+def test_every_image_kind_is_imported_byte_for_byte(setup):
     tmp_path, env = setup
     images = kinds()
     links = "\n".join(f"![{name}](img/{name})" for name in images)
@@ -89,20 +88,6 @@ def test_every_image_kind_is_imported_byte_for_byte(setup, pytestconfig):
     assert r.returncode == 0, r.stderr
     row, = json.loads(r.stdout)["results"]
     assert "warnings" not in row, row
-    if os.name == "nt":  # TEMPORARY: dump Pillow's figure of the large JPEG for offline comparison
-        import base64
-
-        from _pytest.faulthandler import fault_handler_stderr_fd_key
-        fd = setup_config.stash.get(fault_handler_stderr_fd_key, None)
-        names = list(images)
-        fig = f"fig_{names.index('jpeg_large.jpg') + 1:03d}.png"
-        data = next((tmp_path / "py").rglob(fig)).read_bytes()
-        text = base64.b64encode(data).decode()
-        with os.fdopen(os.dup(fd), "w") as out:
-            out.write("\nDUMPSTART\n")
-            for i in range(0, len(text), 4000):
-                out.write("DUMP " + text[i:i + 4000] + "\n")
-            out.write("DUMPEND\n")
     tree = same_stores(tmp_path)
     assert len(figures(tree)) == len(images)
     text = next(v[0] for k, v in tree.items() if k.endswith("guide.md.zst"))
