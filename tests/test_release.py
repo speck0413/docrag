@@ -147,8 +147,8 @@ def test_bundle_gates_and_fixture():
     import pypdfium2
 
     jobs = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]
-    assert set(jobs["bundle"]["needs"]) == {"tests", "production-pdf"}
-    assert jobs["release"]["needs"] == "bundle"
+    assert set(jobs["bundle"]["needs"]) == {"tests", "production-pdf", "docmill", "docling-models"}
+    assert jobs["release"]["needs"] == ["bundle", "docling-models"]
     assert "if" not in jobs["release"]  # every run checks the checksums and notes; only a tag publishes
     checks, publish = [step for step in jobs["release"]["steps"] if "name" in step]
     assert "sha256sum -c SHA256SUMS" in checks["run"] and "if" not in checks
@@ -391,3 +391,92 @@ def test_pdfium_notices(tmp_path):
     assert sections[::2] == [f"pdfium (pypdfium2 5.15.2) / {n}" for n in (
         "BUILD_LICENSES/pbin_and_sbuild/brotli.txt", "BUILD_LICENSES/pdfium.txt", "LICENSES/BSD-3-Clause.txt")]
     assert sections[3] == "text of BUILD_LICENSES/pdfium.txt"
+
+
+def test_glibc_and_windows_bundles_carry_the_pinned_docmill():
+    """docmill, built from one pinned commit with docling-parse, ships in the glibc and Windows no-python bundles
+    with docling-parse's resources, docmill's notices and the models' pins; the models are exported in CI, checked
+    against those pins, converted with in a smoke test, and published beside the bundles in SHA256SUMS."""
+    import re
+
+    workflow = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())
+    jobs = workflow["jobs"]
+    assert re.fullmatch(r"[0-9a-f]{40}", workflow["env"]["DOCMILL_COMMIT"])
+    for job in ("docmill", "docling-models"):
+        checkout, = [s for s in jobs[job]["steps"] if s.get("with", {}).get("repository") == "speck0413/docmill"]
+        assert checkout["with"]["ref"] == "${{ env.DOCMILL_COMMIT }}"
+
+    def run(job):
+        return "\n".join(s.get("run", "") for s in jobs[job]["steps"])
+
+    assert "--features docmill/docling" in run("docmill") and "--locked" in run("docmill")
+    assert "bundle_notices.py --docmill" in run("docmill")
+    models = run("docling-models")
+    assert models.index("export-docling-models.sh") < models.index('sha256sum -c "$GITHUB_WORKSPACE/docling-models.sums"')
+    assert {"docmill", "docling-models"} <= set(jobs["bundle"]["needs"])
+    targets = jobs["bundle"]["strategy"]["matrix"]["include"]
+    assert {t["platform"]: t.get("docmill") for t in targets} == {
+        "windows-x86_64": "docmill.exe", "linux-x86_64": None, "linux-x86_64-glibc": "docmill"}
+    steps = {s.get("name", ""): s.get("run", "") for s in jobs["bundle"]["steps"]}
+    assemble = steps["Assemble one folder with everything"]
+    assert 'docmill-build/DOCMILL_NOTICES.txt docling-models.sums "$d-no-python/"' in assemble
+    assert 'cp -r docmill-build/docling-parse-resources "$d-no-python/"' in assemble
+    smoke = steps["Convert a PDF with each extracted bundle's docmill and the release's models"]
+    assert "sha256sum -c --quiet ../docling-models.sums" in smoke and "tests/fixtures/stations.pdf" in smoke
+    install = next(r for n, r in steps.items() if n.startswith("Install a server with install.sh --no-python"))
+    assert "DOCRAG_DOCLING_MODELS_URL=file://" in install and "stations.pdf" in install
+    # The release publishes the bundles and the models, not the docmill builds the bundles took docmill from.
+    release = jobs["release"]
+    assert "docling-models" in release["needs"]
+    downloads = [s["with"] for s in release["steps"] if s.get("uses", "").startswith("actions/download-artifact@")]
+    assert {d.get("pattern") or d.get("name") for d in downloads} == {"linux-*", "windows-*", "docling-models"}
+    # install.sh downloads the models of the version it installs, from the same release, which sums them.
+    assert "releases/download/v$version/docrag-$version-docling-models.tar.gz" in (REPO / "install.sh").read_text()
+    assert 'tar -czf "dist/docrag-$ver-docling-models.tar.gz"' in models and "*.tar.gz" in run("release")
+
+
+def test_docmill_notices(tmp_path, monkeypatch):
+    """docmill's notices: its crates (workspace crates skipped, an MPL crate without its file gets the MPL text
+    another crate ships), docling-parse and every native library it links in, and zlib where it is static."""
+    import runpy
+
+    notices = runpy.run_path(str(REPO / "scripts/bundle_notices.py"))
+    build = tmp_path / "dp"
+    for title, rel in notices["DOCLING_PARSE_LICENSES"]:
+        (build / rel).parent.mkdir(parents=True, exist_ok=True)
+        (build / rel).write_text(f"license of {rel}")
+    zlib = tmp_path / "copyright"
+    zlib.write_text("zlib license")
+    sections = notices["docling_parse_notices"](build, zlib)
+    text = "\n".join(sections)
+    for name in ("docling-parse (MIT)", "qpdf", "libjpeg-turbo", "OpenJPEG", "Little CMS", "FreeType", "Blend2D",
+                 "AsmJit", "loguru", "nlohmann/json", "utf8", "pdfium_jbig2", "zlib license"):
+        assert name in text
+    assert "zlib" not in "\n".join(notices["docling_parse_notices"](build))
+
+    packages = []
+    tree = []
+    for name, lic, body in (("docmill-cli", "MIT", None), ("apache", "Apache-2.0", "Apache License END OF TERMS AND CONDITIONS"),
+                            ("cssparser", "MPL-2.0", "Mozilla Public License Version 2.0 text"),
+                            ("selectors", "MPL-2.0", None)):
+        root = tmp_path / "crates" / name
+        root.mkdir(parents=True)
+        if body:
+            (root / "LICENSE").write_text(body)
+        packages.append({"name": name, "version": "1", "manifest_path": str(root / "Cargo.toml"),
+                         "source": None if name == "docmill-cli" else "registry+https://github.com/rust-lang/crates.io-index"})
+        tree.append(f"{name} v1|{lic}")
+    calls = []
+
+    def fake(cmd, **kw):
+        calls.append((cmd, kw.get("cwd")))
+        return "\n".join(tree) if cmd[1] == "tree" else json.dumps({"packages": packages})
+
+    monkeypatch.setattr(subprocess, "check_output", fake)
+    out = notices["collect"]("x86_64-unknown-linux-gnu", ["-p", "docmill-cli", "--features", "docmill/docling"],
+                             cwd=tmp_path / "src", title="docmill")
+    assert "docmill-cli v1" not in out and "=== selectors v1 (MPL-2.0) ===" in out
+    assert out.rstrip().endswith("Mozilla Public License Version 2.0 text")
+    # cargo metadata takes the features but not the package; both run in docmill's source.
+    assert "-p" in calls[0][0] and "-p" not in calls[1][0] and "--features" in calls[1][0]
+    assert {cwd for _, cwd in calls} == {tmp_path / "src"}
