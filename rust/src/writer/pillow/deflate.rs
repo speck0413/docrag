@@ -27,45 +27,63 @@ pub const Z_DEFAULT_STRATEGY: i32 = 0;
 pub const Z_FILTERED: i32 = 1;
 
 /// A zlib stream (window bits 15) of `chunks`, each handed to `deflate` in its own call as Pillow feeds rows, then
-/// finished.
-pub fn compress<'a>(zlib: Zlib, level: i32, mem_level: i32, strategy: i32, chunks: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+/// finished. Output goes to one buffer of `out_size` bytes that is emptied only when full, as Pillow's encoder does:
+/// zlib-ng's medium level drops its look-ahead match when the buffer fills during a block flush, so where the buffer
+/// fills changes the stream.
+pub fn compress<'a>(zlib: Zlib, level: i32, mem_level: i32, strategy: i32, out_size: usize,
+                    chunks: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut out = Out { stream: Vec::new(), buf: vec![0u8; out_size], pos: 0 };
     match zlib {
-        Zlib::Classic => classic(level, mem_level, strategy, chunks),
-        Zlib::Ng => ng(level, mem_level, strategy, chunks),
+        Zlib::Classic => classic(level, mem_level, strategy, chunks, &mut out),
+        Zlib::Ng => ng(level, mem_level, strategy, chunks, &mut out),
+    }
+    out.stream
+}
+
+/// The output buffer and the stream written so far.
+struct Out {
+    stream: Vec<u8>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl Out {
+    /// Counts `produced` bytes written at `pos`, and empties the buffer when it is full or `done`.
+    fn wrote(&mut self, produced: usize, done: bool) {
+        self.pos += produced;
+        if self.pos == self.buf.len() || done {
+            self.stream.extend_from_slice(&self.buf[..self.pos]);
+            self.pos = 0;
+        }
     }
 }
 
-fn ng<'a>(level: i32, mem_level: i32, strategy: i32, chunks: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+fn ng<'a>(level: i32, mem_level: i32, strategy: i32, chunks: impl Iterator<Item = &'a [u8]>, out: &mut Out) {
     use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Method, Status, Strategy};
     let strategy = if strategy == Z_FILTERED { Strategy::Filtered } else { Strategy::Default };
     let mut d = Deflate::new_with_config(DeflateConfig { level, method: Method::Deflated, window_bits: 15, mem_level, strategy });
-    let mut out = Vec::new();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut run = |d: &mut Deflate, mut input: &[u8], flush: DeflateFlush, out: &mut Vec<u8>| loop {
+    let run = |d: &mut Deflate, mut input: &[u8], flush: DeflateFlush, out: &mut Out| loop {
         let (before_in, before_out) = (d.total_in(), d.total_out());
-        let status = d.compress(input, &mut buf, flush).expect("valid deflate parameters");
+        let status = d.compress(input, &mut out.buf[out.pos..], flush).expect("valid deflate parameters");
         input = &input[(d.total_in() - before_in) as usize..];
-        let produced = (d.total_out() - before_out) as usize;
-        out.extend_from_slice(&buf[..produced]);
+        let end = status == Status::StreamEnd;
+        out.wrote((d.total_out() - before_out) as usize, end);
         match flush {
-            DeflateFlush::Finish if status == Status::StreamEnd => return,
+            DeflateFlush::Finish if end => return,
             DeflateFlush::Finish => {}
-            _ if input.is_empty() && produced < buf.len() => return,
+            _ if input.is_empty() => return,
             _ => {}
         }
     };
     for chunk in chunks {
-        run(&mut d, chunk, DeflateFlush::NoFlush, &mut out);
+        run(&mut d, chunk, DeflateFlush::NoFlush, out);
     }
-    run(&mut d, &[], DeflateFlush::Finish, &mut out);
-    out
+    run(&mut d, &[], DeflateFlush::Finish, out);
 }
 
-fn classic<'a>(level: i32, mem_level: i32, strategy: i32, chunks: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+fn classic<'a>(level: i32, mem_level: i32, strategy: i32, chunks: impl Iterator<Item = &'a [u8]>, out: &mut Out) {
     use libz_sys::{deflate, deflateEnd, deflateInit2_, z_stream, zlibVersion, Z_DEFLATED, Z_FINISH, Z_NO_FLUSH, Z_OK,
                    Z_STREAM_END};
-    let mut out = Vec::new();
-    let mut buf = vec![0u8; 1 << 16];
     let mut stream = MaybeUninit::<z_stream>::zeroed();
     let z = stream.as_mut_ptr();
     // SAFETY: a zeroed stream (null allocators select zlib's own) is what deflateInit2_ expects; every pointer handed
@@ -74,31 +92,31 @@ fn classic<'a>(level: i32, mem_level: i32, strategy: i32, chunks: impl Iterator<
         let rc = deflateInit2_(z, level, Z_DEFLATED, 15, mem_level, strategy, zlibVersion(),
                                std::mem::size_of::<z_stream>() as i32);
         assert_eq!(rc, Z_OK, "valid deflate parameters");
-        let mut run = |input: &[u8], flush: i32, out: &mut Vec<u8>| {
+        let run = |input: &[u8], flush: i32, out: &mut Out| {
             (*z).next_in = input.as_ptr() as *mut u8;
             (*z).avail_in = input.len() as u32;
             loop {
-                (*z).next_out = buf.as_mut_ptr();
-                (*z).avail_out = buf.len() as u32;
+                let room = out.buf.len() - out.pos;
+                (*z).next_out = out.buf[out.pos..].as_mut_ptr();
+                (*z).avail_out = room as u32;
                 let rc = deflate(z, flush);
-                let produced = buf.len() - (*z).avail_out as usize;
-                out.extend_from_slice(&buf[..produced]);
+                let end = rc == Z_STREAM_END;
+                out.wrote(room - (*z).avail_out as usize, end);
                 if flush == Z_FINISH {
-                    if rc == Z_STREAM_END {
+                    if end {
                         return;
                     }
-                } else if (*z).avail_in == 0 && produced < buf.len() {
+                } else if (*z).avail_in == 0 {
                     return;
                 }
             }
         };
         for chunk in chunks {
-            run(chunk, Z_NO_FLUSH, &mut out);
+            run(chunk, Z_NO_FLUSH, out);
         }
-        run(&[], Z_FINISH, &mut out);
+        run(&[], Z_FINISH, out);
         deflateEnd(z);
     }
-    out
 }
 
 /// zlib's `inflate` (a zlib stream, window bits 15), called as Pillow's ZipDecode.c calls it, on the zlib Pillow's

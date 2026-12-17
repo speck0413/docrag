@@ -18,12 +18,14 @@ pub fn encode(image: &Rgba) -> Vec<u8> {
     if let Some(icc) = image.icc.as_ref().filter(|p| !p.is_empty()) {
         // zlib.compress(icc): CPython's zlib, level 6, memory level 8, default strategy.
         let mut data = b"ICC Profile\0\0".to_vec();
-        data.extend(deflate::compress(Zlib::Classic, 6, 8, deflate::Z_DEFAULT_STRATEGY, std::iter::once(&icc[..])));
+        data.extend(deflate::compress(Zlib::Classic, 6, 8, deflate::Z_DEFAULT_STRATEGY, 1 << 16, std::iter::once(&icc[..])));
         chunk(&mut out, b"iCCP", &data);
     }
     let rows = filter_rows(&image.pixels, w, h);
-    let stream = deflate::compress(Zlib::pillow(), 6, 9, deflate::Z_FILTERED, rows.chunks(4 * w + 1));
-    for piece in stream.chunks(65536.max(4 * w)) {
+    // Pillow's buffer: ImageFile.MAXBLOCK, or four bytes a pixel of one row when that is more.
+    let size = 65536.max(4 * w);
+    let stream = deflate::compress(Zlib::pillow(), 6, 9, deflate::Z_FILTERED, size, rows.chunks(4 * w + 1));
+    for piece in stream.chunks(size) {
         chunk(&mut out, b"IDAT", piece);
     }
     chunk(&mut out, b"IEND", b"");
