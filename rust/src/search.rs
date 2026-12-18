@@ -1,9 +1,9 @@
-//! Semantic search over the index `docrag-ingest` builds (on only with `search = true` in docrag.toml).
+//! Semantic search over the index the writer builds (`indexer.rs`; on only with `search = true` in docrag.toml).
 //! One index per manifest folder, in `<folder>/.docrag-index/`:
 //!   meta.json    {"format", "dim", "model", "signature"}
 //!   chunks.tsv   md_path, start, end (1-based line range)
 //!   vectors.f32  little-endian f32, one L2-normalised row per chunk
-//! Queries are embedded here with the same model files the Python side used for the documents.
+//! Queries are embedded here with the same model files the indexer uses for the documents.
 
 use crate::filters::Filters;
 use crate::manifest;

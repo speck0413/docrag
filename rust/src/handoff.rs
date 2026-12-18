@@ -550,3 +550,30 @@ fn folder_limits_apply_before_packing() {
     assert!(result.unwrap_err().contains("max_unpacked_gb (1)"));
     assert!(!dest.exists());
 }
+
+#[test]
+fn malformed_writer_results_are_refused() {
+    // The child `docrag add` always prints rows this accepts; anything else is refused, never half-read.
+    let row = serde_json::json!({"status": "ingested", "path": "docs/v/t/v1/a.md", "raw_sha256": "ab"});
+    let skipped = serde_json::json!({"status": "skipped", "warnings": ["Skipped a link."]});
+    match results(serde_json::json!({"results": [row.clone(), skipped]})) {
+        Outcome::Done(rows) => assert_eq!(rows.len(), 2),
+        _ => panic!("refused valid rows"),
+    }
+    for bad in [
+        serde_json::json!({}),
+        serde_json::json!({"results": {}}),
+        serde_json::json!({"results": [{"status": "ingested", "path": "a.md"}]}),
+        serde_json::json!({"results": [{"status": "skipped", "warnings": []}]}),
+        serde_json::json!({"results": [{"status": "skipped", "warnings": [1]}]}),
+        serde_json::json!({"results": [row, {"status": "unknown", "path": "b.md", "raw_sha256": "cd"}]}),
+    ] {
+        match results(bad.clone()) {
+            Outcome::Failed(message, rows) => {
+                assert_eq!(message, "Invalid ingest results. Check the writer version and verify with docrag stat.");
+                assert!(rows.is_empty() && partial(bad).is_empty());
+            }
+            _ => panic!("accepted {bad}"),
+        }
+    }
+}

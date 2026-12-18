@@ -1,6 +1,6 @@
 //! Archive unpacking for the writer: `.zip`, `.tar.gz`/`.tgz` and `.tar.zst`/`.tzst`.
 //!
-//! A port of docrag-ingest's `cli._unpack` (with `_members`, `_check_limits` and `_check_inodes`): the same limits,
+//! A port of docrag 0.4's `cli._unpack` (with `_members`, `_check_limits` and `_check_inodes`): the same limits,
 //! checks, member names, member order and messages. The ZIP and TAR readers follow CPython's `zipfile` and
 //! `tarfile` (3.13), so an archive that Python accepts unpacks to the same files here, and one it refuses is
 //! refused here with the same sentence. Corrupt archives give "Cannot unpack archive. Check the archive and retry."
@@ -23,7 +23,7 @@ pub const MAX_MEMBERS: u64 = 1_000_000;
 /// Default `max_unpacked_gb`.
 pub const MAX_GB: u64 = 64;
 const MAX_RATIO: u128 = 1000;
-/// Figures that Markdown members may link to; unpacked beside them but not returned (store.py IMAGE_EXTS).
+/// Figures that Markdown members may link to; unpacked beside them but not returned (0.4's store.py IMAGE_EXTS).
 pub(super) const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 const ARCHIVE_ERROR: &str = "Cannot unpack archive. Check the archive and retry.";
 
@@ -126,7 +126,7 @@ pub fn unpack(
     Ok(out)
 }
 
-/// Free space the tests choose, so the space checks can be compared with docrag-ingest's.
+/// Free space the tests choose, so the space checks can be compared with docrag 0.4's.
 struct Assumed {
     bytes: Option<u64>,
     inodes: Option<i64>,
@@ -163,7 +163,7 @@ pub fn run_cli(
 // ---------------------------------------------------------------------------------------------------------------
 // Errors
 
-/// The three kinds of failure docrag-ingest reports differently.
+/// The three kinds of failure docrag 0.4 reported differently.
 #[derive(Debug)]
 enum Fail {
     /// A plain sentence (Python's ValueError).
@@ -178,7 +178,7 @@ impl fmt::Display for Fail {
         match self {
             Fail::Value(s) => f.write_str(s),
             Fail::Archive(s) => write!(f, "{ARCHIVE_ERROR} {s}"),
-            // docrag-ingest's messages for these (its OSError carries the file name; io::Error does not).
+            // docrag 0.4's messages for these (its OSError carries the file name; io::Error does not).
             Fail::Io(e) => match e.kind() {
                 io::ErrorKind::PermissionDenied => f.write_str(
                     "Writers need write access to md/, raw/ and archive/. Check permissions for the requested path and retry.",
@@ -255,9 +255,14 @@ fn py_ascii(bytes: &[u8]) -> String {
             }
         }
     }
+    py_ascii_chars(&chars)
+}
+
+/// Python's `ascii()` of a string given as code points (a lone surrogate among them, as Python strings may hold).
+pub fn py_ascii_chars(chars: &[u32]) -> String {
     let quote = if chars.contains(&('\'' as u32)) && !chars.contains(&('"' as u32)) { '"' } else { '\'' };
     let mut out = String::from(quote);
-    for c in chars {
+    for &c in chars {
         match c {
             0x5c => out.push_str("\\\\"),
             0x09 => out.push_str("\\t"),
@@ -811,7 +816,7 @@ impl<R: BufRead> Read for Gzip<R> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// zstd (docrag-ingest's _ZstdReader: one or more complete frames)
+// zstd (docrag 0.4's _ZstdReader: one or more complete frames)
 
 struct Zstd<R: BufRead> {
     inner: R,
@@ -859,7 +864,7 @@ impl<R: BufRead> Read for Zstd<R> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// TAR (CPython tarfile in stream mode, with docrag-ingest's strict headers and end-marker checks)
+// TAR (CPython tarfile in stream mode, with docrag 0.4's strict headers and end-marker checks)
 
 const BLOCK: u64 = 512;
 const REGTYPE: u8 = b'0';
@@ -910,9 +915,9 @@ impl From<io::Error> for HeaderErr {
     }
 }
 
-/// The largest GNU long-name or PAX header, and the most global PAX data kept (`_MAX_TAR_METADATA` in cli.py).
+/// The largest GNU long-name or PAX header, and the most global PAX data kept (`_MAX_TAR_METADATA` in 0.4's cli.py).
 const MAX_TAR_METADATA: i128 = 1 << 20;
-/// The most long-name and PAX headers before one member (`_MAX_TAR_CHAIN` in cli.py).
+/// The most long-name and PAX headers before one member (`_MAX_TAR_CHAIN` in 0.4's cli.py).
 const MAX_TAR_CHAIN: usize = 32;
 
 /// A long-name or PAX header read, waiting for the member it applies to.
@@ -1084,7 +1089,7 @@ impl Tar {
     /// Python recurses from each such header into the next one; this reads the chain in a loop, then applies the
     /// headers innermost first, as the recursion unwinds. An error past the first header of a chain is a
     /// ReadError, as Python's SubsequentHeaderError becomes one. Each header is at most `MAX_TAR_METADATA` bytes
-    /// and a chain at most `MAX_TAR_CHAIN` long, checked before anything is buffered (docrag-ingest does the same).
+    /// and a chain at most `MAX_TAR_CHAIN` long, checked before anything is buffered (as docrag 0.4 did).
     fn read_header(&mut self, dircheck: bool) -> Result<Member, HeaderErr> {
         let subsequent = |depth: usize, e: HeaderErr| match e {
             HeaderErr::Eof if depth > 0 => HeaderErr::Fail(read_error("end of file header")),

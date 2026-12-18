@@ -1,6 +1,6 @@
-//! What pydantic checks when docling-core reads DoclingDocument JSON (`DoclingDocument.model_validate`, which the
-//! Python writer runs on docmill's output), so the Rust writer refuses the documents Python refuses and reads the
-//! values Python reads.
+//! What pydantic checks when docling-core reads DoclingDocument JSON (`DoclingDocument.model_validate`, which
+//! docrag 0.4's Python writer ran on docmill's output), so the writer refuses the documents 0.4 refused and reads
+//! the values 0.4 read.
 //!
 //! The structure comes from docling-core's own JSON schema, in `docling_core.json` (written by
 //! `scripts/docling_core_schema.py`; `tests/test_export_rust.py` fails while it is out of date): every item type's

@@ -1,8 +1,8 @@
 //! `ingest._figure_text`: the words a PDF prints inside each figure (pin numbers, part values, axis labels), read
-//! from the PDF's text layer with pdfium, as the Python writer reads them with pypdfium2.
+//! from the PDF's text layer with pdfium, as docrag 0.4's Python writer read them with pypdfium2.
 //!
 //! Output is byte-identical to Python's because it is the same pdfium build, called the same way: the library is
-//! the one inside the pypdfium2 wheel the Python writer pins (`uv.lock`), loaded at run time from beside the
+//! the one inside the pypdfium2 wheel docrag 0.4 pinned (and the test harness pins), loaded at run time from beside the
 //! `docrag` program (`libpdfium.so`, `pdfium.dll`, `libpdfium.dylib`) or from `DOCRAG_PDFIUM`. The static MUSL build
 //! cannot load a shared library, so there the reading always fails and a PDF that keeps a figure is refused.
 

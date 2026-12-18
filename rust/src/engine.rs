@@ -29,10 +29,10 @@ pub struct Config {
     pub mode: String,
     #[serde(default)]
     pub server_url: String,
-    /// Offer `ingest` (standalone: runs `docrag-ingest` here; server: accept uploads).
+    /// Offer `ingest` (standalone: runs `docrag add` here; server: accept uploads).
     #[serde(default)]
     pub allow_upload: bool,
-    /// Semantic search over the index `docrag-ingest` builds. Off unless set.
+    /// Semantic search over the index the writer builds. Off unless set.
     #[serde(default)]
     pub search: bool,
     /// Largest file `docrag ingest` uploads, and the server accepts, in MB (default 1024 = 1 GB).
@@ -58,7 +58,7 @@ pub struct Config {
     pub config_path: Option<PathBuf>,
 }
 
-/// Keys of docrag 0.4 that chose the Python writer, its converter, exporter and indexer. docrag now converts with
+/// Keys of docrag 0.4 that chose its Python writer, its converter, exporter and indexer. docrag now converts with
 /// docmill and writes and indexes the store itself, so a configuration that still names one is refused.
 const REMOVED_KEYS: [&str; 5] = ["writer", "ingest_command", "converter", "exporter", "indexer"];
 

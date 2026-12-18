@@ -8,7 +8,6 @@ use super::lock::{Lock, WRITER_WAIT};
 use super::rows::{is_hex, load_all_manifests};
 use super::{Error, Result, Roots};
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -26,7 +25,11 @@ impl Check<'_> {
     fn run(&self) -> Result<(Vec<&'static str>, Vec<u8>)> {
         let mut values: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
         for ((role, _), marker) in self.roots.iter().zip(&self.markers) {
-            match fs::read(marker) {
+            #[cfg(test)]
+            let read = if tests::misread(role) { Err(io::ErrorKind::NotFound.into()) } else { wfs::os::read(marker) };
+            #[cfg(not(test))]
+            let read = wfs::os::read(marker);
+            match read {
                 Ok(v) => {
                     values.insert(role, v);
                 }
@@ -42,7 +45,7 @@ impl Check<'_> {
                 return Err(Error::Invalid("Store ownership mismatch. Restore the expected storage mount and retry.".into()));
             }
         }
-        let claim = match fs::read(&self.journal) {
+        let claim = match wfs::os::read(&self.journal) {
             Ok(v) => Some(v),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 wfs::confirmed_missing(&self.journal, e)?;
@@ -155,7 +158,7 @@ pub fn ownership(roots: &Roots, claim: bool) -> Result<()> {
         let marker = &check.markers[ROLES.iter().position(|r| *r == role).unwrap()];
         wfs::atomic_write(marker, Data::Bytes(&[role.as_bytes(), b" ", &owner].concat()), "")?;
     }
-    match fs::remove_file(&check.journal) {
+    match wfs::os::remove_file(&check.journal) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
@@ -173,6 +176,41 @@ fn ordered(pairs: &[(&str, &str)]) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::fs;
+
+    thread_local! {
+        /// How many more reads of md's marker report "not found" while its folder lists it (a share's misread).
+        static MISREADS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub fn misread(role: &str) -> bool {
+        role == "md" && MISREADS.with(|left| left.get() > 0 && { left.set(left.get() - 1); true })
+    }
+
+    #[test]
+    fn a_misread_marker_is_checked_again_then_under_the_owner_lock() {
+        // docrag 0.4's test_ownership_preflight_rechecks_a_misread_marker_under_the_lock: the unlocked check can
+        // see a marker listed but not yet readable while another writer claims the store. One misread is settled
+        // by the second look, two by the look under raw's owner lock; three fail, naming the marker.
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = store(tmp.path());
+        ownership(&roots, true).unwrap();
+        for misreads in [1, 2] {
+            MISREADS.with(|left| left.set(misreads));
+            ownership(&roots, false).unwrap();
+            assert_eq!(MISREADS.with(Cell::get), 0);
+        }
+        MISREADS.with(|left| left.set(3));
+        let err = ownership(&roots, false).unwrap_err().to_string();
+        let marker = roots.md.join(".docrag-owner");
+        assert_eq!(err, format!("[Errno 5] {} was reported missing but is listed. Check the storage and retry", marker.shown()));
+        // Without raw's owner lock (no writer has claimed this store yet) there is no third look.
+        fs::remove_file(roots.raw.join(".owner.lock")).unwrap();
+        MISREADS.with(|left| left.set(2));
+        assert!(ownership(&roots, false).is_err());
+        MISREADS.with(|left| left.set(0));
+    }
 
     fn store(t: &Path) -> Roots {
         for r in ["md", "raw", "archive"] {

@@ -1,5 +1,5 @@
 //! `Image.open(path, formats=["PNG", "JPEG", "GIF", "BMP", "WEBP"]).convert("RGBA").save(dest)` as Pillow 13 does
-//! it, for images imported with Markdown (ingest.py `_linked_images`): the same decoders' pixels, the same RGBA
+//! it, for images imported with Markdown (0.4's ingest.py `_linked_images`): the same decoders' pixels, the same RGBA
 //! conversion, and the same PNG bytes (Pillow's row filters, its zlib settings, its chunks). Each reader follows
 //! the Pillow plugin it is named after; `jpeg.rs` follows libjpeg-turbo, which Pillow's JPEG reader drives.
 

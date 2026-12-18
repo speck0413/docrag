@@ -25,7 +25,7 @@ fn only_leftovers(role: &str, root: &Path, held: bool) -> Result<bool> {
         let (text, skipped) = super::lock::read_text(path)?;
         Ok(if skipped { &held_text } else { &lock_text }.is_match(&text))
     };
-    for entry in fs::read_dir(root)? {
+    for entry in wfs::os::read_dir(root)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let plain = path.is_file() && !is_symlink(&path);
@@ -35,7 +35,7 @@ fn only_leftovers(role: &str, root: &Path, held: bool) -> Result<bool> {
             // The md lock this init holds is its own (and Windows refuses to read its locked byte).
             plain && ((held && role == "md") || lock_ok(&path)?)
         } else if role == "md" && name == ".docrag-format" {
-            plain && fs::read(&path)? == FORMAT
+            plain && wfs::os::read(&path)? == FORMAT
         } else if role == "md" && name == ".claim.json" {
             plain
         } else {
@@ -82,12 +82,12 @@ pub fn init_store(md: &Path, raw: &Path, archive: &Path) -> Result<PathBuf> {
     }
     refuse_foreign(&given, false)?;
     for (_, root) in given {
-        match fs::create_dir(root) {
+        match wfs::os::create_dir(root) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
             _ => {}
         }
     }
-    fs::metadata(md)?; // md is resolved strictly: it exists now
+    wfs::os::metadata(md)?; // md is resolved strictly: it exists now
     let roots = Roots::resolve(md, raw, archive)?;
     validate_roots(&roots)?;
     let _lock = Lock::writer(&roots.md)?;
@@ -100,16 +100,18 @@ pub fn init_store(md: &Path, raw: &Path, archive: &Path) -> Result<PathBuf> {
     Ok(roots.md)
 }
 
-/// Python's message for a failed writer command (`docrag-ingest` `main`; an operating system error does not name
-/// its file here, so Python's fallbacks apply).
+/// The message for a failed writer command, as docrag 0.4's writer worded it: an operating system error names its
+/// file, else 0.4's fallbacks apply.
 pub fn message(e: &Error) -> String {
     match e {
-        Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
-            "Writers need write access to md/, raw/ and archive/. Check permissions for the requested path and retry.".into()
-        }
-        Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => {
-            "The disk holding the store is full. Free space and retry.".into()
-        }
+        Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => format!(
+            "Writers need write access to md/, raw/ and archive/. Check permissions for {} and retry.",
+            wfs::filename(io).map_or_else(|| "the requested path".into(), |p| p.shown())
+        ),
+        Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => format!(
+            "The disk holding {} is full. Free space and retry.",
+            wfs::filename(io).map_or_else(|| "the store".into(), |p| p.shown())
+        ),
         Error::Io(io) => super::fs::py_os_error(io, None),
         other => other.to_string(),
     }

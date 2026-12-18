@@ -1,6 +1,5 @@
-//! Conversion for the Rust writer: run the operator's docmill binary (`ingest._docmill`), then write docrag's
-//! Markdown and figures with the Rust exporter (`crate::export`), as the Python writer does with
-//! `converter = "docmill"` and `exporter = "rust"`.
+//! Conversion for the writer: run docmill (as docrag 0.4's `ingest._docmill` did), then write docrag's Markdown
+//! and figures with the exporter (`crate::export`).
 
 use crate::writer::fs::Shown;
 use crate::export;
@@ -56,7 +55,7 @@ fn tail(from: &mut impl std::io::Read) -> Vec<u8> {
     kept.into()
 }
 
-/// Wait for docmill or `docrag-ingest index`, collecting the tail of its stderr. A termination signal to the writer
+/// Wait for docmill, collecting the tail of its stderr. A termination signal to the writer
 /// kills it (Python's `subprocess.run` does that when the writer unwinds) and reports `Interrupted`.
 pub(super) fn wait_unless_stopped(mut child: std::process::Child) -> std::io::Result<std::process::Output> {
     let mut stderr = child.stderr.take();

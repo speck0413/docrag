@@ -1,4 +1,124 @@
 {
+ "test_sharepoint_refuses_only_the_item_whose_name_is_not_unicode": [
+  {
+   "code": 1,
+   "output": "{\n  \"already_ingested\": 0,\n  \"conflicts\": [],\n  \"errors\": [\n    \"Cannot resolve the parent or identity of bad\\udcff.md (i1). Check Graph access and retry. The checkpoint was not advanced. The name 'bad\\\\udcff.md' is not valid UTF-8. Rename it and retry.\"\n  ],\n  \"ingested\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/board/v1.0/ok.md.zst\",\n      \"raw_path\": \"raw/docs/acme/board/v1.0-afbaee032580/ok.md\",\n      \"raw_sha256\": \"afbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+   "store": {
+    "archive": [
+     "dir",
+     509
+    ],
+    "archive/.docrag-owner": [
+     {
+      "text": "archive ID\n"
+     },
+     436
+    ],
+    "archive/.owner.lock": [
+     "lock owner",
+     436
+    ],
+    "md": [
+     "dir",
+     509
+    ],
+    "md/.docrag-format": [
+     {
+      "text": "0.4.0\n"
+     },
+     436
+    ],
+    "md/.docrag-owner": [
+     {
+      "text": "md ID\n"
+     },
+     436
+    ],
+    "md/.ingest.lock": [
+     "lock owner",
+     436
+    ],
+    "md/.publication": [
+     "varies",
+     436
+    ],
+    "md/.sharepoint_delta.lock": [
+     "lock owner",
+     436
+    ],
+    "md/.sharepoint_items.json": [
+     {
+      "text": "{\"docs\\tacme\\tboard\\tok.md\": [\"d\", \"i2\"]}"
+     },
+     436
+    ],
+    "md/docs": [
+     "dir",
+     509
+    ],
+    "md/docs/acme": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/board/v1.0/ok.md.zst\traw/docs/acme/board/v1.0-afbaee032580/ok.md\tafbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\tdocs\tacme\tboard\tv1.0\ttrue\t1.0\t\thttps://sp/ok.md\t1.0\ti2 1.0\ti2 1.0\tafbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\n"
+     },
+     436
+    ],
+    "md/docs/acme/board/v1.0/ok.md.zst": [
+     {
+      "base64": "KLUv/QRYSQAAIyBpMiAxLjAK1CCIpg=="
+     },
+     436
+    ],
+    "raw": [
+     "dir",
+     509
+    ],
+    "raw/.docrag-owner": [
+     {
+      "text": "raw ID\n"
+     },
+     436
+    ],
+    "raw/.owner.lock": [
+     "lock owner",
+     436
+    ],
+    "raw/docs": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580/ok.md": [
+     {
+      "text": "# i2 1.0\n"
+     },
+     292
+    ]
+   }
+  }
+ ],
  "test_syncs_match_the_python_writer": [
   {
    "outputs": [

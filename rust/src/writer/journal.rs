@@ -13,7 +13,6 @@ use super::rows::{doc_key, is_hex, tool_manifests, Manifests, Row};
 use super::{Error, Result, Roots};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -156,7 +155,7 @@ pub fn decode_marked(bytes: &[u8]) -> Result<Vec<(Plan, bool)>> {
 /// absent; an error for a damaged journal.
 pub fn read_marked(md: &Path) -> Result<Option<Vec<(Plan, bool)>>> {
     let pending = md.join(".pending.json");
-    match fs::read(&pending) {
+    match wfs::os::read(&pending) {
         Ok(bytes) => decode_marked(&bytes).map(Some),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // A transient miss must not let cleanup remove journalled stages.
@@ -223,7 +222,7 @@ pub fn check_plan_paths(roots: &Roots, plan: &Plan) -> Result<()> {
         }
         for (source, target) in [(&new, &assets), (&assets, &backup)] {
             if source.is_dir() {
-                for figure in fs::read_dir(source)? {
+                for figure in wfs::os::read_dir(source)? {
                     let figure = figure?.file_name().to_string_lossy().into_owned();
                     wfs::check_names(source, &figure)?;
                     wfs::check_names(target, &figure)?;
@@ -324,13 +323,13 @@ impl StageRegistration {
     pub fn register(stage: &str) -> Result<StageRegistration> {
         let Some(job) = std::env::var_os("DOCRAG_WRITER_TMP") else { return Ok(StageRegistration { file: None }) };
         let file = PathBuf::from(job).join("stage");
-        fs::write(&file, stage.as_bytes())?;
+        wfs::os::write(&file, stage.as_bytes())?;
         Ok(StageRegistration { file: Some(file) })
     }
 
     pub fn withdraw(&mut self) -> Result<()> {
         if let Some(file) = self.file.take() {
-            fs::remove_file(file)?;
+            wfs::os::remove_file(file)?;
         }
         Ok(())
     }
@@ -339,7 +338,7 @@ impl StageRegistration {
 impl Drop for StageRegistration {
     fn drop(&mut self) {
         if let Some(file) = self.file.take() {
-            let _ = fs::remove_file(file);
+            let _ = wfs::os::remove_file(file);
         }
     }
 }
@@ -347,6 +346,7 @@ impl Drop for StageRegistration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::writer::rows::test_row;
 
     fn decode(bytes: &[u8]) -> Result<Vec<Plan>> {

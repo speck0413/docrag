@@ -1,8 +1,8 @@
-//! Markdown that links images (ingest.py `_image_links`, `_prose_image_links`, `_multiline_alts` and
+//! Markdown that links images (0.4's ingest.py `_image_links`, `_prose_image_links`, `_multiline_alts` and
 //! `_linked_images`): which links are prose, CommonMark's way, which images are copied into the stage as
 //! `fig_NNN.png` (re-encoded as Pillow saves them, `pillow.rs`), how the Markdown is rewritten, the warnings, and the
 //! image digest the manifest records. A line-by-line port: the same scan finds the same links, so the stored
-//! Markdown, figures and warnings are byte-identical to the Python writer's.
+//! Markdown, figures and warnings are byte-identical to docrag 0.4's Python writer's.
 
 use super::{fs as wfs, plan, Error, Result};
 use crate::store;
@@ -25,7 +25,7 @@ macro_rules! ws_inline {
     };
 }
 
-/// ingest.py `_IMAGE`, in the `regex` crate's syntax: its possessive whitespace runs become plain ones (they match
+/// 0.4's `_IMAGE`, in the `regex` crate's syntax: its possessive whitespace runs become plain ones (they match
 /// the same text here), and a space run inside a destination, which Python requires to be followed by a character
 /// that is neither space nor `)`, is written together with that character.
 const IMAGE: &str = concat!(
@@ -635,7 +635,7 @@ pub struct Linked {
 /// Python `_linked_images(snapshot, src, root, warnings)`. `copies` is the private folder holding the snapshot.
 pub fn linked_images(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &Path) -> Result<Option<Linked>> {
     // Keep the ordinary Markdown path streaming for large generated manuals.
-    let mut file = fs::File::open(snapshot)?;
+    let mut file = wfs::os::open(snapshot)?;
     let mut buf = vec![0u8; 65536];
     let mut previous = 0u8;
     loop {
@@ -648,7 +648,7 @@ pub fn linked_images(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &
         }
         previous = buf[n - 1];
     }
-    let text = String::from_utf8_lossy(&fs::read(snapshot)?).into_owned();
+    let text = String::from_utf8_lossy(&wfs::os::read(snapshot)?).into_owned();
     let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let (links, prose_starts) = image_links(&text);
     let mut warnings = Vec::new();
@@ -762,7 +762,7 @@ impl Linked {
     /// `<stem>_assets/`, and the Markdown with those links pointing at the figures. Returns (Markdown, marker).
     pub fn convert(&self, stage: &Path, md_name: &str, src_name: &str) -> Result<(String, String)> {
         let folder = format!("{}_assets", plan::assets_stem(md_name));
-        fs::create_dir(stage.join(&folder))?;
+        wfs::os::create_dir(stage.join(&folder))?;
         for (_, path, name) in &self.images {
             super::pillow::convert_to_png(path, &stage.join(&folder).join(name)).map_err(|e| match e {
                 super::pillow::Failure::Os => Error::Invalid(format!(

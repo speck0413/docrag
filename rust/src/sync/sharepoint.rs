@@ -1,4 +1,4 @@
-//! SharePoint as an ingest source (port of `sharepoint.py`; runs only on the uploader machine).
+//! SharePoint as an ingest source (port of 0.4's `sharepoint.py`; runs only on the uploader machine).
 //!
 //! 8a  OneDrive-synced folder: ingest files that have been stable for N minutes; a new hash is a new version.
 //! 8b  Microsoft Graph pull: delegated device-code sign-in (Sites.Selected), version-history backfill, and a
@@ -8,7 +8,8 @@
 //! for the share itself) and the delta checkpoint is kept, so the next run retries everything after it.
 
 use crate::writer::fs::Shown;
-use super::graph::{graph_base, graph_download, graph_json};
+use super::graph::{graph_base, graph_download, graph_json, lone_surrogate};
+use crate::writer::unpack::py_ascii_chars;
 use super::{fold, locked, py_dumps, quote, IngestError, IngestFile, SyncOpts};
 use crate::writer::publish::{SyncBatch, BATCH_CHANGED};
 use crate::store::{self, Meta};
@@ -22,7 +23,7 @@ fn ext_ok(name: &str) -> bool {
     !base.starts_with("~$") && store::INGEST_EXTS.contains(&super::ext_lower(name).as_str())
 }
 
-/// `VER_IN_NAME_RX` of `sharepoint.py`: `v2.1` or `rev-B` after a start, `_`, `-` or a space, and before
+/// `VER_IN_NAME_RX` of 0.4's `sharepoint.py`: `v2.1` or `rev-B` after a start, `_`, `-` or a space, and before
 /// `_`, `-`, a space, `.` or the end.
 pub fn version_in_name(stem: &str) -> Option<String> {
     let chars: Vec<char> = stem.chars().collect();
@@ -297,7 +298,7 @@ fn push(out: &mut Value, key: &str, v: Value) {
 }
 
 fn finish(out: &mut Value, o: &SyncOpts, touched: &[Value]) -> Result<(), String> {
-    // A signal during the sync or its index refresh ends it without a report, as docrag-ingest's KeyboardInterrupt.
+    // A signal during the sync or its index refresh ends it without a report, as docrag 0.4's KeyboardInterrupt.
     if crate::writer::stop::stopping() {
         return Err(super::INTERRUPTED.into());
     }
@@ -593,6 +594,11 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                 let prefix = if prefix.is_empty() { prefix } else { prefix + "/" };
                 let path = item_path(&it, &drive, token, &mut parents)?;
                 rel = path.strip_prefix(&prefix).ok_or("Parent outside the selected folder.")?.to_string();
+            }
+            if rel.chars().any(|c| lone_surrogate(c).is_some()) {
+                // Python's check_utf8 in clean_rel_name: its ascii() shows the surrogate.
+                let chars: Vec<u32> = rel.chars().map(|c| lone_surrogate(c).unwrap_or(c as u32)).collect();
+                return Err(format!("The name {} is not valid UTF-8. Rename it and retry.", py_ascii_chars(&chars)));
             }
             let rel = store::clean_rel_name(&rel)?;
             let source = it["webUrl"].as_str().filter(|s| !s.is_empty()).unwrap_or(url).to_string();

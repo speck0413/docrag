@@ -1,5 +1,5 @@
 //! Read-only access to a local store: manifests, ls/stat/grep/read/find/sources.
-//! The store is written only by the Python `docrag-ingest` (format: docs/STORE_FORMAT.md).
+//! The store is written only by the writer (`writer/`, `docrag add`; format: docs/STORE_FORMAT.md).
 //!
 //! Layout:
 //!   raw/{category}/{vendor}/{tool}/{version}-{sha12}/{name}                original bytes, read-only
@@ -22,9 +22,9 @@ use walkdir::WalkDir;
 pub const CATEGORIES: [&str; 4] = ["docs", "src", "internal", "feedback"];
 /// Text files in the store that grep, read and stat work on (`.zst`-compressed or not).
 pub const TEXT_EXTS: [&str; 3] = ["md", "txt", "csv"];
-/// File types `docrag-ingest` accepts (used to pick files out of folders before handing them over).
+/// File types the writer accepts (used to pick files out of folders before handing them over).
 pub const INGEST_EXTS: [&str; 9] = ["pdf", "html", "htm", "docx", "pptx", "xlsx", "csv", "md", "txt"];
-/// Archives `docrag-ingest` unpacks like a folder (.zip, .tar.gz/.tgz, .tar.zst/.tzst).
+/// Archives the writer unpacks like a folder (.zip, .tar.gz/.tgz, .tar.zst/.tzst).
 pub const ARCHIVE_SUFFIXES: [&str; 5] = [".zip", ".tar.gz", ".tgz", ".tar.zst", ".tzst"];
 
 pub fn check_version(version: &str) -> Result<(), String> {
@@ -1072,7 +1072,7 @@ fn follow_construct(line: &str, mut pos: usize, mut state: Construct, code: &[bo
 }
 
 /// Text where `![` starts no image, within one line: an HTML comment (to its end or the line's) or an autolink.
-/// Same pattern as `_LITERAL_SPANS` in ingest.py.
+/// Same pattern as `_LITERAL_SPANS` in 0.4's ingest.py.
 /// Where a literal span can start, and the span itself anchored at that start (the writer's `_LITERAL_START` and
 /// `_LITERAL_SPANS`).
 fn literal_rx() -> &'static [Regex; 2] {
@@ -1139,13 +1139,13 @@ fn image_rx() -> &'static Regex {
     })
 }
 
-/// `sub/x.md.zst` -> `sub/x_assets/`: the folder holding a document's own generated figures (store.py `assets_stem`).
+/// `sub/x.md.zst` -> `sub/x_assets/`: the folder holding a document's own generated figures (0.4's `assets_stem`).
 fn own_assets(doc_path: &str) -> String {
     let plain = doc_path.strip_suffix(".zst").unwrap_or(doc_path);
     format!("{}_assets/", plain.strip_suffix(".md").unwrap_or(plain))
 }
 
-/// Which bytes of a Markdown document are code, by the writer's rules in ingest.py `_image_links`: fenced and
+/// Which bytes of a Markdown document are code, by the writer's rules in 0.4's ingest.py `_image_links`: fenced and
 /// indented code blocks, and inline code spans (which may run across lines). Links whose `!` is code are text.
 /// Leading columns, a tab counting to the next multiple of 4.
 fn indent(line: &str) -> usize {
@@ -1206,7 +1206,7 @@ pub fn code_mask(text: &str) -> Vec<bool> {
     let mut mask = vec![false; text.len()];
     // Left to right, as CommonMark: an opening run honours a backslash escape (an odd run of backslashes takes its
     // first backtick); the span closes at the next run of the same length, where escapes do not apply. Unmatched
-    // runs are literal text. Same rules as ingest.py `_image_links`.
+    // runs are literal text. Same rules as 0.4's ingest.py `_image_links`.
     let prose = |mask: &mut Vec<bool>, start: usize, end: usize| {
         let bytes = text.as_bytes();
         let raw: Vec<(usize, usize)> =

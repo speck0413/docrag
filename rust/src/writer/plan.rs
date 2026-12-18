@@ -1,10 +1,9 @@
-//! Where a document goes and what its manifest row says: the naming and staging rules of `store.py`
+//! Where a document goes and what its manifest row says: the naming and staging rules of 0.4's `store.py`
 //! (`md_name_for`, `markdown_names`, `source_name`, `version_folder`, `stage_markdown`), ported to Rust for the
-//! Rust writer. Manifest rows themselves are `rows.rs` (core). The rules are the contract in
+//! writer. Manifest rows themselves are `rows.rs` (core). The rules are the contract in
 //! docs/STORE_FORMAT.md; Python and Rust must agree byte for byte, which `tests/test_writer_publish_rust.py`
 //! checks.
 
-use crate::writer::fs::Shown;
 use super::rows::{self, Row as Meta};
 use super::{fs as wfs, Result as WResult};
 use crate::store;
@@ -288,19 +287,18 @@ fn split_char(piece: &[u8]) -> usize {
 
 /// `store.stage_markdown`: write the document (zstd level 3 with a checksum, or plain), streaming it in pieces of at
 /// most `PIECE` bytes, and collect its title, first ten headings and SHA-256. Invalid UTF-8 is replaced, as Python
-/// decodes it. Only a heading line is held whole, as Python holds it.
-pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, compress: bool) -> Result<Staged, String> {
-    let fail = |e: io::Error| format!("Cannot write {}: {e}", dest.shown());
-    let read_fail = |e: io::Error| format!("Cannot read {rel_name}: {e}");
-    let file = fs::File::create(dest).map_err(fail)?;
+/// decodes it. Only a heading line is held whole, as Python holds it. Errors are Python's: opening `dest` names
+/// it, a failed read or write names no file.
+pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, compress: bool) -> io::Result<Staged> {
+    let file = super::fs::os::create(dest)?;
     // Never flushed before the end: a flush would close a zstd block early, and Python's frame has none.
     enum Out {
         Zstd(zstd::stream::Encoder<'static, fs::File>),
         Plain(io::BufWriter<fs::File>),
     }
     let mut out = if compress {
-        let mut enc = zstd::stream::Encoder::new(file, 3).map_err(fail)?;
-        enc.include_checksum(true).map_err(fail)?;
+        let mut enc = zstd::stream::Encoder::new(file, 3)?;
+        enc.include_checksum(true)?;
         Out::Zstd(enc)
     } else {
         Out::Plain(io::BufWriter::new(file))
@@ -308,7 +306,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut heads: Vec<String> = Vec::new();
     let mut replaced = false;
-    let mut emit = |raw: &[u8], out: &mut Out| -> Result<String, String> {
+    let mut emit = |raw: &[u8], out: &mut Out| -> io::Result<String> {
         let text = match std::str::from_utf8(raw) {
             Ok(s) => s.to_owned(),
             Err(_) => {
@@ -321,7 +319,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
             Out::Zstd(w) => w.write_all(text.as_bytes()),
             Out::Plain(w) => w.write_all(text.as_bytes()),
         }
-        .map_err(fail)?;
+        ?;
         Ok(text)
     };
     let mut start = true;
@@ -329,7 +327,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
     loop {
         let mut piece = std::mem::take(&mut carry);
         let room = PIECE - piece.len();
-        let got = io::Read::take(&mut *data, room as u64).read_until(b'\n', &mut piece).map_err(read_fail)?;
+        let got = io::Read::take(&mut *data, room as u64).read_until(b'\n', &mut piece)?;
         if piece.is_empty() {
             break;
         }
@@ -344,7 +342,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
             let mut line = text;
             if !whole {
                 let mut rest = std::mem::take(&mut carry);
-                data.read_until(b'\n', &mut rest).map_err(read_fail)?;
+                data.read_until(b'\n', &mut rest)?;
                 line += &emit(&rest, &mut out)?;
             }
             if let Some(h) = heading(&line) {
@@ -359,7 +357,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
         Out::Zstd(w) => w.finish().map(drop),
         Out::Plain(mut w) => w.flush(),
     }
-    .map_err(fail)?;
+    ?;
     let title = heads.first().map(String::as_str).unwrap_or_else(|| stem(rel_name)).chars().take(120).collect();
     Ok(Staged { title, headings: heads.join(" | "), replaced, md_sha256: store::hex_digest(digest.finish()) })
 }

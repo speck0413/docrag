@@ -609,3 +609,55 @@ def test_syncs_match_the_python_writer(tmp_path, env, graph, golden):
     golden.check(got, python_side, normalize=portable)
     assert any(k.endswith(".sharepoint_items.json") for k in got["store"])
     assert any("/docs/v/t/v2.0/" in k for k in got["store"])
+
+
+def test_sharepoint_refuses_only_the_item_whose_name_is_not_unicode(tmp_path, env, graph, golden):
+    """A Graph item named with a lone surrogate (`\\udcff` in the JSON, which has no UTF-8 form): docrag 0.4
+    refused that item alone and synced the others, keeping the checkpoint. docrag answers the same, store and
+    report (a golden)."""
+    from test_writer_publish_rust import tree
+
+    graph.files = {"i1": ("bad\udcff.md", "Shared Documents/Specs"), "i2": ("ok.md", "Shared Documents/Specs")}
+    graph.versions = ["1.0"]
+
+    def store(root):
+        quoted = json.dumps(json.dumps(str(root))[1:-1])[1:-1]
+        return {k: ("lock owner" if k.endswith(".lock") else v[0].replace(quoted.encode(), b"STORE")
+                    if isinstance(v[0], bytes) else v[0], v[1])
+                for k, v in tree(root).items() if not k.startswith("md/.sharepoint_tokens")}
+
+    def masked(text):
+        return text.replace(graph.base, "GRAPH")
+
+    root = tmp_path / "rs"
+    root.mkdir()
+    r = sp(write_cfg(tmp_path / "cfg-rs", md=root / "md"), env, graph)
+    got = {"code": r.returncode, "output": masked(r.stdout), "store": store(root)}
+
+    def python_side():
+        from docrag_ingest import sharepoint
+        from docrag_ingest import store as py_store
+
+        root = tmp_path / "py"
+        root.mkdir()
+        real = sharepoint.GRAPH
+        sharepoint.GRAPH = graph.base + "/graph"
+        try:
+            with py_store.archive_directory(root / "archive"):
+                result = sharepoint.pull_from_sharepoint(
+                    "https://sp/Specs", token="secret1", md_root=root / "md", raw_root=root / "raw", category="docs",
+                    vendor="acme", tool="board")
+        finally:
+            sharepoint.GRAPH = real
+        # as docrag-ingest printed it, and its exit code for a result with errors
+        return {"code": 1 if result["errors"] or result["conflicts"] else 0,
+                "output": masked(json.dumps(result, indent=2, sort_keys=True) + "\n"), "store": store(root)}
+
+    def portable(value):
+        """On Windows file modes are not POSIX ones: compare the contents."""
+        if os.name != "nt":
+            return value
+        return {**value, "store": {k: v[0] for k, v in value["store"].items()}}
+
+    golden.check(got, python_side, normalize=portable)
+    assert got["code"] == 1 and any(k.endswith("/ok.md.zst") for k in got["store"]), got

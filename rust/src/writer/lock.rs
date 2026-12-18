@@ -1,4 +1,4 @@
-//! Persistent, OS-released lock files, compatible with the Python writer's `Lock`: `flock(LOCK_EX)` on Unix and a
+//! Persistent, OS-released lock files, the same as docrag 0.4's `Lock`: `flock(LOCK_EX)` on Unix and a
 //! one-byte `LockFileEx` region at offset 0 on Windows (what `msvcrt.locking(LK_NBLCK, 1)` takes). The file is
 //! never deleted; the lock goes with the process.
 

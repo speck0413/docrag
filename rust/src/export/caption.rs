@@ -1,8 +1,9 @@
-//! Ingest-time figure captions from an OpenAI-compatible vision model (`vision.py`). Never runs at read time.
+//! Ingest-time figure captions from an OpenAI-compatible vision model (as docrag 0.4's `vision.py`). Never runs
+//! at read time.
 //!
 //! Captions exist only to make figures findable with grep; answers must come from the PNG itself. The request,
 //! the 120 s timeouts, the two retries and their delays, and the error texts are those of the `openai` client the
-//! Python writer uses, so a store captioned by either writer reads the same.
+//! docrag 0.4's Python writer used, so a store captioned by 0.4 or by docrag reads the same.
 
 use crate::writer::fs::Shown;
 use base64::Engine as _;

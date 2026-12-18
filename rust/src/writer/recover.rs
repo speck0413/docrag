@@ -1,7 +1,7 @@
 //! Replay of `md/.pending.json` (Python `recover` and `_apply_plan`), and stage cleanup.
 
 use crate::writer::fs::Shown;
-use super::fs::{self as wfs, eio, not_found, Data};
+use super::fs::{self as wfs, eio, Data};
 use super::journal::{self, py_json, Plan};
 use super::lock::Lock;
 use super::ownership::ownership;
@@ -59,7 +59,7 @@ fn permanent(error: &Error) -> bool {
     let codes = [libc::ENAMETOOLONG, libc::EILSEQ, libc::EINVAL];
     #[cfg(windows)]
     let codes = [123, 87]; // ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER (Python maps both to EINVAL)
-    io.raw_os_error().is_some_and(|c| codes.contains(&c))
+    wfs::os_code(io).is_some_and(|c| codes.contains(&c))
 }
 
 /// Replay the journal, if any, under the writer lock. Retains every stage until all manifests are durable.
@@ -275,7 +275,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
             wfs::atomic_write(&pending, Data::Bytes(&py_json(&waiting)), "")?;
         }
     } else {
-        fs::remove_file(&pending)?;
+        wfs::os::remove_file(&pending)?;
     }
     if !dropped.is_empty() && !hold_all {
         // Only now that the journal no longer names them: a rolled-back plan's original is removed unless a row or
@@ -313,7 +313,7 @@ pub fn pending_stage(md: &Path, plan: &Plan) -> Result<PathBuf> {
     {
         return Err(invalid());
     }
-    if !fs::metadata(&stage)?.is_dir() {
+    if !wfs::os::metadata(&stage)?.is_dir() {
         return Err(invalid());
     }
     Ok(stage)
@@ -366,7 +366,7 @@ fn unpublished(md: &Path, plan: &Plan) -> bool {
 
 /// Sort folder entries as Python sorts paths (case-insensitively on Windows).
 fn sorted_entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(folder)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>()?;
+    let mut entries: Vec<PathBuf> = wfs::os::read_dir(folder)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>()?;
     entries.sort_by_key(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if cfg!(windows) { name.to_lowercase() } else { name }
@@ -395,7 +395,7 @@ pub fn staged_digest(doc: &Path, compressed: bool) -> Result<String> {
         return Ok(wfs::file_hash(doc)?);
     }
     use zstd::stream::raw::{Decoder, InBuffer, Operation, OutBuffer};
-    let mut file = fs::File::open(doc)?;
+    let mut file = wfs::os::open(doc)?;
     let mut decoder = Decoder::new()?;
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     let mut chunk = [0u8; 1 << 10];
@@ -458,15 +458,12 @@ pub fn prepare_archive(roots: &Roots, old: &Row) -> Result<Option<(PathBuf, Path
     }
     let mut source = original.clone();
     if dest.is_file() && wfs::file_hash(&dest)? == old.raw_sha256 {
-        if fs::metadata(&dest)?.permissions().readonly() {
+        if wfs::os::metadata(&dest)?.permissions().readonly() {
             return Ok(None);
         }
         source = dest.clone();
     } else if !original.is_file() {
-        return Err(Error::Io(not_found(format!(
-            "Missing original. Restore it from backup before replacing: {}",
-            original.shown()
-        ))));
+        return Err(Error::Io(wfs::errno_enoent("Missing original. Restore it from backup before replacing.", &original)));
     }
     Ok(Some((wfs::prepare_write(&dest, Data::File(&source), &old.raw_sha256)?, dest)))
 }
@@ -502,7 +499,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
         }
         _ => {}
     }
-    fs::create_dir_all(wfs::parent(&dest))?;
+    wfs::os::create_dir_all(wfs::parent(&dest))?;
     let assets = wfs::parent(&dest).join(format!("{}_assets", assets_stem(&row.md_path)));
     let assets_name = assets.file_name().unwrap_or_default().to_owned();
     let doc = stage.join(".doc");
@@ -511,7 +508,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
     if wfs::plain_exists(&doc)? {
         // Publish only the Markdown the plan staged: a truncated or altered stage stays journalled for the operator.
         if !row.md_sha256.is_empty() && staged_digest(&doc, is_zst(&dest))? != row.md_sha256 {
-            return Err(Error::Io(not_found(format!("Staged Markdown changed: {}", doc.shown()))));
+            return Err(Error::Io(wfs::errno_enoent("Staged Markdown changed", &doc)));
         }
         let new = stage.join(&assets_name);
         let backup = stage.join(".old-assets");
@@ -525,15 +522,15 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
                 &new // nothing was staged and the old figures are untouched: the empty set
             };
             if figure_set(staged)? != plan.figure_set {
-                return Err(Error::Io(not_found(format!("Staged figures changed: {}", new.shown()))));
+                return Err(Error::Io(wfs::errno_enoent("Staged figures changed", &new)));
             }
         }
         let installed = (|| -> io::Result<()> {
             if plan.figures {
                 if plan.had_assets && !wfs::plain_exists(&backup)? {
-                    fs::rename(&assets, &backup)?;
+                    wfs::os::rename(&assets, &backup)?;
                 }
-                match fs::rename(&new, &assets) {
+                match wfs::os::rename(&new, &assets) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {} // none, or an earlier attempt installed them
                     other => other?,
                 }
@@ -544,11 +541,11 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
                         other => eio(other.to_string()),
                     })?;
                     if set != plan.figure_set {
-                        return Err(eio(format!("The figures installed at {} are not the staged ones", assets.shown())));
+                        return Err(wfs::errno_eio(format!("The figures installed at {} are not the staged ones", assets.shown())));
                     }
                 }
             }
-            fs::rename(&doc, &dest)
+            wfs::os::rename(&doc, &dest)
         })();
         if let Err(exc) = installed {
             // A rename can succeed and still fail: if the document is gone from the stage, leave everything in
@@ -559,10 +556,10 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
             }
             if plan.figures && (wfs::plain_exists(&backup)? || !plan.had_assets) {
                 if wfs::plain_exists(&assets)? && !wfs::plain_exists(&new)? {
-                    fs::rename(&assets, &new)?;
+                    wfs::os::rename(&assets, &new)?;
                 }
                 if wfs::plain_exists(&backup)? {
-                    fs::rename(&backup, &assets)?;
+                    wfs::os::rename(&backup, &assets)?;
                 }
             }
             return Err(Error::RenameFailed(
@@ -574,14 +571,14 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
         // A lost stage file during replacement must not bind the new original to the previous Markdown, which can
         // still occupy the same path. An earlier attempt may have renamed it into place: it must still be exactly
         // the staged document.
-        fs::metadata(&dest)?;
+        wfs::os::metadata(&dest)?;
         if !row.md_sha256.is_empty() && staged_digest(&dest, is_zst(&dest))? != row.md_sha256 {
-            return Err(Error::Io(not_found(format!("Missing staged Markdown: {}", doc.shown()))));
+            return Err(Error::Io(wfs::errno_enoent("Missing staged Markdown", &doc)));
         }
         // The Markdown can be identical when only figures change, so the published figures must be the staged ones
         // too; otherwise the new row would describe figures that were lost with the stage.
         if plan.figures && !plan.figure_set.is_empty() && figure_set(&assets)? != plan.figure_set {
-            return Err(Error::Io(not_found(format!("Missing staged figures: {}", stage.join(&assets_name).shown()))));
+            return Err(Error::Io(wfs::errno_enoent("Missing staged figures", &stage.join(&assets_name))));
         }
     }
     if !is_zst(&dest) {
@@ -598,7 +595,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
         }
         doomed.push(prior);
         for path in doomed {
-            match fs::remove_file(&path) {
+            match wfs::os::remove_file(&path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => wfs::confirmed_missing(&path, e)?,
                 other => other?,
             }
@@ -612,7 +609,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
 /// Add rolled-back plans' rows to `md/.unused-originals.json` before the journal stops naming them.
 fn note_unused(md: &Path, rows: &[Row]) -> Result<()> {
     let path = md.join(UNUSED_ORIGINALS);
-    let mut listed: Vec<serde_json::Value> = match fs::read(&path) {
+    let mut listed: Vec<serde_json::Value> = match wfs::os::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::Invalid(format!(
             "Cannot read {}. Check the file and retry. {e}",
             path.shown()
@@ -636,7 +633,7 @@ fn note_unused(md: &Path, rows: &[Row]) -> Result<()> {
 /// list. Under the writer lock once the journal is settled.
 fn sweep_unused(roots: &Roots, manifests: Option<&Manifests>, waiting: &[Plan]) -> Result<()> {
     let path = roots.md.join(UNUSED_ORIGINALS);
-    let bytes = match fs::read(&path) {
+    let bytes = match wfs::os::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             wfs::confirmed_missing(&path, e)?;
@@ -675,7 +672,7 @@ fn sweep_unused(roots: &Roots, manifests: Option<&Manifests>, waiting: &[Plan]) 
         }
     }
     if kept.is_empty() {
-        fs::remove_file(&path)?;
+        wfs::os::remove_file(&path)?;
         Ok(())
     } else {
         wfs::atomic_write(&path, Data::Bytes(&py_json(&kept)), "")
@@ -708,7 +705,7 @@ pub fn retire_raw(raw: &Path, old: &Row) -> Result<()> {
     wfs::remove_file_confirmed(&original)?;
     let mut d = wfs::parent(&original);
     while d != raw {
-        if fs::remove_dir(&d).is_err() {
+        if wfs::os::remove_dir(&d).is_err() {
             break;
         }
         d = wfs::parent(&d);
@@ -726,7 +723,7 @@ fn stage_name(name: &str) -> bool {
 /// after replay.
 pub fn remove_stages(md: &Path, protected: &BTreeSet<PathBuf>) -> Result<usize> {
     fn subdirs(folder: &Path) -> Vec<(String, PathBuf)> {
-        let Ok(entries) = fs::read_dir(folder) else { return Vec::new() }; // os.walk skips unreadable folders
+        let Ok(entries) = wfs::os::read_dir(folder) else { return Vec::new() }; // os.walk skips unreadable folders
         let mut out: Vec<(String, PathBuf)> = entries
             .flatten()
             .filter(|e| e.path().is_dir())
@@ -757,7 +754,7 @@ pub fn remove_stages(md: &Path, protected: &BTreeSet<PathBuf>) -> Result<usize> 
             // Creation and transfer to the journal both require the writer lock. Probe without creating files or
             // modifying the previous owner's data.
             let batch = stage.join(".batch");
-            let leader = match fs::read(wfs::contained(&stage, ".batch")?) {
+            let leader = match wfs::os::read(wfs::contained(&stage, ".batch")?) {
                 Ok(bytes) => {
                     let leader = String::from_utf8(bytes).map_err(|_| invalid())?;
                     let (prefix, owner) = leader.rsplit_once('/').unwrap_or(("", &leader));
@@ -815,7 +812,7 @@ fn temp_name(name: &str) -> bool {
 /// Offline maintenance (Python `clean_stages`): replay, claim, remove abandoned stages, temporaries and empty
 /// version folders. Returns how many it removed. Other hosts must also have stopped their writers.
 pub fn clean_stages(roots: &Roots) -> Result<usize> {
-    fs::metadata(&roots.md)?;
+    wfs::os::metadata(&roots.md)?;
     validate_roots(roots)?;
     if !roots.md.join(".docrag-format").is_file() {
         return Err(Error::Invalid("Choose an existing 0.4.0 store before cleaning stages.".into()));
@@ -831,7 +828,7 @@ pub fn clean_stages(roots: &Roots) -> Result<usize> {
         let mut candidates = Vec::new();
         let mut stack = vec![(root.to_path_buf(), Vec::<String>::new())];
         while let Some((folder, parts)) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&folder) else { continue };
+            let Ok(entries) = wfs::os::read_dir(&folder) else { continue };
             if !pattern.is_empty() && !parts.is_empty() && !parts.iter().any(|p| p.starts_with('.')) {
                 let version_like = parts.len() < 4 || {
                     let v = &parts[3];
@@ -859,7 +856,7 @@ pub fn clean_stages(roots: &Roots) -> Result<usize> {
                     if cfg!(windows) {
                         wfs::set_mode(&file, 0o600)?;
                     }
-                    fs::remove_file(&file)?;
+                    wfs::os::remove_file(&file)?;
                     removed += 1;
                 }
             }
@@ -871,8 +868,8 @@ pub fn clean_stages(roots: &Roots) -> Result<usize> {
             }
         }
         for folder in candidates.iter().rev() {
-            if fs::read_dir(folder)?.next().is_none() {
-                fs::remove_dir(folder)?;
+            if wfs::os::read_dir(folder)?.next().is_none() {
+                wfs::os::remove_dir(folder)?;
                 removed += 1;
             }
         }
@@ -1079,5 +1076,28 @@ mod tests {
         assert_eq!(rows.values().collect::<Vec<_>>(), vec![&first.row]);
         assert!(!roots.raw.join(&second.row.raw_path[4..]).exists());
         assert!(roots.raw.join(&first.row.raw_path[4..]).exists());
+    }
+
+    #[test]
+    fn only_names_the_filesystem_can_never_take_are_permanent() {
+        // Python `_permanent_path_error`: too long, an illegal byte sequence or an invalid name (Windows reports the
+        // last two as ERROR_INVALID_NAME or ERROR_INVALID_PARAMETER, which Python maps to EINVAL).
+        #[cfg(unix)]
+        let (permanent_codes, transient) = ([libc::ENAMETOOLONG, libc::EILSEQ, libc::EINVAL], [libc::EIO, libc::ENOENT, libc::EACCES, libc::ENOSPC]);
+        #[cfg(windows)]
+        let (permanent_codes, transient) = ([123, 87], [2, 3, 5, 112]);
+        for code in permanent_codes {
+            assert!(permanent(&Error::Io(io::Error::from_raw_os_error(code))), "{code}");
+            assert!(permanent(&Error::RenameFailed("Cannot publish x.md.".into(), io::Error::from_raw_os_error(code))));
+            // An error that names its file keeps its code.
+            let named = wfs::py_errno(io::ErrorKind::InvalidInput, code, "bad name", Some(Path::new("x")));
+            assert!(permanent(&Error::Io(named)), "{code}");
+        }
+        for code in transient {
+            assert!(!permanent(&Error::Io(io::Error::from_raw_os_error(code))), "{code}");
+        }
+        assert!(permanent(&Error::PathLimit("Destination name exceeds the filesystem limit of 255.".into())));
+        assert!(!permanent(&Error::Io(eio("interrupted"))));
+        assert!(!permanent(&Error::Invalid("Invalid pending stage.".into())));
     }
 }

@@ -50,8 +50,69 @@ pub fn graph_json(url: &str, token: &str) -> Result<Value, String> {
             .header("Accept", "application/json")
             .call(),
     )?;
-    serde_json::from_reader(response.body_mut().as_reader())
-        .map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))
+    let mut body = Vec::new();
+    response.body_mut().as_reader().read_to_end(&mut body)
+        .map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))?;
+    parse(&body).map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))
+}
+
+/// A Graph answer as Python's `json.loads` reads it, which accepts a lone surrogate escape (`"\udcff"`): each is
+/// read as the stand-in `LONE_SURROGATES` gives it, so only the item it names is refused, as 0.4 refused it.
+fn parse(body: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_slice(body).or_else(|e| match with_lone_surrogates(body) {
+        Some(fixed) => serde_json::from_slice(&fixed),
+        None => Err(e),
+    })
+}
+
+/// No Rust string holds a lone surrogate (U+D800..U+DFFF), which a Python string can: one stands in as the code
+/// point `LONE_SURROGATES + (surrogate - 0xD800)`, the last 2048 of Supplementary Private Use Area-B.
+pub const LONE_SURROGATES: u32 = 0x10F800;
+
+/// The lone surrogate `c` stands in for, if any.
+pub fn lone_surrogate(c: char) -> Option<u32> {
+    (c as u32).checked_sub(LONE_SURROGATES).map(|offset| 0xD800 + offset)
+}
+
+/// The JSON text with each lone surrogate escape replaced by its stand-in. `None` when there is none, or when the
+/// text already holds a stand-in code point (it could not be told apart).
+fn with_lone_surrogates(body: &[u8]) -> Option<Vec<u8>> {
+    let hex = |at: usize| -> Option<u32> {
+        let digits = body.get(at..at + 4)?;
+        u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok().filter(|_| digits.iter().all(u8::is_ascii_hexdigit))
+    };
+    let escape = |at: usize| -> Option<u32> { (body.get(at..at + 2)? == b"\\u").then(|| hex(at + 2)).flatten() };
+    if body.windows(3).any(|w| w[0] == 0xF4 && w[1] == 0x8F && (0xA0..=0xBF).contains(&w[2])) {
+        return None; // a stand-in written as UTF-8
+    }
+    let (mut out, mut i, mut changed) = (Vec::with_capacity(body.len()), 0, false);
+    while i < body.len() {
+        if body[i] != b'\\' {
+            out.push(body[i]);
+            i += 1;
+            continue;
+        }
+        match escape(i) {
+            Some(high @ 0xD800..=0xDBFF) if matches!(escape(i + 6), Some(0xDC00..=0xDFFF)) => {
+                if high >= 0xDBFE {
+                    return None; // a stand-in written as a surrogate pair
+                }
+                out.extend_from_slice(&body[i..i + 12]);
+                i += 12;
+            }
+            Some(lone @ 0xD800..=0xDFFF) => {
+                let stand_in = char::from_u32(LONE_SURROGATES + lone - 0xD800)?;
+                out.extend_from_slice(stand_in.encode_utf8(&mut [0; 4]).as_bytes());
+                changed = true;
+                i += 6;
+            }
+            _ => {
+                out.extend_from_slice(body.get(i..i + 2).unwrap_or(&body[i..]));
+                i += 2;
+            }
+        }
+    }
+    changed.then_some(out)
 }
 
 /// Stream one file to `dest` in 1 MiB pieces; a short body is an error.
@@ -154,5 +215,24 @@ fn interactive_login(base: &str, client_id: &str) -> Result<Value, String> {
             Err(error) if error["error"] == "authorization_pending" || error["error"] == "slow_down" => continue,
             Err(_) => return Err("SharePoint sign-in failed. Check app permissions and retry.".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lone_surrogate_is_read_as_its_stand_in() {
+        let value = parse(br#"{"name": "bad\udcff.md", "pair": "\ud83d\ude00", "slash": "\\udcff"}"#).unwrap();
+        let name = value["name"].as_str().unwrap();
+        assert_eq!(name.chars().filter_map(lone_surrogate).collect::<Vec<_>>(), vec![0xdcff]);
+        assert_eq!(value["pair"], "\u{1F600}"); // a valid pair is the character it encodes
+        assert_eq!(value["slash"], "\\udcff"); // an escaped backslash, then plain text
+        assert_eq!(super::super::py_dumps(&value["name"], None, false), r#""bad\udcff.md""#);
+        // A stand-in code point already in the answer could not be told apart: the answer is refused.
+        assert!(parse("{\"a\": \"\\udcff\", \"b\": \"\u{10F900}\"}".as_bytes()).is_err());
+        assert!(parse(br#"{"a": "\udcff", "b": "\udbfe\udd00"}"#).is_err());
+        assert!(parse(br#"{"a": "\udcff"#).is_err());
     }
 }

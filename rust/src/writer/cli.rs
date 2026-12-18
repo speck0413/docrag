@@ -84,7 +84,7 @@ enum Action {
     Index,
 }
 
-/// cli.py `_emit`: JSON with sorted keys, indented by two, ASCII only.
+/// 0.4's cli.py `_emit`: JSON with sorted keys, indented by two, ASCII only.
 fn emit(v: serde_json::Value) {
     println!("{}", sync::py_dumps(&v, Some(2), true));
 }

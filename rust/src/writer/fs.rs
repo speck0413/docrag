@@ -2,7 +2,7 @@
 //! containment, filesystem name limits, and atomic writes through `.stage-<hex>` temporaries.
 
 use super::{Error, Result};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -30,22 +30,203 @@ pub fn eio(msg: impl Into<String>) -> io::Error {
     io::Error::other(msg.into())
 }
 
-/// A "not found" error with a plain message (Python `FileNotFoundError(errno.ENOENT, ...)`).
-pub fn not_found(msg: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, msg.into())
-}
 
 /// `str(OSError)` as Python prints an operating system error: `[Errno 28] No space left on device`, with
-/// `: '<path>'` when the path is known (`[WinError 5] Access is denied` on Windows). Errors docrag made itself keep
-/// their own sentence.
+/// `: '<path>'` when the path is known (`[WinError 5] Access is denied` on Windows). An error from `os` already
+/// names its file(s). Errors docrag made itself keep their own sentence.
 pub fn py_os_error(e: &io::Error, path: Option<&Path>) -> String {
+    if let Some(named) = e.get_ref().and_then(|inner| inner.downcast_ref::<Named>()) {
+        return named.to_string();
+    }
     let Some(code) = e.raw_os_error() else { return e.to_string() };
-    let message = io::Error::from_raw_os_error(code).to_string();
-    let message = message.strip_suffix(&format!(" (os error {code})")).unwrap_or(&message);
-    let (kind, message) = if cfg!(windows) { ("WinError", message.trim_end_matches('.')) } else { ("Errno", message) };
+    let (head, message) = os_message(code, false);
     match path {
-        Some(path) => format!("[{kind} {code}] {message}: {}", py_repr(&path.to_string_lossy())),
-        None => format!("[{kind} {code}] {message}"),
+        Some(path) => format!("{head} {message}: {}", py_repr(&path.shown())),
+        None => format!("{head} {message}"),
+    }
+}
+
+/// Python's `[Errno N]` (or `[WinError N]`) and the system's sentence for an error code. On Windows, Python's
+/// `open()` reports the C runtime's errno, where its `os` functions report the Windows error (`crt`).
+fn os_message(code: i32, crt: bool) -> (String, String) {
+    if cfg!(windows) && crt {
+        // The C runtime's mapping of the Windows errors a file open meets (_dosmaperr), and its sentences.
+        let (errno, text) = match code {
+            2 | 3 | 15 | 18 => (2, "No such file or directory"),
+            4 => (24, "Too many open files"),
+            5 | 19 | 32 | 33 | 65 | 82 | 108 => (13, "Permission denied"),
+            80 | 183 => (17, "File exists"),
+            112 => (28, "No space left on device"),
+            _ => (22, "Invalid argument"),
+        };
+        return (format!("[Errno {errno}]"), text.into());
+    }
+    let message = io::Error::from_raw_os_error(code).to_string();
+    let message = message.strip_suffix(&format!(" (os error {code})")).unwrap_or(&message).to_string();
+    if cfg!(windows) {
+        (format!("[WinError {code}]"), message.trim_end_matches('.').to_string())
+    } else {
+        (format!("[Errno {code}]"), message)
+    }
+}
+
+/// An operating system error with the file(s) Python's `OSError` names for the same call: its text is
+/// `str(OSError)`, `[Errno 13] Permission denied: '<path>'` (a rename: `'<from>' -> '<to>'`).
+#[derive(Debug)]
+struct Named {
+    code: i32,
+    crt: bool,
+    /// docrag's own sentence in place of the system's (Python `OSError(errno.EIO, "...")`).
+    message: Option<String>,
+    path: Option<PathBuf>,
+    path2: Option<PathBuf>,
+}
+
+impl std::fmt::Display for Named {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.message {
+            Some(message) => write!(f, "[Errno {}] {message}", self.code)?,
+            None => {
+                let (head, message) = os_message(self.code, self.crt);
+                write!(f, "{head} {message}")?;
+            }
+        }
+        if let Some(path) = &self.path {
+            write!(f, ": {}", py_repr(&path.shown()))?;
+        }
+        match &self.path2 {
+            Some(to) => write!(f, " -> {}", py_repr(&to.shown())),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for Named {}
+
+fn naming(e: io::Error, crt: bool, path: &Path, path2: Option<&Path>) -> io::Error {
+    match e.raw_os_error() {
+        Some(code) => io::Error::new(e.kind(), Named { code, crt, message: None, path: Some(path.into()), path2: path2.map(Into::into) }),
+        None => e,
+    }
+}
+
+/// Python `OSError(errno.EIO, message)` (`[Errno 5] message`), or with a file
+/// `FileNotFoundError(errno.ENOENT, message, path)` (`[Errno 2] message: '<path>'`).
+pub fn py_errno(kind: io::ErrorKind, code: i32, message: impl Into<String>, path: Option<&Path>) -> io::Error {
+    io::Error::new(kind, Named { code, crt: true, message: Some(message.into()), path: path.map(Into::into), path2: None })
+}
+
+/// `[Errno 5] message`: Python `OSError(errno.EIO, message)`.
+pub fn errno_eio(message: impl Into<String>) -> io::Error {
+    py_errno(io::ErrorKind::Other, 5, message, None)
+}
+
+/// `[Errno 2] message: '<path>'`: Python `FileNotFoundError(errno.ENOENT, message, path)`.
+pub fn errno_enoent(message: impl Into<String>, path: &Path) -> io::Error {
+    py_errno(io::ErrorKind::NotFound, 2, message, Some(path))
+}
+
+/// The operating system's error code of `e`, named or not.
+pub fn os_code(e: &io::Error) -> Option<i32> {
+    e.raw_os_error().or_else(|| e.get_ref()?.downcast_ref::<Named>().map(|n| n.code))
+}
+
+/// The file an operating system error names (Python's `OSError.filename`).
+pub fn filename(e: &io::Error) -> Option<&Path> {
+    e.get_ref()?.downcast_ref::<Named>()?.path.as_deref()
+}
+
+/// The standard library's file operations, with errors that name their file as the Python call docrag 0.4 made
+/// does (`Path.read_bytes`, `os.replace`, `Path.mkdir`, ...), so messages print what 0.4 printed.
+pub mod os {
+    use super::naming;
+    use std::fs;
+    use std::io;
+    use std::path::Path;
+
+    /// `Path.read_bytes()`.
+    pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+        let path = path.as_ref();
+        fs::read(path).map_err(|e| naming(e, true, path, None))
+    }
+
+    /// `Path.write_bytes()`.
+    pub fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> io::Result<()> {
+        let path = path.as_ref();
+        fs::write(path, data).map_err(|e| naming(e, true, path, None))
+    }
+
+    /// `open(path, "rb")`.
+    pub fn open(path: impl AsRef<Path>) -> io::Result<fs::File> {
+        let path = path.as_ref();
+        fs::File::open(path).map_err(|e| naming(e, true, path, None))
+    }
+
+    /// `open(path, "wb")`.
+    pub fn create(path: impl AsRef<Path>) -> io::Result<fs::File> {
+        let path = path.as_ref();
+        fs::File::create(path).map_err(|e| naming(e, true, path, None))
+    }
+
+    /// `open(path, "xb")`.
+    pub fn create_new(path: impl AsRef<Path>) -> io::Result<fs::File> {
+        let path = path.as_ref();
+        fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| naming(e, true, path, None))
+    }
+
+    /// `Path.stat()`.
+    pub fn metadata(path: impl AsRef<Path>) -> io::Result<fs::Metadata> {
+        let path = path.as_ref();
+        fs::metadata(path).map_err(|e| naming(e, false, path, None))
+    }
+
+    /// `os.listdir()`.
+    pub fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
+        let path = path.as_ref();
+        fs::read_dir(path).map_err(|e| naming(e, false, path, None))
+    }
+
+    /// `Path.mkdir()`.
+    pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        fs::create_dir(path).map_err(|e| naming(e, false, path, None))
+    }
+
+    /// `Path.mkdir(parents=True, exist_ok=True)`: the error names the folder that could not be made.
+    pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        let made = match fs::create_dir(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                Some(up) => {
+                    create_dir_all(up)?;
+                    fs::create_dir(path)
+                }
+                None => Err(e),
+            },
+            other => other,
+        };
+        match made {
+            Err(e) if !path.is_dir() => Err(naming(e, false, path, None)),
+            _ => Ok(()),
+        }
+    }
+
+    /// `Path.unlink()`.
+    pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        fs::remove_file(path).map_err(|e| naming(e, false, path, None))
+    }
+
+    /// `Path.rmdir()`.
+    pub fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        fs::remove_dir(path).map_err(|e| naming(e, false, path, None))
+    }
+
+    /// `os.replace(from, to)`: the error names both.
+    pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+        let (from, to) = (from.as_ref(), to.as_ref());
+        fs::rename(from, to).map_err(|e| naming(e, false, from, Some(to)))
     }
 }
 
@@ -212,7 +393,7 @@ pub fn check_names(root: &Path, rel: &str) -> Result<()> {
 }
 
 fn listed(folder: &Path, name: &str) -> io::Result<bool> {
-    for entry in fs::read_dir(folder)? {
+    for entry in os::read_dir(folder)? {
         if entry?.file_name().to_string_lossy() == name {
             return Ok(true);
         }
@@ -223,10 +404,11 @@ fn listed(folder: &Path, name: &str) -> io::Result<bool> {
 /// Accept a "not found" for `path` only when a listing of its parent agrees; a missing parent folder counts as
 /// absence too, once its own absence is confirmed the same way. Otherwise an error, so recovery keeps everything
 /// journalled.
-pub fn confirmed_missing(path: &Path, err: io::Error) -> io::Result<()> {
+/// `_lookup_error` is the "not found" being checked (Python keeps it as the cause, which its message leaves out).
+pub fn confirmed_missing(path: &Path, _lookup_error: io::Error) -> io::Result<()> {
     let up = parent(path);
     let name = name_of(path);
-    let misreported = || eio(format!("{} was reported missing but is listed. Check the storage and retry ({err})", path.shown()));
+    let misreported = || errno_eio(format!("{} was reported missing but is listed. Check the storage and retry", path.shown()));
     match listed(&up, &name) {
         Ok(true) => Err(misreported()),
         Ok(false) => Ok(()),
@@ -296,7 +478,7 @@ pub fn journal_absent(pending: &Path) -> bool {
 
 /// sha256 of a file, lowercase hex.
 pub fn file_hash(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
+    let mut file = os::open(path)?;
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = vec![0u8; 1 << 16];
     loop {
@@ -364,8 +546,8 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
 /// against it and made read-only. The caller renames or discards the temporary.
 pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
     let tmp = check_write(path)?;
-    fs::create_dir_all(parent(path))?;
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    os::create_dir_all(parent(path))?;
+    let mut file = os::create_new(&tmp)?;
     let written = (|| -> io::Result<u32> {
         let mode = mode_of(&file.metadata()?) & 0o444;
         if !digest.is_empty() && cfg!(unix) {
@@ -374,7 +556,7 @@ pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
         }
         match data {
             Data::File(source) => {
-                io::copy(&mut fs::File::open(source)?, &mut file)?;
+                io::copy(&mut os::open(source)?, &mut file)?;
             }
             Data::Bytes(bytes) => file.write_all(bytes)?,
         }
@@ -396,7 +578,7 @@ pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
                 return Err(eio(format!("Original verification failed for {}. Check the disk and retry.", path.shown())));
             }
             if let Data::File(source) = data {
-                mode &= mode_of(&fs::metadata(source)?);
+                mode &= mode_of(&os::metadata(source)?);
             }
             set_mode(&tmp, mode)
         })();
@@ -412,7 +594,7 @@ pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
 pub fn discard_write(tmp: &Path) -> io::Result<()> {
     if plain_exists(tmp)? {
         set_mode(tmp, 0o600)?;
-        fs::remove_file(tmp)?;
+        os::remove_file(tmp)?;
     }
     Ok(())
 }
@@ -420,18 +602,18 @@ pub fn discard_write(tmp: &Path) -> io::Result<()> {
 /// Rename a prepared original into place, keeping it read-only.
 pub fn publish_original(tmp: &Path, path: &Path) -> io::Result<()> {
     if plain_exists(path)? {
-        set_mode(tmp, mode_of(&fs::metadata(tmp)?) & mode_of(&fs::metadata(path)?) & 0o444)?;
+        set_mode(tmp, mode_of(&os::metadata(tmp)?) & mode_of(&os::metadata(path)?) & 0o444)?;
         if cfg!(windows) {
             set_mode(path, 0o600)?;
         }
     }
-    fs::rename(tmp, path)
+    os::rename(tmp, path)
 }
 
 /// Replace `path` with `data` atomically (with `digest`: an original, verified and read-only).
 pub fn atomic_write(path: &Path, data: Data, digest: &str) -> Result<()> {
     let tmp = prepare_write(path, data, digest)?;
-    let done = if digest.is_empty() { fs::rename(&tmp, path) } else { publish_original(&tmp, path) };
+    let done = if digest.is_empty() { os::rename(&tmp, path) } else { publish_original(&tmp, path) };
     match done {
         Ok(()) => Ok(discard_write(&tmp)?),
         Err(e) => {
@@ -446,7 +628,7 @@ pub fn remove_file_confirmed(path: &Path) -> io::Result<()> {
     if cfg!(windows) && exists(path)? {
         set_mode(path, 0o600)?;
     }
-    match fs::remove_file(path) {
+    match os::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => confirmed_missing(path, e),
         other => other,
     }
@@ -517,15 +699,83 @@ mod tests {
         assert!(matches!(check_names(tmp.path(), &deep).unwrap_err(), Error::PathLimit(m) if m.contains("path exceeds")));
     }
 
+    /// Names below `root` whose path (`root`, then `\` and a name for each) is `units` UTF-16 units long.
+    #[cfg(windows)]
+    fn windows_rel(root: &Path, units: i64) -> String {
+        let mut room = units - root.to_string_lossy().trim_end_matches('\\').encode_utf16().count() as i64;
+        let mut names = Vec::new();
+        while room > 0 {
+            let mut cost = room.min(201); // a separator and up to 200 units
+            if room - cost == 1 {
+                cost -= 1; // never leave a part too short for a separator and one unit
+            }
+            names.push("é".repeat(cost as usize - 1)); // one UTF-16 unit, two UTF-8 bytes
+            room -= cost;
+        }
+        names.join("/")
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_limits_count_utf16_units() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::path::absolute(tmp.path()).unwrap();
+        // A name: at most 255 UTF-16 units, whatever its UTF-8 length. '𝄞' is two units (four bytes).
+        assert!(check_names(&root, &"é".repeat(255)).is_ok());
+        assert!(check_names(&root, &"\u{1D11E}".repeat(127)).is_ok());
+        let err = check_names(&root, &"\u{1D11E}".repeat(128)).unwrap_err();
+        assert!(matches!(&err, Error::PathLimit(m) if m.contains("name exceeds the filesystem limit of 255")), "{err}");
+        // A path: under MAX_PATH (260), or 32767 with long paths enabled, the terminating NUL included.
+        let limit = windows_path_limit();
+        assert!(limit == 260 || limit == 32767, "{limit}");
+        assert!(check_names(&root, &windows_rel(&root, limit - 1)).is_ok());
+        let err = check_names(&root, &windows_rel(&root, limit)).unwrap_err();
+        assert!(matches!(&err, Error::PathLimit(m) if m.contains(&format!("path exceeds the filesystem limit of {limit}"))), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn errors_name_their_files_as_python_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("gone");
+        let err = os::read(&gone).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(filename(&err), Some(gone.as_path()));
+        assert_eq!(os_code(&err), Some(libc::ENOENT));
+        assert_eq!(py_os_error(&err, None), format!("[Errno 2] No such file or directory: '{}'", gone.display()));
+        fs::create_dir(tmp.path().join("dir")).unwrap();
+        let err = os::rename(tmp.path().join("f"), tmp.path().join("dir")).unwrap_err();
+        assert_eq!(py_os_error(&err, None), format!("[Errno 2] No such file or directory: '{}' -> '{}'",
+                                                    tmp.path().join("f").display(), tmp.path().join("dir").display()));
+        // mkdir -p names the folder that could not be made.
+        fs::write(tmp.path().join("file"), b"").unwrap();
+        let err = os::create_dir_all(tmp.path().join("file/a/b")).unwrap_err();
+        assert_eq!(filename(&err), Some(tmp.path().join("file/a/b").as_path())); // ENOTDIR: no parent is tried
+        if unsafe { libc::geteuid() } != 0 {
+            let locked = tmp.path().join("locked");
+            fs::create_dir(&locked).unwrap();
+            set_mode(&locked, 0o555).unwrap();
+            let err = os::create_dir_all(locked.join("a/b")).unwrap_err();
+            set_mode(&locked, 0o755).unwrap();
+            assert_eq!(filename(&err), Some(locked.join("a").as_path()));
+        }
+        os::create_dir_all(tmp.path().join("x/y/z")).unwrap();
+        os::create_dir_all(tmp.path().join("x/y/z")).unwrap();
+        assert_eq!(errno_eio("Check it.").to_string(), "[Errno 5] Check it.");
+        assert_eq!(errno_enoent("Missing staged Markdown", Path::new("/s/.doc")).to_string(),
+                   "[Errno 2] Missing staged Markdown: '/s/.doc'");
+        assert_eq!(Error::Io(io::Error::from_raw_os_error(libc::EIO)).to_string(), "[Errno 5] Input/output error");
+    }
+
     #[test]
     fn a_missing_file_is_confirmed_by_its_listing() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("f");
-        assert!(confirmed_missing(&file, not_found("x")).is_ok());
-        assert!(confirmed_missing(&tmp.path().join("gone/deeper/f"), not_found("x")).is_ok());
+        assert!(confirmed_missing(&file, io::Error::from(io::ErrorKind::NotFound)).is_ok());
+        assert!(confirmed_missing(&tmp.path().join("gone/deeper/f"), io::Error::from(io::ErrorKind::NotFound)).is_ok());
         fs::write(&file, b"").unwrap();
         // A "not found" for a listed file is a misreport: an error, never absence.
-        assert!(confirmed_missing(&file, not_found("x")).unwrap_err().to_string().contains("reported missing but is listed"));
+        assert!(confirmed_missing(&file, io::Error::from(io::ErrorKind::NotFound)).unwrap_err().to_string().contains("reported missing but is listed"));
         assert!(maybe_present(&file) && !maybe_present(&tmp.path().join("other")));
         assert!(!journal_absent(&file) && journal_absent(&tmp.path().join("other")));
     }

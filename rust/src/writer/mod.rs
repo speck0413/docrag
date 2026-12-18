@@ -1,6 +1,6 @@
-//! The Rust writer: the same store, journal and locks as the Python writer (`src/docrag_ingest/store.py`), behind
-//! the unchanged `docs/STORE_FORMAT.md`. Both writers may run against one store: they exclude each other through
-//! the same lock files and finish each other's journalled publications.
+//! The writer: the same store, journal and locks as docrag 0.4's Python writer (its `store.py`), behind the
+//! unchanged `docs/STORE_FORMAT.md`, so docrag continues a store 0.4 wrote, finishing its journalled publications
+//! and honouring the same lock files.
 //!
 //! Core (this stream): locks, the format marker, root checks, ownership, the `.pending.json` journal and its
 //! replay, stage cleanup and `init`. Every path given to these functions is already resolved (see `Roots`).
@@ -54,7 +54,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Invalid(m) | Error::PathLimit(m) | Error::Exists(m) | Error::RenameFailed(m, _) => f.write_str(m),
-            Error::Io(e) => write!(f, "{e}"),
+            // As Python prints an OSError: `[Errno 2] No such file or directory: '<path>'`.
+            Error::Io(e) => f.write_str(&fs::py_os_error(e, None)),
         }
     }
 }
@@ -85,7 +86,7 @@ pub const FORMAT: &[u8] = b"0.4.0\n";
 /// before any store mutation.
 pub fn check_format(md: &Path) -> Result<()> {
     let marker = fs::contained(md, ".docrag-format")?;
-    match std::fs::read(&marker) {
+    match fs::os::read(&marker) {
         Ok(version) if version == FORMAT => Ok(()),
         Ok(_) => invalid("Unknown store format. Use a writer matching this store."),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

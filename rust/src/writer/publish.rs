@@ -4,7 +4,7 @@
 //! any other error), Markdown, manifests and read-only originals, versions and latest per document, `--replace`
 //! archiving the replaced original. Locks, the journal and its replay are in `lock.rs`, `journal.rs`, `recover.rs`.
 //!
-//! Several documents publish in groups of up to 500 with one journal each (`Batch`, store.py `PublicationBatch`),
+//! Several documents publish in groups of up to 500 with one journal each (`Batch`, 0.4's store.py `PublicationBatch`),
 //! named against one snapshot; a snapshot that goes stale is retried once, then documents publish one at a time.
 //!
 //! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
@@ -144,7 +144,7 @@ fn ask_replace(ver: &str, rel: &str) -> bool {
 /// `store.graph_owners`: SharePoint's reserved document keys (`md/.sharepoint_items.json`).
 fn graph_owners(md: &Path) -> Result<BTreeMap<String, Vec<String>>> {
     let path = wfs::contained(md, ".sharepoint_items.json")?;
-    let bytes = match fs::read(&path) {
+    let bytes = match wfs::os::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             wfs::confirmed_missing(&path, e)?;
@@ -173,7 +173,7 @@ fn unzst(path: &str) -> &str {
 
 /// Decode a stored document: exactly one complete zstd frame for `.zst`, checked against its row.
 fn read_text_maybe_zst(path: &Path, row: &Row) -> Option<String> {
-    let data = fs::read(path).ok()?;
+    let data = wfs::os::read(path).ok()?;
     let data = if path.extension().is_some_and(|e| e == "zst") { one_frame(&data)? } else { data };
     if !checksum_matches(path, row, &wfs::sha256_hex(&data), false) {
         return None;
@@ -199,7 +199,7 @@ fn checksum_matches(path: &Path, row: &Row, digest: &str, retry: bool) -> bool {
     }
     if path.extension().is_none_or(|e| e != "zst") {
         let Ok(sum) = recover::plain_checksum(path, &row.md_path) else { return false };
-        match fs::read(sum) {
+        match wfs::os::read(sum) {
             Ok(saved) => return saved == digest.as_bytes(),
             Err(_) if retry && row.md_sha256.is_empty() => return row.docling_version.is_empty() && digest == row.raw_sha256,
             Err(_) => {}
@@ -228,13 +228,13 @@ fn readable_markdown(path: &Path, row: &Row) -> bool {
         let folder = assets.file_name().unwrap().to_string_lossy().into_owned();
         return mdimages::linked_figures(&text, &folder).iter().all(|name| {
             let fig = assets.join(name);
-            not_link(&assets) && not_link(&fig) && fig.is_file() && fs::read(&fig).is_ok_and(|b| store::complete_png(&b))
+            not_link(&assets) && not_link(&fig) && fig.is_file() && wfs::os::read(&fig).is_ok_and(|b| store::complete_png(&b))
         });
     }
     if !zst {
         return wfs::file_hash(path).is_ok_and(|d| checksum_matches(path, row, &d, true));
     }
-    match fs::read(path).ok().and_then(|data| one_frame(&data)) {
+    match wfs::os::read(path).ok().and_then(|data| one_frame(&data)) {
         Some(text) => checksum_matches(path, row, &wfs::sha256_hex(&text), false),
         None => false,
     }
@@ -242,7 +242,7 @@ fn readable_markdown(path: &Path, row: &Row) -> bool {
 
 // ---------- publication in groups (store.PublicationBatch) ----------
 
-/// Documents per publication (store.py `PUBLICATION_SIZE`). A crash loses at most one unpublished group of
+/// Documents per publication (0.4's store.py `PUBLICATION_SIZE`). A crash loses at most one unpublished group of
 /// conversions; each publication rewrites the version's whole manifest once.
 const PUBLICATION_SIZE: usize = 500;
 
@@ -332,7 +332,7 @@ impl Batch {
     /// The `.publication` token: a publication by any writer changes it.
     fn generation(md: &Path) -> Result<Option<Vec<u8>>> {
         let path = md.join(".publication");
-        match fs::read(&path) {
+        match wfs::os::read(&path) {
             Ok(b) => Ok(Some(b)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 // A misreported marker would make a concurrent publication look like no change.
@@ -353,7 +353,7 @@ impl Batch {
         let key = ver.to_lowercase();
         if !self.folders.contains_key(&key) {
             let folder = wfs::contained(tool, &ver)?;
-            fs::create_dir_all(&folder)?;
+            wfs::os::create_dir_all(&folder)?;
             self.folders.insert(key.clone(), folder.clone());
             self.manifests.insert(folder, rows::Rows::new());
         }
@@ -416,7 +416,7 @@ impl Batch {
     }
 }
 
-/// Publish `files` (cli.py `publish`): with a batch in groups of [`PUBLICATION_SIZE`], one journal each,
+/// Publish `files` (0.4's cli.py `publish`): with a batch in groups of [`PUBLICATION_SIZE`], one journal each,
 /// otherwise one document at a time. `results` gets each published group's rows; `current` names what was being
 /// added when it fails.
 #[allow(clippy::too_many_arguments)]
@@ -447,7 +447,7 @@ fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &
                 }
             }
         }
-        // cli.py `flush`: publish what was prepared, even when a document failed or a signal arrived.
+        // 0.4's cli.py `flush`: publish what was prepared, even when a document failed or a signal arrived.
         let mut completed = prepared;
         let flushed = match batch.as_deref_mut() {
             Some(b) => b.finish(roots).inspect_err(|e| {
@@ -598,7 +598,7 @@ impl Doc<'_> {
                 wfs::check_names(&folder, &format!("{stage_name}/{assets_name}"))?;
             }
             if batch.is_none() {
-                fs::create_dir_all(&folder)?;
+                wfs::os::create_dir_all(&folder)?;
             }
             (md_name, ver, name, replacing, md_rel, raw_rel, dest, assets, stage)
         };
@@ -657,7 +657,7 @@ impl Doc<'_> {
             let figured = matches.first().is_some_and(|m| !m.docling_version.is_empty());
             if (convert_body || figured) && wfs::exists(&assets)? {
                 let unrelated = || -> io::Result<bool> {
-                    for f in fs::read_dir(&assets)? {
+                    for f in wfs::os::read_dir(&assets)? {
                         let f = f?.path();
                         let n = f.file_name().unwrap().to_string_lossy().into_owned();
                         let digits = n.strip_prefix("fig_").and_then(|n| n.strip_suffix(".png")).unwrap_or("");
@@ -765,7 +765,7 @@ impl Doc<'_> {
                     Error::Invalid(format!("Cannot convert {}. Check the document and retry. {reason}", self.rel))
                 })?,
             };
-            if let Ok(figures) = fs::read_dir(stage.join(&assets_name)) {
+            if let Ok(figures) = wfs::os::read_dir(stage.join(&assets_name)) {
                 for f in figures {
                     wfs::check_names(&assets, &f?.file_name().to_string_lossy())?;
                 }
@@ -776,10 +776,10 @@ impl Doc<'_> {
             &mut in_memory
         } else {
             // A text file is copied as it streams in, never held whole, as Python copies it.
-            from_file = io::BufReader::new(fs::File::open(self.snapshot)?);
+            from_file = io::BufReader::new(wfs::os::open(self.snapshot)?);
             &mut from_file
         };
-        let staged = plan::stage_markdown(&stage.join(".doc"), body, self.rel, o.compress).map_err(|e| Error::Io(wfs::eio(e)))?;
+        let staged = plan::stage_markdown(&stage.join(".doc"), body, self.rel, o.compress)?;
         let mut row = Row {
             md_path: md_rel.clone(),
             raw_path: raw_rel.clone(),
@@ -829,7 +829,7 @@ impl Doc<'_> {
                 }
             }
         }
-        fs::create_dir_all(wfs::parent(&dest))?;
+        wfs::os::create_dir_all(wfs::parent(&dest))?;
         if let Some(prior) = &old {
             if prior.raw_path.is_empty() {
                 let rel = format!(".unmanifested/{}/{}", prior.raw_sha256, prior.md_path);
@@ -934,12 +934,12 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
 #[cfg(unix)]
 fn mode_of(path: &Path) -> io::Result<u32> {
     use std::os::unix::fs::PermissionsExt;
-    Ok(fs::metadata(path)?.permissions().mode())
+    Ok(wfs::os::metadata(path)?.permissions().mode())
 }
 
 #[cfg(not(unix))]
 fn mode_of(path: &Path) -> io::Result<u32> {
-    Ok(if fs::metadata(path)?.permissions().readonly() { 0o444 } else { 0o666 })
+    Ok(if wfs::os::metadata(path)?.permissions().readonly() { 0o444 } else { 0o666 })
 }
 
 /// `store.prepare_archive`: verify an earlier archive copy, or stage a read-only copy of the replaced original.
@@ -958,8 +958,7 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
         }
         source = dest.clone();
     } else if !original.is_file() {
-        return Err(Error::Io(wfs::not_found(format!(
-            "Missing original. Restore it from backup before replacing.: '{}'", original.shown()))));
+        return Err(Error::Io(wfs::errno_enoent("Missing original. Restore it from backup before replacing.", &original)));
     }
     let tmp = wfs::prepare_write(&dest, wfs::Data::File(&source), &old.raw_sha256)?;
     cleanup.temporaries.push(tmp.clone());
@@ -977,7 +976,7 @@ fn keep_imported_figures(roots: &Roots, rel: &str, old: &Row, assets: &Path, new
                          marker: &str) -> Result<()> {
     let mut present: Vec<PathBuf> = Vec::new();
     if wfs::is_dir(assets)? {
-        for f in fs::read_dir(assets)? {
+        for f in wfs::os::read_dir(assets)? {
             present.push(f?.path());
         }
     }
@@ -994,7 +993,7 @@ fn keep_imported_figures(roots: &Roots, rel: &str, old: &Row, assets: &Path, new
     let text = wfs::contained(&roots.md, &old.md_path).ok().and_then(|p| read_text_maybe_zst(&p, old));
     match text {
         // Without the stored Markdown, only the recorded image digest says which images were published.
-        None if marker != old.docling_version => match fs::read_dir(new) {
+        None if marker != old.docling_version => match wfs::os::read_dir(new) {
             Ok(entries) if new.is_dir() => {
                 for e in entries {
                     changed.insert(e?.file_name().to_string_lossy().into_owned());
@@ -1024,7 +1023,7 @@ fn keep_imported_figures(roots: &Roots, rel: &str, old: &Row, assets: &Path, new
         let dest = folder.join(name_of(figure));
         let digest = wfs::file_hash(figure)?;
         if !(dest.is_file() && wfs::file_hash(&dest)? == digest) {
-            fs::create_dir_all(&folder)?;
+            wfs::os::create_dir_all(&folder)?;
             wfs::atomic_write(&dest, wfs::Data::File(figure), &digest)?;
         }
     }
@@ -1041,7 +1040,7 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
         // A new file (default permissions), so the original keeps only the permissions both allow, as Python's
         // copyfile and chmod give it.
         let mut out = fs::File::create_new(&snapshot)?;
-        io::copy(&mut fs::File::open(src)?, &mut out)?;
+        io::copy(&mut wfs::os::open(src)?, &mut out)?;
         out.sync_all()?;
         let mode = mode_of(&snapshot)? & mode_of(src)? & 0o666;
         wfs::set_mode(&snapshot, mode)?;
@@ -1080,7 +1079,7 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
     let mut retry = o.clone();
     loop {
         match doc.ingest_once(&retry, batch.as_deref_mut())? {
-            // cli.py puts a Markdown file's image warnings on its own result.
+            // 0.4's cli.py puts a Markdown file's image warnings on its own result.
             Once::Done(mut v) => {
                 if !image_warnings.is_empty() {
                     if !v["warnings"].is_array() {
@@ -1101,9 +1100,9 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
     }
 }
 
-// ---------- the command (cli.py) ----------
+// ---------- the command (0.4's cli.py) ----------
 
-/// Where `collect` unpacks archives, and the limits it applies (cli.py `_collect`'s `unzip_dir` and `limits`).
+/// Where `collect` unpacks archives, and the limits it applies (0.4's cli.py `_collect`'s `unzip_dir` and `limits`).
 struct Unzip<'a> {
     dir: &'a Path,
     limits: super::unpack::Limits,
@@ -1128,7 +1127,7 @@ impl Unzip<'_> {
 }
 
 /// The files to add, as (name to store it under, file): a file keeps its name (or `--name`), a folder is walked in
-/// name order and keeps its subfolders, and an archive is unpacked with its members under its own folder (cli.py
+/// name order and keeps its subfolders, and an archive is unpacked with its members under its own folder (0.4's cli.py
 /// `_collect`).
 fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unzip, errors: &mut Vec<String>,
            warnings: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>> {
@@ -1193,7 +1192,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
     Ok(out)
 }
 
-/// cli.py `_naming_inputs`: a renamed single file is named knowing its converted siblings.
+/// 0.4's cli.py `_naming_inputs`: a renamed single file is named knowing its converted siblings.
 fn naming_inputs(files: &[(String, PathBuf)]) -> Vec<String> {
     let mut names: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
     let [(rel, src)] = files else { return names };
@@ -1203,7 +1202,7 @@ fn naming_inputs(files: &[(String, PathBuf)]) -> Vec<String> {
         return names;
     }
     let base = plan::md_name_for(&src_name, false);
-    let Ok(entries) = fs::read_dir(wfs::parent(src)) else { return names };
+    let Ok(entries) = wfs::os::read_dir(wfs::parent(src)) else { return names };
     for other in entries.flatten() {
         let other_name = other.file_name().to_string_lossy().into_owned();
         let path = other.path();
@@ -1260,23 +1259,23 @@ struct Failure {
     message: String,
 }
 
-/// The reason cli.py gives for a failed add of `current` into the store at `md` (an operating system error does
-/// not name its file here, so Python's fallbacks apply: the store folder and the document).
+/// The reason 0.4's cli.py gives for a failed add of `current` into the store at `md`: an operating system error names
+/// its file, else Python's fallbacks apply (the store folder and the document).
 fn describe(e: &Error, md: &Path, current: &str) -> String {
     match e {
         Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => {
-            format!("The disk holding {} is full. Free space and retry.", md.shown())
+            format!("The disk holding {} is full. Free space and retry.", wfs::filename(io).unwrap_or(md).shown())
         }
         Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
-            format!("Writers need write access to md/, raw/ and archive/. Check permissions for {current} and retry. {}",
-                    wfs::py_os_error(io, None))
+            format!("Writers need write access to md/, raw/ and archive/. Check permissions for {} and retry. {}",
+                    wfs::filename(io).map_or_else(|| current.to_string(), |p| p.shown()), wfs::py_os_error(io, None))
         }
         Error::Io(io) => wfs::py_os_error(io, None),
         other => other.to_string(),
     }
 }
 
-/// The add itself (cli.py `_execute`, the `add` branch), filling `results` and `warnings` as it goes.
+/// The add itself (0.4's cli.py `_execute`, the `add` branch), filling `results` and `warnings` as it goes.
 fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warnings: &mut Vec<String>, started: &mut bool) -> std::result::Result<(), Failure> {
     let fail = |message: String| Failure { exists: false, interrupted: false, message };
     let cfg = crate::engine::load_config(config).map_err(fail)?;
@@ -1290,7 +1289,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
     }
-    // Before any file is collected an error reaches cli.py `main`, which words it as `init::message` does.
+    // Before any file is collected an error reaches 0.4's cli.py `main`, which words it as `init::message` does.
     let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: super::init::message(&e) };
     let roots = Roots::resolve(&md_dir, &originals.raw, &originals.archive).map_err(wrap)?;
     super::validate_roots(&roots).map_err(wrap)?;
@@ -1331,7 +1330,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         let limits = super::unpack::Limits { files: cfg.max_archive_files, gb: cfg.max_unpacked_gb };
         let mut unzip = Unzip { dir: unzip_dir.path(), limits, reserved: Default::default(), next: 0 };
         files = collect(&a.paths, a.name.as_deref(), &roots, &mut unzip, &mut errors, warnings)?;
-        // cli.py: a Markdown file's images are looked up beside it, in the folder or archive it came from; a file
+        // 0.4's cli.py: a Markdown file's images are looked up beside it, in the folder or archive it came from; a file
         // given on its own brings none, even with --name subfolders.
         let image_root = |rel: &str, path: &Path| -> Option<PathBuf> {
             if a.paths.iter().any(|p| p == path) {
@@ -1385,7 +1384,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         let before = stop::stopping();
         refresh_indexes(&roots, results);
         if !before && stop::stopping() {
-            // cli.py: the signal raises KeyboardInterrupt inside the refresh, which skips printing the results, and
+            // 0.4: the signal raises KeyboardInterrupt inside the refresh, which skips printing the results, and
             // `main` reports it.
             *started = false;
             return Err(Failure { exists: false, interrupted: true,
@@ -1430,7 +1429,7 @@ pub fn docmill_path(cfg: &crate::engine::Config) -> String {
     }
 }
 
-/// ingest.py `refresh_indexes`: refresh each affected version folder once, after the add. A stored document
+/// 0.4's ingest.py `refresh_indexes`: refresh each affected version folder once, after the add. A stored document
 /// survives an index failure: the failure becomes a warning on the folder's last result.
 pub fn refresh_indexes(roots: &Roots, results: &mut [Value]) {
     let mut last: BTreeMap<String, usize> = BTreeMap::new();
@@ -1454,7 +1453,7 @@ pub fn refresh_indexes(roots: &Roots, results: &mut [Value]) {
     }
 }
 
-/// One file a sync hands to the writer in this process, as `docrag-ingest add FILE --name REL` gets it.
+/// One file a sync hands to the writer in this process, as 0.4's `docrag-ingest add FILE --name REL` gets it.
 pub struct Handed<'a> {
     pub path: &'a Path,
     pub rel: &'a str,
@@ -1502,7 +1501,7 @@ impl Handed<'_> {
 }
 
 /// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
-/// 3) and the sentence `docrag-ingest add` reports.
+/// 3) and the sentence 0.4's `docrag-ingest add` reports.
 pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool, String)> {
     let o = Opts { markdown_name: String::new(), ..h.opts() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
@@ -1523,7 +1522,7 @@ pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool
     })
 }
 
-/// A sync's publication groups (sharepoint.py: one `PublicationBatch` per sync run, `_sync_batches`): each file is
+/// A sync's publication groups (0.4: one `PublicationBatch` per sync run, `_sync_batches`): each file is
 /// prepared against one naming snapshot, and the prepared ones are published [`PUBLICATION_SIZE`] at a time with one
 /// journal. A step that finds another writer's publication since the snapshot fails with [`BATCH_CHANGED`]; the
 /// sync then starts over (`_retry_sync`).
@@ -1534,7 +1533,7 @@ pub struct SyncBatch {
     publishing: bool,
 }
 
-/// A failed document as a sync reports it (sharepoint.py: `f"{rel}: {exc}"`, the exception's own text).
+/// A failed document as a sync reports it (0.4's sharepoint.py: `f"{rel}: {exc}"`, the exception's own text).
 fn sync_error(e: &Error) -> String {
     match e {
         e if is_batch_changed(e) => BATCH_CHANGED.to_owned(),
@@ -1583,7 +1582,7 @@ impl SyncBatch {
         self.batch.owners.insert(key.to_owned(), vec![drive.to_owned(), item.to_owned()]);
     }
 
-    /// Prepare one file for the current group (ingest.py `ingest_path` with `o.batch`), named `h.markdown_name`.
+    /// Prepare one file for the current group (0.4's ingest.py `ingest_path` with `o.batch`), named `h.markdown_name`.
     /// Returns its result row, or whether the version exists and the reason, as the sync reports it.
     pub fn add(&mut self, h: &Handed) -> std::result::Result<Value, (bool, String)> {
         let o = h.opts();
@@ -1611,7 +1610,7 @@ impl SyncBatch {
     }
 }
 
-/// `docrag writer-add`: returns the exit code.
+/// `docrag add`: returns the exit code.
 pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
     if a.from_github.is_some() {
         return crate::sync::github_add(a, config);
@@ -1658,7 +1657,7 @@ mod tests {
     #[test]
     fn failures_read_as_cli_py_words_them() {
         let full = Error::Io(io::Error::from_raw_os_error(libc::ENOSPC));
-        // cli.py: `exc.filename or md`; a failed write names no file, so the store folder as given.
+        // 0.4's cli.py: `exc.filename or md`; a failed write names no file, so the store folder as given.
         assert_eq!(describe(&full, Path::new("store/md"), "a.pdf"), "The disk holding store/md is full. Free space and retry.");
         let denied = Error::Io(io::Error::from_raw_os_error(libc::EACCES));
         assert_eq!(describe(&denied, Path::new("md"), "a.pdf"),

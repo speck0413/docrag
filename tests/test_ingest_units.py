@@ -391,12 +391,13 @@ def test_graph_refuses_non_utf8_name(tmp_path, env, graph):
 
 
 def test_graph_refuses_a_name_that_is_not_unicode(tmp_path, env, graph):
-    """A name with a lone surrogate (`\\udcff`, no UTF-8 form): the Graph answer is refused and nothing is written.
-    docrag 0.4 refused only that item, with "UTF-8" in its error."""
+    """A name with a lone surrogate (`\\udcff`, no UTF-8 form): that item is refused, with "UTF-8" in its error, as
+    docrag 0.4 refused it, and the checkpoint is not advanced (test_sync_rust.py compares the rest with 0.4)."""
     graph.files = {"i1": ("bad\udcff.md", "Shared Documents/Specs")}
     r = sharepoint(tmp_path, env, graph)
-    assert r.returncode == 1 and "Unreadable answer from Microsoft Graph" in r.stderr, r.stdout + r.stderr
-    assert not list((tmp_path / "md").rglob("manifest.tsv"))
+    result = out(r)
+    assert r.returncode == 1 and not result["ingested"] and "UTF-8" in result["errors"][0], result
+    assert "bad\\udcff.md" in r.stdout  # escaped in the JSON, as Python wrote it
     assert not (tmp_path / "md/.sharepoint_delta.json").exists()
 
 

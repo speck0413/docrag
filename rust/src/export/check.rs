@@ -1,5 +1,5 @@
-//! The checks docling-core 2.110 makes on a DoclingDocument, so the Rust exporter refuses what the Python writer
-//! refuses (`DoclingDocument.model_validate`, then the references its export resolves), with the same reason.
+//! The checks docling-core 2.110 makes on a DoclingDocument, so the exporter refuses what docrag 0.4's Python
+//! writer refused (`DoclingDocument.model_validate`, then the references its export resolves), with the same reason.
 //!
 //! Python's reason is the text of the exception docling-core raises, collapsed to one line: `list index out of
 //! range` for a reference past the end of its list, for instance. A pydantic validation error adds the field path
@@ -264,7 +264,7 @@ pub fn document(doc: &V) -> Result<(), String> {
     Ok(())
 }
 
-/// What docling-core repairs when it reads a document, which the Rust writer does not copy: it refuses such a
+/// What docling-core repairs when it reads a document, which the writer does not copy: it refuses such a
 /// document instead of writing it differently. A list item outside a list is moved into a new one
 /// (`validate_misplaced_list_items`), `annotations` move into `meta`, and documents older than schema 1.11 get
 /// spaces between inline runs (1.0.0: page headers and footers move to the furniture).

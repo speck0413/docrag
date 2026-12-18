@@ -1,5 +1,5 @@
-//! Manifest rows as the writer reads and writes them (`manifest.tsv` per version folder), byte for byte as the
-//! Python writer does.
+//! Manifest rows as the writer reads and writes them (`manifest.tsv` per version folder), byte for byte as
+//! docrag 0.4's Python writer did.
 
 use crate::writer::fs::Shown;
 use super::fs::{self as wfs, Data};
@@ -205,7 +205,7 @@ pub fn manifested_name(name: &str) -> Result<String> {
 /// Read and validate one manifest. With `confirm` (recovery), a missing manifest is accepted only when a
 /// listing agrees.
 pub fn read_manifest(path: &Path, confirm: bool) -> Result<Rows> {
-    let bytes = match fs::read(path) {
+    let bytes = match wfs::os::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if confirm {
@@ -255,9 +255,9 @@ pub fn write_manifest(folder: &Path, rows: &Rows) -> Result<()> {
     wfs::atomic_write(&folder.join("manifest.tsv"), Data::Bytes(manifest_text(rows, false).as_bytes()), "")
 }
 
-fn listed_missing(path: &Path, e: io::Error) -> Error {
-    Error::Io(wfs::eio(format!(
-        "{} was listed but then reported missing. Check that the store's storage is reachable, then retry the command ({e})",
+fn listed_missing(path: &Path, _lookup_error: io::Error) -> Error {
+    Error::Io(wfs::errno_eio(format!(
+        "{} was listed but then reported missing. Check that the store's storage is reachable, then retry the command",
         path.shown()
     )))
 }
@@ -265,7 +265,7 @@ fn listed_missing(path: &Path, e: io::Error) -> Error {
 /// The version folders of a tool, every answer confirmed: a missing tool folder must be confirmed by a listing,
 /// and a listed entry that then looks missing is an error.
 pub fn version_folders(tool: &Path) -> Result<Vec<PathBuf>> {
-    let entries = match fs::read_dir(tool) {
+    let entries = match wfs::os::read_dir(tool) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             wfs::confirmed_missing(tool, e)?;
@@ -281,7 +281,7 @@ pub fn version_folders(tool: &Path) -> Result<Vec<PathBuf>> {
             continue;
         }
         let path = tool.join(&name);
-        match fs::metadata(&path) {
+        match wfs::os::metadata(&path) {
             Ok(m) if m.is_dir() => folders.push(path),
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -310,7 +310,7 @@ pub fn tool_manifests(tool: &Path) -> Result<Manifests> {
 
 /// Visible subfolders in name order, not following links. A listed entry that then looks missing is an error.
 fn real_subfolders(folder: &Path) -> Result<Vec<PathBuf>> {
-    let mut names: Vec<_> = fs::read_dir(folder)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
+    let mut names: Vec<_> = wfs::os::read_dir(folder)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
     names.sort();
     let mut out = Vec::new();
     for name in names {
@@ -332,7 +332,7 @@ fn real_subfolders(folder: &Path) -> Result<Vec<PathBuf>> {
 /// confirmed: the ownership scan and the retirement of originals trust it to be complete.
 pub fn load_all_manifests(md: &Path, cached: Option<&Manifests>) -> Result<BTreeMap<String, Row>> {
     let mut out = BTreeMap::new();
-    if let Err(e) = fs::metadata(md) {
+    if let Err(e) = wfs::os::metadata(md) {
         if e.kind() == io::ErrorKind::NotFound {
             wfs::confirmed_missing(md, e)?; // a misreported root must not hide every manifest
             return Ok(out);

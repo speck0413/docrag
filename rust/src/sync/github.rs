@@ -1,5 +1,5 @@
-//! Shallow, non-interactive GitHub imports at one commit (port of `github.py` and the `--from-github` branch of
-//! `docrag-ingest add`). Git never receives credentials on argv: a token travels in Git's environment config.
+//! Shallow, non-interactive GitHub imports at one commit (port of 0.4's `github.py` and the `--from-github` branch of
+//! 0.4's `docrag-ingest add`). Git never receives credentials on argv: a token travels in Git's environment config.
 
 use crate::writer::fs::Shown;
 use super::{fold, ingest, locked, quote, IngestError, IngestFile, SyncOpts, IMAGE_EXTS};
@@ -355,7 +355,7 @@ pub fn removed(rows: &[store::Meta], files: &[(String, PathBuf)], prefix: &str, 
         .collect()
 }
 
-/// `docrag-ingest add --from-github`: check out, then hand each file over with its provenance. Prints the
+/// 0.4's `docrag-ingest add --from-github`: check out, then hand each file over with its provenance. Prints the
 /// results (also the completed ones of a failed import), as the Python command does.
 pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<(), IngestError> {
     let failed = IngestError::Failed;
@@ -416,7 +416,7 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
         }
         Ok(())
     })();
-    // As docrag-ingest add: a signal before the refresh reports what was published, with the results; one during
+    // As 0.4's docrag-ingest add: a signal before the refresh reports what was published, with the results; one during
     // the refresh ends the import without them (KeyboardInterrupt raised inside the refresh).
     let stopped = crate::writer::stop::stopping();
     let outcome = if stopped {

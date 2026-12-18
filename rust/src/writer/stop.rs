@@ -1,4 +1,4 @@
-//! Termination of `docrag writer-add` (cli.py `run`'s `stop_writer`): SIGTERM, SIGINT and, on Windows, Ctrl-C and
+//! Termination of `docrag add` (as docrag 0.4's cli.py `stop_writer`): SIGTERM, SIGINT and, on Windows, Ctrl-C and
 //! Ctrl-Break only set a flag. The writer stops at its next check: before a document, while docmill runs (docmill
 //! is killed) and before a document's publication. A publication that has begun is finished first, so the journal
 //! and the reported results agree, and the add then exits 1 with "Add interrupted. Published n of m files."

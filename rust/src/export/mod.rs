@@ -1,9 +1,8 @@
-//! `docrag export-md`: docrag's stored Markdown from DoclingDocument JSON, the Rust side of `ingest.py` `_export`.
+//! docrag's stored Markdown from DoclingDocument JSON (ported from docrag 0.4's `ingest.py` `_export`).
 //!
 //! Writes the per-page layout (`<!-- page: N -->` before every page, empty pages included), one figure block per
 //! kept picture with its PNG under `<stem>_assets/`, and the `.md.zst` or `.md` file. The Markdown itself comes
-//! from `serialize`, a copy of docmill's docling-core serializer. The Python writer still publishes; it calls this
-//! only when `exporter = "rust"` is configured, so a store can be built either way and compared byte for byte.
+//! from `serialize`, a copy of docmill's docling-core serializer, byte for byte what docrag 0.4 stored.
 //!
 //! Not here: the `text in figure, from the PDF` words (they need pdfium, so the caller passes them in). Machine
 //! captions (`--caption-url`) come from `caption`.
@@ -25,7 +24,7 @@ const MIN_FIGURE_PX: u32 = 96;
 pub struct Options<'a> {
     /// Marks each picture in the serializer's output until its figure block replaces it.
     pub placeholder: &'a str,
-    /// Words the PDF prints inside each picture, by picture `self_ref` (pypdfium2 on the Python side).
+    /// Words the PDF prints inside each picture, by picture `self_ref` (pypdfium2 on docrag 0.4's Python side).
     pub figure_text: &'a HashMap<String, String>,
     /// Ask a vision model for a caption of each kept figure (`--caption-url`, `--caption-model`).
     pub caption: Option<&'a caption::Captioner<'a>>,
@@ -70,7 +69,7 @@ fn resolve<'a>(doc: &'a V, r: &V) -> Option<&'a V> {
     doc.pointer(r["$ref"].as_str()?.strip_prefix('#')?)
 }
 
-/// docling-core `fill_placeholders` as `ingest.py` defines it: each placeholder, in order, takes the matching
+/// docling-core `fill_placeholders` as 0.4's `ingest.py` defines it: each placeholder, in order, takes the matching
 /// block ('' for a skipped figure). Extra blocks go under a Figures heading; extra placeholders are dropped.
 pub fn fill_placeholders(md: &str, placeholder: &str, blocks: &[&str]) -> String {
     let mut parts = md.split(placeholder);

@@ -1,5 +1,5 @@
 //! Document sources that feed the writer: a OneDrive-synced folder, SharePoint through Microsoft Graph, and a
-//! GitHub repository at one commit (ports of `sharepoint.py` and `github.py`).
+//! GitHub repository at one commit (ports of 0.4's `sharepoint.py` and `github.py`).
 //!
 //! Every file reaches the store through [`ingest`] (or [`ingest_batched`]), which publishes it in this process with
 //! `writer::publish`; [`prepare`] and [`refresh_index`] use `writer::init` and the index refresh of `docrag add`.
@@ -124,7 +124,7 @@ impl IngestError {
     }
 }
 
-/// What docrag-ingest prints when a signal stops it outside an add's own report.
+/// What the writer prints when a signal stops it outside an add's own report (docrag 0.4's sentence).
 pub const INTERRUPTED: &str = "Add interrupted. Rerun the command to skip published files.";
 
 /// A signal stops a sync before its next file, as it stops an add (`writer::stop`): a publication that has begun
@@ -165,7 +165,7 @@ fn writer_error((exists, message): (bool, String)) -> IngestError {
     }
 }
 
-/// The OneDrive and SharePoint syncs' publication groups (one snapshot per run, as sharepoint.py's
+/// The OneDrive and SharePoint syncs' publication groups (one snapshot per run, as 0.4's sharepoint.py's
 /// `PublicationBatch`).
 pub fn batch(o: &SyncOpts) -> Result<Option<publish::SyncBatch>, String> {
     let roots = o.roots()?;
@@ -182,7 +182,7 @@ pub fn ingest_batched(file: &IngestFile, o: &SyncOpts, batch: &mut Option<publis
     b.add(&handed(file, o)).map_err(writer_error)
 }
 
-/// sharepoint.py `_sync_batches`: run the sync, then publish its last group (checking even an unchanged
+/// 0.4's sharepoint.py `_sync_batches`: run the sync, then publish its last group (checking even an unchanged
 /// snapshot) unless publishing a group failed. A failure of that last publication wins, as in Python's `finally`.
 pub fn with_batches<T>(mut batch: Option<publish::SyncBatch>, f: impl FnOnce(&mut Option<publish::SyncBatch>) -> Result<T, String>) -> Result<T, String> {
     let out = f(&mut batch);
@@ -192,7 +192,7 @@ pub fn with_batches<T>(mut batch: Option<publish::SyncBatch>, f: impl FnOnce(&mu
     out
 }
 
-/// sharepoint.py `_retry_sync`: start the sync over when another writer published since its snapshot.
+/// 0.4's sharepoint.py `_retry_sync`: start the sync over when another writer published since its snapshot.
 pub fn retry_sync<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     for _ in 0..2 {
         match f() {
@@ -223,7 +223,7 @@ pub fn refresh_index(o: &SyncOpts, touched: &mut [Value]) -> Result<Vec<String>,
     if !o.index {
         return Ok(Vec::new());
     }
-    // As sharepoint.py `finish_index`: each touched folder once, a failure a warning on its last row.
+    // As 0.4's sharepoint.py `finish_index`: each touched folder once, a failure a warning on its last row.
     publish::refresh_indexes(&o.roots()?, touched);
     Ok(touched.iter().filter_map(|row| row["warning"].as_str().map(String::from)).collect())
 }
@@ -366,7 +366,7 @@ fn options(cfg: &crate::engine::Config, c: &Common) -> Result<SyncOpts, String> 
 
 // ---------- the writer lock and the store files the syncs keep ----------
 
-/// Lock `path` with the Rust writer's lock (the Python writer's files and OS lock, 600 s wait).
+/// Lock `path` with the writer's lock (docrag 0.4's files and OS lock, 600 s wait).
 pub fn lock(path: &Path) -> Result<Lock, String> {
     Lock::acquire(path, WRITER_WAIT).map_err(|e| e.to_string())
 }
@@ -476,7 +476,7 @@ pub fn graph_owners(md: &Path) -> Result<Vec<(String, Identity)>, String> {
     Ok(out)
 }
 
-// ---------- names (ports of store.py) ----------
+// ---------- names (ports of 0.4's store.py) ----------
 
 pub fn fold(s: &str) -> String {
     unicase::UniCase::new(s).to_folded_case()
@@ -636,6 +636,10 @@ pub fn quote(s: &str, safe: &str) -> String {
 fn py_str(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
     for c in s.chars() {
+        if let Some(surrogate) = graph::lone_surrogate(c) {
+            out.push_str(&format!("\\u{surrogate:04x}")); // as Python writes a lone surrogate
+            continue;
+        }
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),

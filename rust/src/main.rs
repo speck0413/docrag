@@ -218,7 +218,7 @@ enum Cmd {
         #[arg(long, help = "Use this local Markdown store directory instead of configured sources")]
         md: Option<PathBuf>,
     },
-    /// Check DoclingDocument JSON files as the Rust writer checks docmill's output, one JSON line per file (tests)
+    /// Check DoclingDocument JSON files as the writer checks docmill's output, one JSON line per file (tests)
     #[command(hide = true, name = "check-docling")]
     CheckDocling { files: Vec<PathBuf> },
     /// Unpack one .zip, .tar.gz or .tar.zst with the writer's limits and print its members as JSON (tests)

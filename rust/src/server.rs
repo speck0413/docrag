@@ -1,6 +1,6 @@
 //! HTTP server over one local store (no auth or TLS: put it behind whatever your deployment uses).
 //! Reads go straight to the store on disk, so ingests show up immediately.
-//! `/v1/ingest` needs the server's own `allow_upload` and runs `docrag-ingest` on this machine.
+//! `/v1/ingest` needs the server's own `allow_upload` and runs `docrag add` on this machine.
 
 use crate::engine::pct_decode;
 use crate::filters::Filters;

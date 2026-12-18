@@ -2632,25 +2632,23 @@ def test_recovery_keeps_a_new_document_whose_manifest_was_written(tmp_path, env,
         for name in ("md", "raw", "archive"):
             shutil.copytree(tmp_path / name, tmp_path / "py" / name, symlinks=True)
     r = docrag(["clean-stages", *roots(tmp_path)], tmp_path, env)
-    # docrag words the OS error its own way (test_lost_stage_error_names_the_stage_as_python_did): compare the rest.
     golden.check(_c2_answer(r, tmp_path), lambda: _c2_answer(
         py_ingest(["clean-stages", *roots(tmp_path / "py")], tmp_path, env), tmp_path / "py"),
-        normalize=_c2_without_os_error)
+        normalize=_c2_on_the_copy)
     assert r.returncode == 1 and "y.md remains journalled" in r.stderr, r.stderr
     assert (md / ".pending.json").exists()
 
 
-def _c2_without_os_error(answer: dict) -> dict:
-    return {**answer, "stderr": re.sub(r"(remains journalled\.) .*? (Fix the problem)", r"\1 <error> \2",
-                                       answer["stderr"])}
+def _c2_on_the_copy(answer: dict) -> dict:
+    """The OS error names the stage as Python's repr() prints it, which `STORE` does not mask on Windows (repr
+    doubles its backslashes): docrag 0.4 ran on the copy in <tmp>/py, docrag on <tmp>."""
+    return {**answer, "stderr": answer["stderr"].replace(r"<tmp>\\py\\", r"<tmp>\\")}
 
 
-@pytest.mark.xfail(strict=True, reason="Rust bug: an OS error in a recovery warning loses Python's "
-                                       "'[Errno 2] No such file or directory: <path>' wording and the path")
 def test_lost_stage_error_names_the_stage_as_python_did(tmp_path, env, monkeypatch):
-    """docrag 0.4 said which file was missing: "[Errno 2] No such file or directory: '<stage>'". The store is the
-    one test_recovery_keeps_a_new_document_whose_manifest_was_written recorded (no golden of its own, so the
-    expected failure cannot hide a missing one)."""
+    """docrag 0.4 said which file was missing: "[Errno 2] No such file or directory: '<stage>'" ("[WinError 2] The
+    system cannot find the file specified: ..." on Windows). The store is the one
+    test_recovery_keeps_a_new_document_whose_manifest_was_written recorded."""
     if RECORD:
         _c2_lost_new_document(tmp_path, monkeypatch)
     else:
@@ -2659,7 +2657,9 @@ def test_lost_stage_error_names_the_stage_as_python_did(tmp_path, env, monkeypat
     stage = tmp_path / "md" / json.loads((tmp_path / "md/.pending.json").read_bytes())["stage"]
     r = docrag(["clean-stages", *roots(tmp_path)], tmp_path, env)
     assert r.returncode == 1 and "y.md remains journalled" in r.stderr, r.stderr
-    assert f"[Errno 2] No such file or directory: '{stage}'" in r.stderr, r.stderr
+    error = "[WinError 2] The system cannot find the file specified" if os.name == "nt" else \
+        "[Errno 2] No such file or directory"
+    assert f"{error}: {str(stage)!r}" in r.stderr, r.stderr
 
 
 @pytest.mark.parametrize("lie", ["batch-manifest", "latest-folder", "writer-journal"])
@@ -2778,6 +2778,10 @@ if b"obstruct" in _data:
 if b"swap" in _data:
     for _role, _root in json.loads(os.environ["D_SWAP"]).items():
         Path(_root, ".docrag-owner").write_bytes(f"{_role} {'0' * 32}\n".encode())
+if b"remount" in _data:  # another, empty storage is mounted where the store was: no markers, no stage
+    for _root in json.loads(os.environ["D_REMOUNT"]):
+        os.rename(_root, _root + ".offline")
+        os.mkdir(_root)
 '''
 
 
@@ -3731,6 +3735,88 @@ def test_upload_rechecks_identity_at_batch_publication(tmp_path, env):
     assert r.returncode == 1 and "mount" in r.stderr, r.stderr
     assert not list(md.rglob("manifest.tsv")) and not (md / ".pending.json").exists()
     assert not list(raw.rglob("*.html"))
+
+
+def _e_answer(r, root: Path) -> dict:
+    """A writer command's answer with the store's folder (as str() and as repr() print it) and the random names of
+    temporaries and stages masked."""
+    def mask(text: str) -> str:
+        for shown in (str(root).replace("\\", "\\\\"), str(root)):
+            text = text.replace(shown, "STORE")
+        return re.sub(r"\.(stage-|ingest-stage\.)[0-9a-f]{32}", r".\1<hex>", text)
+    return {"code": r.returncode, "stdout": mask(r.stdout), "stderr": mask(r.stderr)}
+
+
+def _e_files(root: Path) -> list[str]:
+    return sorted(re.sub(r"\.ingest-stage\.[0-9a-f]{32}", ".ingest-stage.<hex>", p.relative_to(root).as_posix())
+                  for p in root.rglob("*") if p.name != ".docrag-py.toml")  # the Python writer's config
+
+
+def _e_run(tmp_path: Path, env: dict, golden, steps) -> None:
+    """Run `steps(add, root)` against a docrag store and (while recording) a docrag 0.4 store, and compare every
+    answer and the files left."""
+    def run(writer):
+        root = tmp_path / writer
+        (root / "in").mkdir(parents=True)
+        for name, text in (("a.md", "a\n"), ("b.md", "b\n")):
+            (root / "in" / name).write_text(text)
+        (root / "c.md").write_text("c\n")
+
+        def add(*args):
+            args = ["add", *args, *roots(root), "--vendor", "v", "--tool", "t", "--no-compress", "--no-index"]
+            return _e_answer(docrag(args, root, env) if writer == "rs" else py_ingest(args, root, env), root)
+        return {"answers": steps(add, root), "files": _e_files(root)}
+    golden.check(run("rs"), lambda: run("py"))
+
+
+@POSIX_USER
+def test_a_read_only_folder_is_named_in_the_permission_message(tmp_path, env, golden):
+    """A folder the writer cannot write to: the message names the file the system refused, as docrag 0.4's did
+    (its OSError.filename), not the document."""
+    def steps(add, root):
+        assert add(str(root / "c.md"), "--version", "1")["code"] == 0
+        answers = []
+        for folder, version in (("md", "2"), ("md/docs/v/t", "3")):
+            (root / folder).chmod(0o555)
+            try:
+                answers += [add(str(root / "c.md"), "--version", version), add(str(root / "in"), "--version", version)]
+            finally:
+                (root / folder).chmod(0o755)
+        return answers
+    _e_run(tmp_path, env, golden, steps)
+
+
+def test_a_folder_in_place_of_the_publication_token(tmp_path, env, golden):
+    """md/.publication replaced by a folder: a single add journals its publication and then cannot write the
+    token, a batch cannot read it, as in docrag 0.4, with 0.4's messages (both paths of the failed rename)."""
+    def steps(add, root):
+        assert add(str(root / "c.md"), "--version", "1")["code"] == 0
+        (root / "md/.publication").unlink()
+        (root / "md/.publication").mkdir()
+        return [add(str(root / "in"), "--version", "1"), add(str(root / "c.md"), "--version", "2"),
+                add(str(root / "in"), "--version", "1")]
+    _e_run(tmp_path, env, golden, steps)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot move a folder the writer has open")
+@pytest.mark.parametrize("expected", [False, True])
+def test_another_storage_mounted_during_a_conversion(tmp_path, env, golden, expected):
+    """The store's folders are replaced by empty ones (another storage mounted, without the stage) while a document
+    converts: docrag refuses as docrag 0.4 did, with its message. With DOCRAG_EXPECTED_STORE_ID (uploads) the
+    refusal names the mount."""
+    _d_docmill(tmp_path, env)
+
+    def steps(add, root):
+        assert add(str(root / "c.md"), "--version", "1")["code"] == 0
+        (root / "doc.html").write_text("remount\n")
+        env["D_REMOUNT"] = json.dumps([str(root / name) for name in ("md", "raw", "archive")])
+        if expected:
+            env["DOCRAG_EXPECTED_STORE_ID"] = (root / "md/.docrag-owner").read_text().split()[1]
+        try:
+            return [add(str(root / "doc.html"), "--version", "2")]
+        finally:
+            env.pop("DOCRAG_EXPECTED_STORE_ID", None)
+    _e_run(tmp_path, env, golden, steps)
 
 
 # test_interrupt_at_stage_creation_withdraws_registration: dropped. It interrupted Python's Path.mkdir right after

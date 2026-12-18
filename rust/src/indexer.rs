@@ -1,13 +1,13 @@
-//! `docrag index-build`: the search index writer of `search.py` (`index_store`, `index_folder`) in Rust, for
-//! `indexer = "rust"`. It decides whether a version folder's index is fresh, builds `chunks.tsv` and
-//! `vectors.f32`, signs `meta.json` and publishes the three files under the store lock (docs/STORE_FORMAT.md).
+//! `docrag index`: the search index writer, ported from docrag 0.4's `search.py` (`index_store`, `index_folder`).
+//! It decides whether a version folder's index is fresh, builds `chunks.tsv` and `vectors.f32`, signs `meta.json`
+//! and publishes the three files under the store lock (docs/STORE_FORMAT.md).
 //!
-//! `meta.json` records the builder (`"indexer": "rust"`; absent means Python). An index built by the other
-//! builder is stale, so Python and Rust vectors never mix in one store's index (owner decision, 2026-12-15).
-//! The chunking must stay identical to `search.py` `chunk_ranges` (AGENTS.md rule 3).
+//! `meta.json` records the builder (`"indexer": "rust"`; absent means docrag 0.4's Python indexer). An index 0.4
+//! built is stale, so 0.4's and docrag's vectors never mix in one store's index (owner decision, 2026-12-15).
+//! The chunking must stay identical to `search.rs` (AGENTS.md rule 3), as 0.4's `chunk_ranges` chunked.
 //!
-//! The lock files are the Python writer's (`store.Lock`): `md/.ingest.lock` and `<folder>/.docrag-index.lock`,
-//! taken through the Rust writer's `writer::lock` (flock on Unix, byte 0 with LockFileEx on Windows).
+//! The lock files are those docrag 0.4 used: `md/.ingest.lock` and `<folder>/.docrag-index.lock`, taken through
+//! `writer::lock` (flock on Unix, byte 0 with LockFileEx on Windows).
 use crate::writer::fs::Shown;
 use crate::writer::fs::{self as wfs, Data};
 use crate::writer::lock::{Lock, WRITER_WAIT};
@@ -20,16 +20,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The index format this writer produces (search.py `INDEX_FORMAT`).
+/// The index format this writer produces (0.4's search.py `INDEX_FORMAT`).
 const INDEX_FORMAT: u64 = 2;
 /// The value this builder writes as `meta.json` `indexer`.
 const BUILDER: &str = "rust";
 
 const CHUNK_LINES: usize = 40;
-/// Texts embedded per call, as `search.py` flushes them.
+/// Texts embedded per call, as 0.4's `search.py` flushes them.
 const BATCH: usize = 256;
 
-/// Python's `str.isspace`, used by `strip()` and regex `\s` on the Python side.
+/// Python's `str.isspace`, used by `strip()` and regex `\s` on docrag 0.4's Python side.
 fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
@@ -39,14 +39,14 @@ fn page_marker() -> &'static Regex {
     RX.get_or_init(|| Regex::new(r"<!--[\s\x1c-\x1f]*page:[\s\x1c-\x1f]*[0-9]+[\s\x1c-\x1f]*-->").unwrap())
 }
 
-/// `search.py` `_is_heading`: one to six `#` after leading whitespace, then a space or tab.
+/// 0.4's `search.py` `_is_heading`: one to six `#` after leading whitespace, then a space or tab.
 fn is_heading(line: &str) -> bool {
     let t = line.trim_start_matches(py_space);
     let n = t.len() - t.trim_start_matches('#').len();
     (1..=6).contains(&n) && t[n..].starts_with([' ', '\t'])
 }
 
-/// `search.py` `chunk_ranges`: a new chunk at every heading and after 40 lines; chunks holding only whitespace
+/// 0.4's `search.py` `chunk_ranges`: a new chunk at every heading and after 40 lines; chunks holding only whitespace
 /// and page markers are dropped. 1-based inclusive line ranges.
 pub fn chunk_ranges(lines: &[&str]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -90,7 +90,7 @@ fn py_json_string(s: &str) -> String {
     out + "\""
 }
 
-/// A held lock on one of the Python writer's lock files (core's `writer::lock`, the same file and OS lock as
+/// A held lock on one of docrag 0.4's Python writer's lock files (core's `writer::lock`, the same file and OS lock as
 /// `store.Lock`), waiting up to 600 s.
 fn lock(path: &Path) -> Result<Lock, String> {
     Lock::acquire(path, WRITER_WAIT).map_err(|e| e.to_string())
@@ -148,12 +148,12 @@ fn read(root: &Path, m: &store::Meta) -> Result<String, String> {
     Ok(store::checked_markdown(None, &file, &m.md_path, Some(m))?.0)
 }
 
-/// SHA-256 of each document's decoded text, by store path (search.py `snapshot`).
+/// SHA-256 of each document's decoded text, by store path (0.4's search.py `snapshot`).
 fn snapshot(root: &Path, rows: &[store::Meta]) -> Result<BTreeMap<String, String>, String> {
     rows.iter().map(|m| Ok((m.md_path.clone(), store::sha256_hex(read(root, m)?.as_bytes())))).collect()
 }
 
-/// search.py `_signature` (the one readers check, docs/STORE_FORMAT.md).
+/// 0.4's search.py `_signature` (the one readers check, docs/STORE_FORMAT.md).
 fn signature(rows: &[store::Meta], digests: &BTreeMap<String, String>) -> String {
     let s: String = rows.iter().map(|m| format!("{}\t{}\t{}\t{}\n", m.md_path, m.raw_sha256, m.title, digests[&m.md_path])).collect();
     store::sha256_hex(s.as_bytes())
@@ -185,7 +185,7 @@ fn dimension() -> usize {
     }
 }
 
-/// search.py's freshness test, plus the builder: an index the other builder made is stale.
+/// 0.4's search.py's freshness test, plus the builder: an index the other builder made is stale.
 fn fresh(dir: &Path, rows: &[store::Meta], digests: &BTreeMap<String, String>) -> bool {
     let Some(meta) = fs::read(dir.join("meta.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
         return false;
@@ -245,7 +245,7 @@ fn build(root: &Path, rows: &[store::Meta], embedder: &mut search::Embedder, out
     Ok(digests)
 }
 
-/// search.py `index_folder`: (re)build `folder`'s index if it is missing, stale or built by Python, and publish
+/// 0.4's search.py `index_folder`: (re)build `folder`'s index if it is missing, stale or built by 0.4, and publish
 /// it under the store lock, `meta.json` last. The caller holds the folder's index lock. Returns whether it was
 /// rebuilt.
 fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedder>) -> Result<bool, String> {
@@ -308,7 +308,7 @@ fn folders(root: &Path) -> Vec<String> {
                 out.extend(store::rel_of(root, e.path()))
             }
             Ok(_) => {}
-            // As search.py `index_store` warns: the writer's prefix and Python's text of the error.
+            // As 0.4's search.py `index_store` warns: the writer's prefix and Python's text of the error.
             Err(e) => eprintln!("docrag warning: Store scan incomplete. Check permissions and retry. {}", os_error_text(&e)),
         }
     }
@@ -325,14 +325,14 @@ fn os_error_text(e: &walkdir::Error) -> String {
 }
 
 /// Refresh the named version folders' indexes (every one when `only` is empty); returns the rebuilt folders and
-/// the number found fresh. The Rust writer calls this after an add (search.py `refresh_folder`).
+/// the number found fresh. The writer calls this after an add (0.4's search.py `refresh_folder`).
 pub fn refresh(md_root: &Path, only: &[String]) -> Result<(Vec<String>, usize), String> {
     let root = md_root
         .canonicalize()
         .map_err(|e| format!("Cannot open the store {}: {e}. Check --md and retry.", md_root.shown()))?;
     {
         let _store = lock(&root.join(".ingest.lock"))?;
-        // As search.py `index_store`: `store.check_format` writes the marker on a store that has none.
+        // As 0.4's search.py `index_store`: `store.check_format` writes the marker on a store that has none.
         writer::check_format(&root).map_err(|e| e.to_string())?;
     }
     let list = if only.is_empty() { folders(&root) } else { only.to_vec() };
