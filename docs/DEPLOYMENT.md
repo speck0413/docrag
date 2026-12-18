@@ -40,7 +40,7 @@ sudo install -m 0755 target/release/docrag /usr/local/bin/docrag
 
 To add documents, also build docmill from the docmill project at the commit the release workflow pins
 (`DOCMILL_COMMIT`, `docling` feature) and add the release's models as below. For search, set `search = true` in
-`docrag.toml` and run `docrag index`.
+`docrag.toml` and run `docrag index`, then restart `docrag serve` or `docrag mcp` if one is running.
 
 There is no macOS bundle. Release CI pins Rust 1.93.1 and uses full commit IDs
 for checkout, rust-toolchain, setup-uv, upload-artifact and download-artifact.
@@ -66,10 +66,17 @@ DOCRAG_DOCLING_MODELS_URL=file:///srv/media/docrag-<ver>-docling-models.tar.gz .
 ```
 
 On Windows, keep `docmill.exe`, `docling-parse-resources\` and a `docling-models\` folder beside `docrag.exe`:
-download `docrag-<ver>-docling-models.tar.gz` from the release, check it against `SHA256SUMS`, and unpack it with
-`tar -xzf docrag-<ver>-docling-models.tar.gz -C docling-models`. Set `docmill_binary = "docmill.exe"` (relative to
-`docrag.toml`, so keep the config in the same folder). The bundled docmill uses the Microsoft Visual C++ runtime
-(the "Visual C++ Redistributable", present on most machines).
+download `docrag-<ver>-docling-models.tar.gz` from the release, check it against `SHA256SUMS`
+([Operating 0.5](#operating-05)), then create the folder and unpack into it, in PowerShell from the folder that
+holds `docrag.exe` (`tar` cannot unpack into a folder that does not exist yet):
+
+```powershell
+mkdir docling-models
+tar -xzf docrag-<ver>-docling-models.tar.gz -C docling-models
+```
+
+Set `docmill_binary = "docmill.exe"` (relative to `docrag.toml`, so keep the config in the same folder). The bundled
+docmill uses the Microsoft Visual C++ runtime (the "Visual C++ Redistributable", present on most machines).
 
 docrag runs `DOCRAG_DOCMILL` if set, then `docmill_binary` (relative paths resolve beside the config), then
 `docmill` on `PATH`. For the static bundle or a source build, supply a trusted full docmill build (the `docling`
@@ -164,7 +171,9 @@ add documents with
   new path, and set `docmill_binary` in `docrag.toml` to match.
 - **Search** (glibc bundle): set `search = true`; each add then indexes its version folder, and `bin/docrag index`
   (from `/data/docrag`, after `. env.sh`) indexes documents already there. The first index build downloads the
-  small search model from huggingface.co into `cache/`.
+  small search model from huggingface.co into `cache/`. The server reads `search` only when it starts, so restart
+  it afterwards (`systemctl --user restart docrag`, or `sudo systemctl restart docrag`); until then it answers
+  searches with "Search is off on this server".
 - **Options:** `--reader-only` installs only the reader (no docmill, no uploads) for a store a writer keeps
   elsewhere: point the paths in `docrag.toml` at it before starting, and if it is on another mount, add a
   drop-in as above; `--host` and `--port` set where it listens (default `127.0.0.1:8321`). Behind a proxy, set
@@ -198,7 +207,8 @@ there binds `127.0.0.1`, so put a proxy in front of it. With SELinux enforcing, 
 1. Choose the store folder, local or on a network share, for example `/srv/docrag/` holding `md/`, `raw/` and `archive/`.
 2. Install `docrag` on every reader's machine.
 3. On machines that add documents, also install docmill and its models ([docmill and its models](#docmill-and-its-models)).
-4. Set `md_dir`, `raw_dir` and `archive_dir` under `[paths]` in `docrag.toml`, plus `allow_upload = true` on the machines that add documents.
+4. Set `md_dir`, `raw_dir` and `archive_dir` under `[paths]` in `docrag.toml`. Machines that add documents with
+   `docrag add` need nothing more; `docrag ingest` also needs `allow_upload = true` above `[paths]`.
 5. Access control is the share's permissions. Readers need read access only. Writers need write access to `md/`, `raw/`
    and `archive/`.
 
@@ -563,7 +573,7 @@ Measure fresh CLI launches and repeated server queries separately on the target 
 with the production model and representative documents. Include the cost of hashing every
 document in scope, PDF conversion, network latency and the intended concurrency.
 
-## Operating 0.4
+## Operating 0.5
 
 Download `SHA256SUMS` and the bundle into the same folder. Verify before unpacking.
 On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` beside your bundle.

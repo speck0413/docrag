@@ -259,11 +259,16 @@ def test_search_off_on_server_by_default(tmp_path: Path, env: dict, serve) -> No
     r = ingest(["index", "--config", str(tmp_path / "server/docrag.toml")], tmp_path, env)
     assert r.returncode == 0, r.stderr
     assert srv.get("/v1/health")[1]["search"] is False  # an index on disk is not enough: search = false
-    assert srv.post("/v1/search", {"query": "alpha"})[0] == 404
+    code, body = srv.post("/v1/search", {"query": "alpha"})
+    # The server reads search = true only at start, so after indexing the operator must restart it.
+    assert code == 404 and body["error"] == (
+        "Search is off on this server. Set search = true in its docrag.toml, run docrag index, then restart the server."
+    )
     direct = write_cfg(tmp_path / "direct", url=srv.url)
     result = docrag(["search", "alpha"], direct, env)
     output = result.stdout + result.stderr
     assert result.returncode == 1 and f"search is off on {srv.url}" in output
+    assert "run docrag index, then restart that server." in output
     assert "server_url" not in output
     remote = f'[[sources]]\nname="central"\ntype="remote"\nurl="{srv.url}"\n'
     for local in ("", '[[sources]]\nname="indexed"\nmd_dir="../server/store/md"'):
@@ -271,13 +276,13 @@ def test_search_off_on_server_by_default(tmp_path: Path, env: dict, serve) -> No
         result = docrag(["search", "alpha"], client, env)
         output = result.stdout + result.stderr
         assert result.returncode == 1 and "search is off on central" in output
-        assert "Set search = true on the central server" in output
+        assert "Set search = true on the central server, run docrag index, then restart that server." in output
         assert "unreachable" not in output.lower() and "Retry when available" not in output
         if local:
             assert "indexed::" in result.stdout
             write_cfg(client, search=False, extra=remote + local)
             disabled = docrag(["search", "alpha"], client, env)
-            assert "Set search = true in docrag.toml" in disabled.stderr
+            assert "Set search = true in docrag.toml, run docrag index, then restart docrag mcp if it is running." in disabled.stderr
             assert "Set search = true on the central server" in disabled.stderr
 
 

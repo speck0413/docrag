@@ -28,10 +28,14 @@ Both modes use the same `docrag.toml` ([example](docrag.toml)).
 
 **Guides:** [user guide](docs/USER_GUIDE.md) · [deployment](docs/DEPLOYMENT.md) · [development](docs/DEVELOPMENT.md) · [store format](docs/STORE_FORMAT.md)
 
-0.4.0 changes Markdown output. Figure links now use percent-encoded destinations in
-angle brackets (`(<…>)`). PDFs can also include `> [text in figure, from the PDF: …]`
-(or, in stores docmill wrote before 0.5.0, `read by OCR: …` for a scanned figure) lines after a figure. Update parsers and grep filters accordingly. The 0.4.0 benchmark
-(BENCHMARK_REPORT.md) ran on a corpus converted with this release.
+0.5.0 is one program: 0.4's Python writer is gone, and `docrag add` converts with docmill. The store format is
+unchanged, and documents already in the store keep their Markdown and citations. Upgrading from 0.4: stop the
+Python writer and scheduled syncs on every writer host first; see "Known limits and upgrading" in the
+[changelog](CHANGELOG.md).
+Figure links use percent-encoded destinations in angle brackets (`(<…>)`), and PDFs can include
+`> [text in figure, from the PDF: …]` lines after a figure (or, in stores docmill wrote before 0.5.0,
+`read by OCR: …` for a scanned figure). The benchmark ([BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)) ran on a corpus
+converted with 0.5.0.
 
 ## Install
 

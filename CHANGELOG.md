@@ -2,7 +2,7 @@
 
 ## 0.5.0
 
-2026-12-17
+2026-12-18
 
 docrag is one program. The Python writer is gone: `docrag` converts with docmill and writes, indexes and serves
 the store. The store format is unchanged. The entries after the first describe the steps of the port; the opt-in
@@ -51,6 +51,16 @@ keys and hidden commands they name are gone.
   (`scripts/draw_architecture.py`). The user guide says that docmill, as docrag runs it, reads no text from
   scanned pages (no OCR). Unmeasured figures are gone (granite-docling's speed-up, snapshot restore times). The
   main benchmark suite's B5 and B6 name the figures `docrag add` writes for the Markdown fixtures.
+- **Release review fixes.**
+  - "Search is off" now says to restart: a server reads `search` only at start, so its answer is "Search is off on
+    this server. Set search = true in its docrag.toml, run docrag index, then restart the server.", and a client
+    names the server to restart. A local search that is off also says to restart `docrag mcp` if it is running.
+    `DEPLOYMENT.md` says to restart the service after turning search on.
+  - `DEPLOYMENT.md`: the Windows model step creates `docling-models` before `tar -C` unpacks into it; standalone
+    writers need `allow_upload = true` only for `docrag ingest`, not for `docrag add`; "Operating 0.4" is now
+    "Operating 0.5". The README opens with 0.5's changes and upgrade note instead of 0.4.0's.
+  - `pyproject.toml` sets `requires-python = ">=3.12"` (in a `[project]` that is never built), so `uv sync` on a
+    newer Python no longer rewrites `uv.lock`.
 
 - **Markdown export in Rust (phase 1), off by default.** With `exporter = "rust"` in `docrag.toml` the writer
   hands the converted document to `docrag export-md`, which writes the stored Markdown (page markers, figure

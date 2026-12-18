@@ -526,7 +526,9 @@ pub enum RemoteErr {
     Rejected(u16, String, Vec<Value>),
 }
 
-pub const SEARCH_OFF: &str = "Search is disabled. Enable search on the server.";
+/// The server's answer while `search = false`. It reads its config only at start, so it must be restarted.
+pub const SEARCH_OFF: &str =
+    "Search is off on this server. Set search = true in its docrag.toml, run docrag index, then restart the server.";
 
 fn remote_json(req: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, RemoteErr> {
     let mut response = req.map_err(|e| RemoteErr::Unreachable(e.to_string()))?;
@@ -1918,7 +1920,10 @@ impl Engine {
         let mut plan = self.filtered(filters, versions, all_versions)?;
         let mut counts = Counts::new();
         if !self.search && self.sources.iter().all(|s| matches!(s, Source::Local { .. })) {
-            return Err(format!("Enable search in {} with search = true and run docrag index.", self.config_path.display()));
+            return Err(format!(
+                "Enable search in {} with search = true and run docrag index, then restart docrag mcp if it is running.",
+                self.config_path.display()
+            ));
         }
 
         let mut qvec: Option<Vec<f32>> = None;
@@ -1970,12 +1975,18 @@ impl Engine {
                 }
                 Err(e) if e == SEARCH_OFF => {
                     plan.failed = true;
-                    let (name, target) = match src {
-                        Source::Local { .. } => (src.name(), format!("in {}", self.config_path.display())),
-                        Source::Remote { name, url } if name == "server_url" => (url.as_str(), "on that server".into()),
-                        Source::Remote { name, .. } => (name.as_str(), format!("on the {name} server")),
+                    let (name, target, restart) = match src {
+                        Source::Local { .. } => {
+                            (src.name(), format!("in {}", self.config_path.display()), "docrag mcp if it is running")
+                        }
+                        Source::Remote { name, url } if name == "server_url" => {
+                            (url.as_str(), "on that server".into(), "that server")
+                        }
+                        Source::Remote { name, .. } => (name.as_str(), format!("on the {name} server"), "that server"),
                     };
-                    errors.push(format!("search is off on {name}. Set search = true {target} and run docrag index."));
+                    errors.push(format!(
+                        "search is off on {name}. Set search = true {target}, run docrag index, then restart {restart}."
+                    ));
                 }
                 Err(e) if self.sources.len() == 1 && matches!(src, Source::Local { .. }) => return Err(e),
                 Err(e) => {

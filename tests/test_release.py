@@ -18,7 +18,12 @@ def test_release_versions(tmp_path, env):
     assert subprocess.check_output([RUST, "--version"], cwd=tmp_path, env=env, text=True).split()[-1] == __version__
     for gone in ("src/docrag_ingest", "constraints.txt"):  # docrag has no Python
         assert not (REPO / gone).exists()
-    assert "project" not in tomllib.loads((REPO / "pyproject.toml").read_text())  # the tests' environment only
+    # The tests' environment only: never built or installed, and with requires-python so that uv on a newer Python
+    # does not rewrite uv.lock (CI uses 3.12).
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text())
+    assert pyproject["tool"]["uv"]["package"] is False
+    assert pyproject["project"]["requires-python"] == ">=3.12"
+    assert '\nrequires-python = ">=3.12"\n' in (REPO / "uv.lock").read_text()
     if os.getenv("GITHUB_REF_TYPE") == "tag":
         assert os.environ["GITHUB_REF_NAME"] == "v" + __version__
         assert not __version__.endswith("-dev"), "Tag a release version, not a development one."

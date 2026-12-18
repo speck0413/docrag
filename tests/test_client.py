@@ -524,6 +524,7 @@ def test_disabled_search_and_missing_index_store(tmp_path, env):
     (cfg / "docrag.toml").rename(cfg / "custom.toml")
     r = docrag(["--config", "custom.toml", "search", "x"], cfg, env)
     assert "Enable search in custom.toml" in r.stderr
+    assert "then restart docrag mcp if it is running." in r.stderr
 
 
 def test_server_lost_store(tmp_path, env, serve):
