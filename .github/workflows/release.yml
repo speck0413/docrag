@@ -218,8 +218,6 @@ jobs:
           python -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("pypdfium2_raw/pdfium.dll"))' "$wheel" pdfium-wheel/pdfium.dll
       - run: cargo build --locked --release
       - run: cp pdfium-wheel/pdfium.dll target/release/ && cargo fetch --locked
-      - name: TEMPORARY Ctrl-Break diagnostic
-        run: uv run --no-project --with docling-core python scripts/diag_break.py || true
       - name: Record (every test runs; the goldens of those that pass are kept)
         run: |
           set -o pipefail

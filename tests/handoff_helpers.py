@@ -89,15 +89,28 @@ def log(**more):
         f.write(json.dumps({**entry, **more, "end": time.time()}) + "\n")
 
 
+def writer_alive():
+    if os.name == "nt":  # os.kill(pid, 0) would send Ctrl-C there (signal 0 is CTRL_C_EVENT): ask for the exit code
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, docrag)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(writer, 0)
+    except OSError:
+        return False
+    return os.getppid() == writer
+
+
 def wait_for_writer():
     deadline = time.time() + 120
-    while time.time() < deadline:
-        try:
-            os.kill(writer, 0)
-        except OSError:
-            return
-        if os.name != "nt" and os.getppid() != writer:
-            return
+    while time.time() < deadline and writer_alive():
         time.sleep(0.05)
 
 
@@ -108,7 +121,7 @@ if first in ("hang", "freeze") or first.startswith("kill "):
         os.kill(writer, signal.SIGSTOP)
     elif first.startswith("kill "):
         import signal
-        os.kill(writer, getattr(signal, first.split()[1]))
+        os.kill(docrag, getattr(signal, first.split()[1]))  # on Windows, SIGTERM is TerminateProcess
     wait_for_writer()
     sys.exit(1)
 if first == "slow":
