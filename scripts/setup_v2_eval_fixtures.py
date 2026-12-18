@@ -6,9 +6,9 @@ The store is BENCH_MD (default corpus_v4/md), BENCH_RAW and BENCH_ARCHIVE (defau
 The docrag program is DOCRAG_BIN (default: this checkout's target/release/docrag).
 
 docrag stores a linked figure as <stem>_assets/fig_NNN.png, so the figures land at
-tmp102_app_assets/fig_001.png and wlcsp_pmic_datasheet_assets/fig_001.png. The benchmarked stores (docrag 0.4,
-which placed the files by hand) have tmp102_assets/fig_005.png and wlcsp_assets/fig_001.png, the names
-eval/v2_benchmark_suite.json lists for those facts.
+tmp102_app_assets/fig_001.png and wlcsp_pmic_datasheet_assets/fig_001.png, the names
+eval/v2_benchmark_suite.json lists for those facts. (Stores benchmarked with docrag 0.4, which placed the files by
+hand, have tmp102_assets/fig_005.png and wlcsp_assets/fig_001.png instead.)
 """
 
 from __future__ import annotations

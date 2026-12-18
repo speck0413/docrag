@@ -192,8 +192,8 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
   For archives and packed folder uploads, confirming a replacement covers every conflict in that archive.
   To replace only selected members, ingest those files separately.
 - **New version:** becomes the latest for that document. `--not-latest` adds an older one.
-- **Conversion time:** PDFs go through layout and table models on CPU, so a long datasheet takes minutes.
-  Time a representative one before a large import.
+- **Conversion time:** PDFs go through layout and table models on CPU. Time a representative datasheet before a
+  large import.
 
 - All categories require `--vendor` and `--tool`. Reserve `_assets` folders for figures.
 - For plain Markdown instead of `.md.zst`, run `docrag add` on the store host, for example
@@ -211,8 +211,9 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
 docrag converts PDF, Office and HTML files with docmill, which runs Docling's layout and table models. The glibc
 and Windows bundles carry it; the operator installs its models ([deployment](DEPLOYMENT.md#docmill-and-its-models)).
 On remote uploads the server converts. Markdown, text and CSV are stored without docmill.
-docmill reads pages without a text layer itself. It can misread some tables and scans, so check important values
-against the original.
+docmill runs no OCR, so text on a scanned page, or in a figure with no text layer, does not reach the Markdown.
+Check such pages in the figure PNGs or the original ([below](#reading-original-files)). docmill can misread some
+tables, so check important values against the original.
 
 ## Reading original files
 

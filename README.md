@@ -155,8 +155,8 @@ On the 0.5.0 corpus it matches Docling on every HTML, DOCX, PPTX and XLSX file a
 - Figures of at least 96×96 px are saved as PNGs where they appear. Searchable PDF labels can lose spatial relationships. Always check the PNG. Table rows are preserved as exported.
 - Office and HTML files go through docmill too. Markdown, text and CSV are stored as they are.
 
-Vision-language models (granite-docling) were evaluated and set aside for now. On CPU they are 25–75× slower, and
-they turn sub-bullets into minus signs. Using them for the extracted figures is a possible future step.
+Vision-language models (granite-docling) were evaluated and set aside for now. Using them for the extracted figures
+is a possible future step.
 
 ## Semantic search (optional)
 

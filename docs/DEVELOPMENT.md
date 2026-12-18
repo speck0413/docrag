@@ -62,8 +62,8 @@ uv run python scripts/bench_data.py snapshot ~/bench-snapshots --hard /elsewhere
 uv run python scripts/bench_data.py fetch /elsewhere/bench-data --from ~/bench-snapshots/docrag-bench-data-<date>.tar.zst
 # ... or download the public originals listed in eval/corpus_sources.json instead (stops if a vendor revised one)
 uv run python scripts/bench_data.py fetch /elsewhere/bench-data --download
-# restore the main and hard stores (from a snapshot: exact, in seconds; from downloads: reconverted, about an
-# hour), their plain and originals copies, and print the BENCH_* settings
+# restore the main and hard stores (from a snapshot: exact; from downloads: reconverted), their plain and
+# originals copies, and print the BENCH_* settings
 uv run python scripts/bench_data.py build /elsewhere/bench-data /elsewhere/bench-stores
 # put a snapshot's result files back into eval/ (for BENCH_REGRADE or the report)
 uv run python scripts/bench_data.py restore-results ~/bench-snapshots/docrag-bench-data-<date>.tar.zst
