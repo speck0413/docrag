@@ -347,9 +347,11 @@ fn terminate(child: &mut std::process::Child, job: &Path) -> std::io::Result<std
     }
     let start = std::time::Instant::now();
     // A registered stage is still in conversion. After withdrawal the writer
-    // may need to finish a journalled publication under the store lock.
-    let grace = if job.join("stage").is_file() { 2 } else { 30 };
-    while start.elapsed() < std::time::Duration::from_secs(grace) {
+    // may need to finish a journalled publication under the store lock: a
+    // writer that withdraws its stage within the short grace (it stopped the
+    // conversion and now publishes what it prepared) gets the long one.
+    let grace = || if job.join("stage").is_file() { 2 } else { 30 };
+    while start.elapsed() < std::time::Duration::from_secs(grace()) {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
@@ -515,6 +517,23 @@ fn publication_gets_time_to_finish_after_termination() {
     );
     let (out, timed_out) = timed_output(&mut command, md.path(), std::time::Duration::from_secs(1)).unwrap();
     assert!(timed_out && out.status.success());
+    assert_eq!(out.stdout, b"published\n");
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_writer_that_withdraws_its_stage_gets_time_to_publish() {
+    // Stopped in a conversion (stage registered), it withdraws the stage and then publishes what it prepared,
+    // which takes longer than the short grace (Windows' fsyncs can).
+    let md = private_dir("docrag-timeout-").unwrap();
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(
+        r#"printf docs/v/t/v1/.ingest-stage.1234567890abcdef1234567890abcdef > "$DOCRAG_WRITER_TMP/stage"
+        trap 'rm "$DOCRAG_WRITER_TMP/stage"; sleep 3; echo published; exit 1' TERM
+        while true; do sleep 0.05; done"#,
+    );
+    let (out, timed_out) = timed_output(&mut command, md.path(), std::time::Duration::from_secs(1)).unwrap();
+    assert!(timed_out);
     assert_eq!(out.stdout, b"published\n");
 }
 

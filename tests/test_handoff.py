@@ -481,7 +481,7 @@ def test_local_indexed_folder_uses_one_writer(tmp_path, env):
     result = docrag(args(folder, extra), config, env)
     assert result.returncode == 0, result.stderr
     assert len(json.loads(result.stdout)["results"]) == 4
-    assert len(runs(log)) == 2 and len({run["docrag"] for run in runs(log)}) == 1, [r["chain"] for r in runs(log)]
+    assert len(runs(log)) == 2 and len({run["docrag"] for run in runs(log)}) == 1, runs(log)
 
 
 def test_interactive_archive_requires_batch_consent(tmp_path, env):

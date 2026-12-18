@@ -16,8 +16,8 @@ What the fake does depends on the first line of the input file:
 Anything else converts at once: the first line is the heading, the other lines paragraphs. $FAKE_DOCMILL_TEXT,
 when set, is converted in place of the file's text (two stores' conversions of identical bytes can then differ).
 
-Every run appends one JSON line to $FAKE_DOCMILL_LOG: its parent's process ID (`ppid`; cmd.exe on Windows, which
-runs the fake through a .cmd), the process ID of the docrag that ran it (`docrag`), start and end times, the input path,
+Every run appends one JSON line to $FAKE_DOCMILL_LOG: its parent's process ID (`ppid`; on Windows a launcher or
+cmd.exe, which runs the fake through a .cmd), the process ID of the docrag that ran it (`docrag`), start and end times, the input path,
 the environment it got (TMPDIR, DOCRAG_WRITER_TMP, ORT_DISABLE_TELEMETRY) and the registered stage, if any."""
 
 from __future__ import annotations
@@ -40,8 +40,9 @@ first = data.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
 writer = os.getppid()
 
 
-def parent_of(pid):
-    """The parent process ID of `pid` on Windows (os.getppid only knows this process's own)."""
+def docrag_ancestor():
+    """On Windows, the nearest docrag.exe above this process: the fake runs inside a .cmd (cmd.exe), and a virtual
+    environment's python.exe is a launcher that starts the real interpreter as its child."""
     import ctypes
     from ctypes import wintypes
 
@@ -56,28 +57,28 @@ def parent_of(pid):
     snapshot = kernel32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     entry = Entry()
     entry.dwSize = ctypes.sizeof(Entry)
+    processes = {}
     try:
         ok = kernel32.Process32First(snapshot, ctypes.byref(entry))
         while ok:
-            if entry.th32ProcessID == pid:
-                CHAIN.append((pid, entry.szExeFile.decode(errors="replace")))  # TEMPORARY diagnostic
-                return entry.th32ParentProcessID
+            processes[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile.decode(errors="replace"))
             ok = kernel32.Process32Next(snapshot, ctypes.byref(entry))
     finally:
         kernel32.CloseHandle(snapshot)
+    pid = os.getppid()
+    for _ in range(8):
+        parent, exe = processes.get(pid, (None, ""))
+        if exe.lower() == "docrag.exe" or parent is None:
+            return pid if exe.lower() == "docrag.exe" else None
+        pid = parent
     return None
 
 
-# The docrag process that ran this docmill. On Windows the fake runs inside a .cmd, so that is cmd.exe's parent.
-CHAIN = []
-docrag = parent_of(writer) if os.name == "nt" else writer
-if os.name == "nt":  # TEMPORARY diagnostic
-    _p = docrag
-    for _ in range(3):
-        _p = _p and parent_of(_p)
+# The docrag process that ran this docmill.
+docrag = docrag_ancestor() if os.name == "nt" else writer
 job = os.environ.get("DOCRAG_WRITER_TMP")
 stage = Path(job, "stage") if job else None
-entry = {"ppid": writer, "docrag": docrag, "chain": CHAIN, "start": time.time(), "src": str(src), "first": first,
+entry = {"ppid": writer, "docrag": docrag, "start": time.time(), "src": str(src), "first": first,
          "TMPDIR": os.environ.get("TMPDIR"), "DOCRAG_WRITER_TMP": job,
          "ORT_DISABLE_TELEMETRY": os.environ.get("ORT_DISABLE_TELEMETRY", "unset"),
          "stage": stage.read_text() if stage and stage.is_file() else None}
