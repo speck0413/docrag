@@ -137,7 +137,7 @@ jobs:
         # docmill's .cargo/config.toml builds offline; CI fetches the locked crates.
         env:
           CARGO_NET_OFFLINE: "false"
-        run: cargo build --locked --release -p docmill-cli --features docmill/docling --target ${{ matrix.target }}
+        run: cargo build --locked --release -p docmill-cli --features docmill-cli/docling --target ${{ matrix.target }}
       - name: Fetch the matching native ONNX Runtime notices
         run: |
           python -m pip download --only-binary=:all: --no-deps --python-version 3.12 onnxruntime==1.31.0 -d ort-notices
@@ -148,13 +148,20 @@ jobs:
           cp "docmill-src/target/${{ matrix.target }}/release/${{ matrix.exe }}" "$d/"
           cp -r "$DOCLING_PARSE_BUILD/src/docling_parse/pdf_resources" "$d/docling-parse-resources"
           python scripts/bundle_notices.py --docmill docmill-src "$DOCLING_PARSE_BUILD" "$d/DOCMILL_NOTICES.txt" \
-            ${{ matrix.target }} -p docmill-cli --features docmill/docling
+            ${{ matrix.target }} -p docmill-cli --features docmill-cli/docling
           # ONNX Runtime comes from the bundle on Linux (beside docrag); here from the build.
           export LD_LIBRARY_PATH="${ORT_LIB_LOCATION:-}"
           "$d/${{ matrix.exe }}" --version | grep -q '^docmill '
           printf '<h1>Rainfall</h1><p>Wet</p>\n' > note.html
           "$d/${{ matrix.exe }}" convert note.html --to md -o out
           grep -q Rainfall out/note.md
+          # The CLI's own `docling` feature runs Docling's PDF pipeline; `docmill/docling` alone leaves the CLI on
+          # docmill's reader. A build with the pipeline refuses a PDF when its models are missing.
+          mkdir no-models
+          if DOCMILL_DOCLING_MODELS=no-models "$d/${{ matrix.exe }}" convert tests/fixtures/stations.pdf --to md -o out 2> pipeline.err; then
+            echo "docmill converted a PDF without Docling's models, so it was built without Docling's pipeline."; exit 1
+          fi
+          grep -q "heron.onnx is missing" pipeline.err
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: docmill-build-${{ matrix.platform }}

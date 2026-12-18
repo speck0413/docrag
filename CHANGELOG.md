@@ -2,7 +2,7 @@
 
 ## 0.5.0
 
-Unreleased
+2026-12-17
 
 docrag is one program. The Python writer is gone: `docrag` converts with docmill and writes, indexes and serves
 the store. The store format is unchanged. The entries after the first describe the steps of the port; the opt-in
@@ -25,6 +25,24 @@ keys and hidden commands they name are gone.
     `--no-python` is gone; `--docmill PATH` remains for a docmill of your own.
   - Parity with docrag 0.4's writer is tested against committed goldens (`tests/goldens`, recorded by
     `scripts/record_goldens.py`). Python remains only as the test harness.
+- **Fixed (Windows): paths in messages use backslashes**, as 0.4 printed them. Writer, sync, index and export
+  messages mixed separators (`<md>\docs/acme/widget\v1/manifest.tsv`). Paths on Linux are unchanged.
+- **Six more differences from 0.4's writer closed**, each checked against 0.4 itself (goldens recorded from it):
+  - Operating system errors name their file, as Python's did: `[Errno 13] Permission denied: '<path>'`, a
+    rename names both paths, and Windows prints `[WinError N]`. This fixes the next four messages.
+  - A lost stage during recovery: the warning names the stage.
+  - A read-only `md/` or version folder: the permission message names the refused file, not the document.
+  - Another storage mounted while a document converts: 0.4's error, naming the stage file.
+  - `md/.publication` replaced by a folder: 0.4's message.
+  - A misread ownership marker: the store was already checked again under the owner lock as in 0.4; the message
+    now reads as 0.4's ("... was reported missing but is listed. Check the storage and retry").
+  - A OneDrive or SharePoint item whose name holds a lone surrogate is refused alone, with 0.4's sentence; the
+    other items sync and the checkpoint is not advanced. Before, the whole Graph answer was refused.
+- **Docs for one program.** README, `docs/USER_GUIDE.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md`, `STORE_FORMAT.md`,
+  `docrag.toml` and `AGENTS.md` describe one Rust program, and `docs/architecture.png` is redrawn for it
+  (`scripts/draw_architecture.py`). The user guide says that docmill, as docrag runs it, reads no text from
+  scanned pages (no OCR). Unmeasured figures are gone (granite-docling's speed-up, snapshot restore times). The
+  main benchmark suite's B5 and B6 name the figures `docrag add` writes for the Markdown fixtures.
 
 - **Markdown export in Rust (phase 1), off by default.** With `exporter = "rust"` in `docrag.toml` the writer
   hands the converted document to `docrag export-md`, which writes the stored Markdown (page markers, figure

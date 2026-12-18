@@ -48,7 +48,7 @@ def test_static_server_cannot_advertise_onnx(tmp_path, env):
 
 
 def test_lockfile_and_docs_name_one_program():
-    assert __version__ == "0.5.0-dev"
+    assert __version__ == "0.5.0"
     packages = tomllib.loads((REPO / "Cargo.lock").read_text(encoding="utf-8"))["package"]
     assert [p["version"] for p in packages if p["name"] == "docrag"] == [__version__]
     for path in ("README.md", "docs/DEPLOYMENT.md", "docs/USER_GUIDE.md", "docrag.toml", ".github/workflows/release.yml"):
@@ -442,7 +442,10 @@ def test_glibc_and_windows_bundles_carry_the_pinned_docmill():
     def run(job):
         return "\n".join(s.get("run", "") for s in jobs[job]["steps"])
 
-    assert "--features docmill/docling" in run("docmill") and "--locked" in run("docmill")
+    # The CLI's feature: `docmill/docling` alone builds the pipeline into the library but leaves the CLI on
+    # docmill's own PDF reader. The job proves the pipeline is in by a PDF refused for missing models.
+    assert "--features docmill-cli/docling" in run("docmill") and "--locked" in run("docmill")
+    assert "DOCMILL_DOCLING_MODELS=no-models" in run("docmill") and 'grep -q "heron.onnx is missing"' in run("docmill")
     assert "bundle_notices.py --docmill" in run("docmill")
     models = run("docling-models")
     assert models.index("export-docling-models.sh") < models.index('sha256sum -c "$GITHUB_WORKSPACE/docling-models.sums"')
@@ -507,7 +510,7 @@ def test_docmill_notices(tmp_path, monkeypatch):
         return "\n".join(tree) if cmd[1] == "tree" else json.dumps({"packages": packages})
 
     monkeypatch.setattr(subprocess, "check_output", fake)
-    out = notices["collect"]("x86_64-unknown-linux-gnu", ["-p", "docmill-cli", "--features", "docmill/docling"],
+    out = notices["collect"]("x86_64-unknown-linux-gnu", ["-p", "docmill-cli", "--features", "docmill-cli/docling"],
                              cwd=tmp_path / "src", title="docmill")
     assert "docmill-cli v1" not in out and "=== selectors v1 (MPL-2.0) ===" in out
     assert out.rstrip().endswith("Mozilla Public License Version 2.0 text")
