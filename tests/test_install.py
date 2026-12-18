@@ -998,9 +998,10 @@ def test_writer_installs_a_bundled_docmill_with_the_other_programs(tmp_path: Pat
     env = env | bundled_docmill(tmp_path, b)
     folder = tmp_path / "docrag"
     r = run(b, ["--check", "--service", "system", str(folder)], env)
-    assert "downloads docmill's models (about 410 MB) from file://" in r.stdout, r.stdout
+    assert "Installing gets docmill's models (about 360 MB, 390 MB unpacked) from file://" in r.stdout, r.stdout
     r = run(b, ["--service", "system", str(folder)], env)
     assert r.returncode == 0, r.stdout + r.stderr
+    assert f"Getting docmill's models (about 360 MB, 390 MB unpacked) from {env['DOCRAG_DOCLING_MODELS_URL']}..." in r.stdout
     assert (folder / "bin" / "docmill").read_bytes() == (b / "docmill").read_bytes()
     models = folder / "bin" / "docling-models"
     assert sorted(p.name for p in models.iterdir()) == ["LICENSE-APACHE", "docling-parse-resources", "heron.onnx",
@@ -1026,7 +1027,7 @@ def test_writer_installs_a_bundled_docmill_with_the_other_programs(tmp_path: Pat
     offline = env | {"DOCRAG_DOCLING_MODELS_URL": (tmp_path / "nowhere.tar.gz").as_uri()}
     r = run(b, [str(folder)], offline)  # the bundle's newer docmill comes with the upgrade; the models are kept
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "Downloading" not in r.stdout and (models / "heron.onnx").read_bytes() == b"layout"
+    assert "Getting docmill's models" not in r.stdout and (models / "heron.onnx").read_bytes() == b"layout"
     assert (folder / "bin" / "docmill").read_text().endswith("# a newer docmill\n")
     assert (folder / "bin" / "docrag").read_bytes() == new_reader
 
@@ -1078,7 +1079,8 @@ def test_writer_refuses_a_models_archive_with_more_than_files(kind, tmp_path: Pa
             t.addfile(out, io.BytesIO(b"x"))
     folder = tmp_path / "docrag"
     r = run(b, ["--service", "system", str(folder)], env)
-    assert r.returncode != 0 and "previous version is still in place" in r.stderr, r.stdout + r.stderr
+    assert r.returncode != 0 and f"docrag is not installed in {folder} yet" in r.stderr, r.stdout + r.stderr
+    assert "previous version" not in r.stderr
     assert not (folder / "bin" / "docling-models").exists() and not (folder / "bin" / "docmill").exists()
     assert not list(folder.rglob("outside.onnx")) and not list(folder.rglob("escape"))
 
@@ -1194,7 +1196,7 @@ def toml_04(folder: Path, mode: str, docmill: Path | None, user: str = "") -> st
     return "\n".join([
         "# docrag server configuration. Every key is described in share/docs/DEPLOYMENT.md.",
         "allow_upload = false         # true: anyone who can reach the server may add documents (no logins)",
-        "search = false               # this build has no local search; the linux-x86_64-glibc bundle has it",
+        "search = false               # true once you have built an index: bin/docrag-ingest index",
         "max_conversions = 4          # about 4 GB of RAM each",
         *([user] if user else []),
         *keys,
@@ -1288,7 +1290,8 @@ def test_a_0_4_install_upgrades_to_the_one_program(mode, docmill_from, tmp_path:
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (folder / "venv").exists() and not (folder / "bin" / "docrag-ingest").exists()
     assert "was kept" not in r.stdout and "docmill is now" not in r.stdout
-    want = config
+    want = config.replace("# true once you have built an index: bin/docrag-ingest index",
+                          "# true once you have built an index: bin/docrag index")
     for line in (f'ingest_command = ["{folder}/bin/docrag-ingest"]\n', 'converter = "docmill"\n',
                  'writer = "rust"              # bin/docrag writes the store itself: no Python\n',
                  'exporter = "rust"\n', 'indexer = "rust"\n'):
@@ -1300,7 +1303,10 @@ def test_a_0_4_install_upgrades_to_the_one_program(mode, docmill_from, tmp_path:
     assert f"mode=writer\n" in (folder / ".docrag-install").read_text()
     assert f"docmill={docmill}\n" in (folder / ".docrag-install").read_text()
     assert snapshot(folder / "store") == store
-    assert (folder / "env.sh").read_text() == env_sh and (folder / "start.sh").read_text() == start_sh
+    assert (folder / "env.sh").read_text() == env_sh.replace(  # only the first line, which named the 0.4 writer
+        "# Environment for the docrag service and for bin/docrag-ingest. Edit",
+        "# Environment for the docrag service and for docrag in your shell. Edit")
+    assert (folder / "env.sh").stat().st_mode & 0o777 == 0o600 and (folder / "start.sh").read_text() == start_sh
     assert (folder / "bin" / "docrag").read_bytes() == (b / "docrag").read_bytes()
     assert not (folder / ".upgrade").exists() and not (folder / ".upgrade.done").exists()
 
@@ -1342,7 +1348,7 @@ def test_a_failed_0_4_upgrade_puts_the_python_writer_back_exactly(tmp_path: Path
     env = {k: v for k, v in env.items() if k != "DOCRAG_CONFIG"}
     folder = install_04(tmp_path, env)
     docmill = fake_docmill(tmp_path)
-    kept = ("venv", "bin/docrag-ingest", "bin/docrag", "docrag.toml", ".docrag-install", "store")
+    kept = ("venv", "bin/docrag-ingest", "bin/docrag", "docrag.toml", "env.sh", ".docrag-install", "store")
 
     def state() -> dict:
         return {name: snapshot(folder / name) if (folder / name).is_dir() else
@@ -1384,3 +1390,114 @@ def test_a_failed_0_4_upgrade_puts_the_python_writer_back_exactly(tmp_path: Path
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (folder / "venv").exists() and not (folder / "bin" / "docrag-ingest").exists()
     assert snapshot(folder / "store") == before["store"]
+
+
+def test_a_0_4_reader_gets_its_search_comment_and_env_sh_line_updated(tmp_path: Path, env: dict[str, str]):
+    """A 0.4 reader's kept files named docrag-ingest in two comments install.sh wrote; an upgrade updates just those."""
+    b = bundle(tmp_path)
+    folder = tmp_path / "docrag"
+    assert run(b, ["--reader-only", "--service", "system", str(folder)], env).returncode == 0
+    toml, env_sh = folder / "docrag.toml", folder / "env.sh"
+    old_toml = "\n".join("search = true                # true once the writer's host has built an index (docrag-ingest index)"
+                         if line.startswith("search =") else line for line in toml.read_text().split("\n"))
+    toml.write_text(old_toml)
+    old_env = "# Environment for the docrag service and for bin/docrag-ingest. Edit freely; install.sh keeps it.\n# mine\n"
+    env_sh.write_text(old_env)
+    r = run(b, [str(folder)], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert toml.read_text() == old_toml.replace("(docrag-ingest index)", "(docrag index)")
+    assert env_sh.read_text() == old_env.replace("for bin/docrag-ingest.", "for docrag in your shell.")
+    assert env_sh.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("failure", ["offline", "truncated"])
+def test_a_first_install_that_fails_on_the_models_can_be_retried(failure, tmp_path: Path, env: dict[str, str]):
+    """A first install that stops while getting the models installed nothing, says so, and a retry with the models
+    (as its message advises) finishes it: programs, models and the store, as if the first run had worked."""
+    b = bundle(tmp_path)
+    good = env | bundled_docmill(tmp_path, b)
+    if failure == "offline":
+        bad = good | {"DOCRAG_DOCLING_MODELS_URL": (tmp_path / "nowhere.tar.gz").as_uri()}
+    else:
+        cut = tmp_path / "cut.tar.gz"
+        cut.write_bytes(Path(good["DOCRAG_DOCLING_MODELS_URL"].removeprefix("file://")).read_bytes()[:40])
+        bad = good | {"DOCRAG_DOCLING_MODELS_URL": cut.as_uri()}
+    folder = tmp_path / "docrag"
+    r = run(b, ["--service", "system", str(folder)], bad)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert f"the install did not finish, so docrag is not installed in {folder} yet" in r.stderr
+    assert "previous version" not in r.stderr
+    assert not (folder / "bin" / "docrag").exists() and not (folder / "bin" / "docmill").exists()
+    assert "finished=no\n" in (folder / ".docrag-install").read_text()
+
+    for args in (["--check"], []):  # the bundle's docmill, recorded but not yet installed, is no reason to refuse
+        r = run(b, [*args, str(folder)], bad)
+        assert "is not an executable file" not in r.stderr and r.returncode != 0, r.stdout + r.stderr
+    assert "reading and writing" in run(b, ["--check", str(folder)], good).stdout
+
+    r = run(b, [str(folder)], good)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (folder / "bin" / "docmill").read_bytes() == (b / "docmill").read_bytes()
+    assert (folder / "bin" / "docling-models" / "heron.onnx").read_bytes() == b"layout"
+    assert (folder / "store" / "md" / ".docrag-owner").is_file() and "Add documents" in r.stdout
+    assert "finished" not in (folder / ".docrag-install").read_text()
+    assert f"docmill={folder}/bin/docmill\n" in (folder / ".docrag-install").read_text()
+    note = tmp_path / "note.html"
+    note.write_text("<p>x</p>")
+    assert writer_add(folder, note, "1", good).returncode == 0
+    (folder / "store" / "md").rename(tmp_path / "unmounted")  # finished now: a later run never makes the store
+    (folder / "store" / "md").mkdir()
+    r = run(b, [str(folder)], good)
+    assert r.returncode == 1 and "holds no docrag store" in r.stdout and not list((folder / "store" / "md").iterdir())
+
+
+def test_a_writer_without_a_host_font_gets_it_from_it_as_advice(tmp_path: Path, env: dict[str, str]):
+    """docling-parse draws text a PDF doesn't embed with a host font: with none where it looks, the writer's --check
+    and IT-REQUEST.txt name the package, without failing --check or the install. A reader converts nothing."""
+    b = bundle(tmp_path)
+    tools = tmp_path / "systemd-bin"  # a user service that needs nothing from IT, and dnf as the package manager
+    tools.mkdir()
+    (tools / "systemctl").write_text('#!/bin/sh\ncase "$*" in *is-active*) echo inactive; exit 3 ;; *" cat "*) exit 1 ;; esac\nexit 0\n')
+    (tools / "loginctl").write_text("#!/bin/sh\necho yes\n")
+    (tools / "dnf").write_text("#!/bin/sh\nexit 0\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    no_fonts = tmp_path / "no-fonts"
+    no_fonts.mkdir()
+    base = {k: v for k, v in env.items() if k not in ("XDG_DATA_HOME", "DOCLING_PARSE_FALLBACK_FONT")}
+    base |= {"PATH": f"{tools}{os.pathsep}{env['PATH']}", "DOCRAG_FONT_DIRS": str(no_fonts)}
+    docmill = fake_docmill(tmp_path)
+    folder = tmp_path / "docrag"
+    package = "sudo dnf install -y dejavu-sans-fonts"
+
+    r = run(b, ["--check", "--docmill", str(docmill), str(folder)], base)
+    assert r.returncode == 0, r.stdout + r.stderr  # advice: the writer runs without a font
+    assert "Nothing is missing" in r.stdout and f"Commands for IT, in order:\n  {package}\n" in r.stdout
+    assert "No font is installed where docmill looks" in r.stdout and f"IT can install one: {package}" in r.stdout
+    assert package not in run(b, ["--check", "--reader-only", str(folder)], base).stdout
+
+    fonts = tmp_path / "fonts-here"  # where docling-parse looks: its fixed distro paths are under these folders
+    (fonts / "truetype" / "dejavu").mkdir(parents=True)
+    font = fonts / "truetype" / "dejavu" / "DejaVuSans.ttf"
+    font.write_bytes(b"\0\1\0\0")
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "LiberationSans-Regular.ttf").symlink_to(font)
+    xdg = tmp_path / "xdg"
+    (xdg / "fonts").mkdir(parents=True)
+    (xdg / "fonts" / "any.ttc").write_bytes(b"x")
+    home_fonts = b.parent / "home" / ".fonts"  # the home install.sh runs with
+    for found in ({"DOCLING_PARSE_FALLBACK_FONT": str(font)}, {"DOCRAG_FONT_DIRS": f"{no_fonts} {fonts}"},
+                  {"DOCRAG_FONT_DIRS": str(linked)}, {"XDG_DATA_HOME": str(xdg)}, "home"):
+        if found == "home":
+            home_fonts.mkdir(parents=True)
+            (home_fonts / "Mine.OTF").write_bytes(b"x")
+            found = {}
+        r = run(b, ["--check", "--docmill", str(docmill), str(folder)], base | found)
+        assert r.returncode == 0 and "dejavu" not in r.stdout and "No font" not in r.stdout, (found, r.stdout)
+    shutil.rmtree(home_fonts)
+
+    r = run(b, ["--docmill", str(docmill), str(folder)], base)
+    assert r.returncode == 0 and "Start it" in r.stdout, r.stdout + r.stderr
+    request = (folder / "IT-REQUEST.txt").read_text()
+    assert f"  {package}\n" in request and "No font is installed where docmill looks" in request

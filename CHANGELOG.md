@@ -22,7 +22,12 @@ keys and hidden commands they name are gone.
     `windows-x86_64` carry docmill, pdfium and ONNX Runtime; the static `linux-x86_64` carries no docmill.
   - `install.sh` upgrades a 0.4 install: it removes only the venv and `bin/docrag-ingest` it made and the
     `docrag.toml` lines it wrote for them, adds `docmill_binary`, downloads the models, and keeps the store.
-    `--no-python` is gone; `--docmill PATH` remains for a docmill of your own.
+    `--no-python` is gone; `--docmill PATH` remains for a docmill of your own. It also updates the two comments
+    it wrote that named `docrag-ingest` (the `search` line in `docrag.toml`, the first line of `env.sh`).
+  - `install.sh`: a first install that stops while getting the models (offline, a wrong
+    `DOCRAG_DOCLING_MODELS_URL`, a damaged archive) can be run again, and that run finishes it, store included.
+    On a writer host with no font where docling-parse looks, `--check` and `IT-REQUEST.txt` name the font
+    package (advice: `--check` still passes).
   - Parity with docrag 0.4's writer is tested against committed goldens (`tests/goldens`, recorded by
     `scripts/record_goldens.py`). Python remains only as the test harness.
 - **Fixed (Windows): paths in messages use backslashes**, as 0.4 printed them. Writer, sync, index and export
@@ -77,7 +82,7 @@ keys and hidden commands they name are gone.
   built from one pinned commit (`DOCMILL_COMMIT` in the release workflow) with Docling's own pipeline: the heron
   layout and TableFormer models as ONNX, and docling-parse, whose resources and licences (with docmill's crates and
   the C libraries it links) ship beside it in `docling-parse-resources/` and `DOCMILL_NOTICES.txt`. The models
-  (about 410 MB) are exported in release CI from the original Hugging Face weights, checked against
+  (about 360 MB to download, 390 MB unpacked) are exported in release CI from the original Hugging Face weights, checked against
   `docling-models.sums`, and published beside the bundles as `docrag-<ver>-docling-models.tar.gz`;
   `install.sh --no-python` downloads and verifies them (`DOCRAG_DOCLING_MODELS_URL` for an offline copy) and
   `--docmill` may be left out. Both exporters write docmill's documents with Docling's settings, so words docmill's

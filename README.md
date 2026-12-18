@@ -48,7 +48,7 @@ Claude Code plugin and an example config.
   (`install.sh --docmill PATH`).
 - **Windows** (`.zip`): with docmill and pdfium; see [deployment](docs/DEPLOYMENT.md#docmill-and-its-models).
 
-docmill needs Docling's layout and table models (about 410 MB). They are published beside the bundles as
+docmill needs Docling's layout and table models (about 360 MB to download, 390 MB unpacked). They are published beside the bundles as
 `docrag-<ver>-docling-models.tar.gz`; `install.sh` downloads and checks them.
 
 Download `SHA256SUMS` alongside the bundle. Before unpacking, run

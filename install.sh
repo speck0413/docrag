@@ -78,6 +78,7 @@ restore() {  # put back the previous programs exactly as they were; safe to repe
   if [ -e "$up/prev/docling-models" ]; then rm -rf "$folder/bin/docling-models"; mv "$up/prev/docling-models" "$folder/bin/docling-models"
   elif [ -e "$up/absent/docling-models" ]; then rm -rf "$folder/bin/docling-models"; fi
   if [ -e "$up/prev/docrag.toml" ]; then mv -f "$up/prev/docrag.toml" "$folder/docrag.toml"; fi  # before 0.4's keys came out
+  if [ -e "$up/prev/env.sh" ]; then mv -f "$up/prev/env.sh" "$folder/env.sh"; fi  # before its 0.4 comment was updated
   rm -rf "$up"
 }
 locked=
@@ -103,10 +104,10 @@ if [ -f "$state" ]; then
   for key in folder mode host port service upload; do
     grep -q "^$key=." "$state" || fail "$state is damaged (no $key). Restore it or install into a new folder."
   done
-  was_folder='' was_mode='' was_upload='' was_service=''  # filled from the record below
+  was_folder='' was_mode='' was_upload='' was_service='' was_finished=''  # filled from the record below
   while IFS='=' read -r key value; do
     case "$key" in
-      folder|mode|host|port|service|docmill|upload) printf -v "was_$key" '%s' "$value" ;;
+      folder|mode|host|port|service|docmill|upload|finished) printf -v "was_$key" '%s' "$value" ;;
     esac
   done < "$state"
   [ "$was_folder" = "$folder" ] || fail "$folder is a copy of the install in $was_folder, and its files still point there. Install into $folder fresh instead."
@@ -137,6 +138,9 @@ if [ -f "$state" ]; then
 elif [ -e "$folder" ] && { [ ! -d "$folder" ] || foreign_files "$folder"; }; then
   fail "$folder already holds files that install.sh didn't put there. Choose a new or empty folder."
 fi
+# A first install is one whose programs were never installed: a new folder, or a first run that stopped before
+# installing them (its record says finished=no). Only a first install creates the store.
+first=1; [ -z "$state_seen" ] || [ "${was_finished:-}" = no ] || first=0
 python_mode=${python_mode:-} reader_only=${reader_only:-0} host=${host:-127.0.0.1} port=${port:-8321} service=${service:-user} upload=${upload:-false}
 refuse_if_busy() {  # an upgrade (or settling one) needs nothing of this install running
   [ -e "$folder/bin/docrag" ] || [ -e "$up" ] || return 0
@@ -179,7 +183,11 @@ if [ -n "$docmill" ]; then
   [ "$reader_only" = 0 ] || fail "--docmill is for the writer; leave out --reader-only."
   docmill=$(realpath -m -- "$docmill")
   plain_path docmill "$docmill"
-  [ -f "$docmill" ] && [ -x "$docmill" ] || fail "$docmill is not an executable file. Pass the path to your docmill program."
+  # bin/docmill is where install.sh puts the bundle's docmill, so the bundle's is checked below instead: a first
+  # install that stopped before installing it has already recorded it.
+  if [ "$docmill" != "$folder/bin/docmill" ] && { [ ! -f "$docmill" ] || [ ! -x "$docmill" ]; }; then
+    fail "$docmill is not an executable file. Pass the path to your docmill program."
+  fi
 fi
 [ "$reader_only" = 0 ] || [ "$upload" = false ] || fail "--allow-upload needs the writer; leave out --reader-only."
 mode=writer; [ "$reader_only" = 0 ] || mode=reader
@@ -199,8 +207,9 @@ if [ "$reader_only" = 0 ] && { [ -z "$docmill" ] || [ "$docmill" = "$folder/bin/
   [ -f "$bundle/docling-models.sums" ] && [ -d "$bundle/docling-parse-resources" ] \
     || fail "This bundle's docmill comes without docling-models.sums or docling-parse-resources. Extract the whole bundle and retry."
 fi
-# docmill's Docling models (layout and tables, about 410 MB) are one download per release, checked against the
-# SHA-256 the bundle pins and kept beside docmill in bin/docling-models with docling-parse's resources.
+# docmill's Docling models (layout and tables: about 360 MB to get, 390 MB unpacked) are one archive per release,
+# checked against the SHA-256 the bundle pins and kept beside docmill in bin/docling-models with docling-parse's
+# resources.
 models_url=${DOCRAG_DOCLING_MODELS_URL:-https://github.com/speck0413/docrag/releases/download/v$version/docrag-$version-docling-models.tar.gz}
 models_ok() {  # $1 holds exactly the files docling-models.sums names (and folders), each with its pinned SHA-256
   [ -d "$1" ] || return 1
@@ -328,15 +337,40 @@ case "$host" in 127.0.0.1|localhost|::1) ;; *)
     firewall=("sudo ufw allow $port/tcp")
   fi ;;
 esac
-required_it=${#it[@]}  # the sudoers rule and the firewall are wanted, but the server can run without them
-it+=(${sudoers[@]+"${sudoers[@]}"} ${firewall[@]+"${firewall[@]}"})
+# docmill draws PDF pages with docling-parse, which draws text in fonts a PDF doesn't embed with a host font. It
+# takes DOCLING_PARSE_FALLBACK_FONT, then fonts in its resources' fonts/fallback, then any .ttf, .otf or .ttc in the
+# host's font folders (its fixed DejaVu and Liberation paths are all under /usr/share/fonts).
+font=()  # a font for IT; like the firewall it doesn't fail --check, because docmill runs without one
+if [ "$reader_only" = 0 ]; then
+  # DOCRAG_FONT_DIRS (for tests) replaces the system font folders: a list of plain paths, split on spaces
+  # shellcheck disable=SC2206
+  font_dirs=("$bundle/docling-parse-resources/fonts/fallback" ${DOCRAG_FONT_DIRS:-/usr/share/fonts /usr/local/share/fonts})
+  [ -z "${XDG_DATA_HOME:-}" ] || font_dirs+=("$XDG_DATA_HOME/fonts")
+  [ -z "${HOME:-}" ] || font_dirs+=("$HOME/.local/share/fonts" "$HOME/.fonts")
+  have_font=0
+  if [ -n "${DOCLING_PARSE_FALLBACK_FONT:-}" ] && [ -f "$DOCLING_PARSE_FALLBACK_FONT" ]; then have_font=1
+  else
+    for dir in "${font_dirs[@]}"; do
+      [ -d "$dir" ] || continue
+      [ -z "$(find "$dir" \( -type f -o -type l \) \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -print -quit 2>/dev/null)" ] \
+        || { have_font=1; break; }
+    done
+  fi
+  if [ "$have_font" = 0 ]; then
+    if command -v apt-get >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; then font=("sudo apt-get install -y fonts-dejavu-core")
+    else font=("sudo dnf install -y dejavu-sans-fonts"); fi
+    notes+=("No font is installed where docmill looks (docling-parse's font folders). PDFs that don't embed their fonts then lose that text from the page images docmill reads for the layout, so headings can come out as plain text. IT can install one: ${font[0]}")
+  fi
+fi
+required_it=${#it[@]}  # the sudoers rule, the firewall and a font are wanted, but the server can run without them
+it+=(${sudoers[@]+"${sudoers[@]}"} ${firewall[@]+"${firewall[@]}"} ${font[@]+"${font[@]}"})
 if [ "$reader_only" = 0 ] && [ "$glibc_bundle" = 1 ]; then
   notes+=("With search = true, the first index build downloads the small search model from huggingface.co. Behind a proxy, set HTTPS_PROXY in env.sh.")
 fi
 no_curl=0  # the models can't be downloaded: stop before anything changes, as for a folder that isn't writable
 if [ "$bundled_docmill" = 1 ] && ! models_ok "$folder/bin/docling-models"; then
   command -v curl >/dev/null 2>&1 || { no_curl=1; need "curl, to download docmill's models." "sudo dnf install -y curl"; }
-  notes+=("Installing downloads docmill's models (about 410 MB) from $models_url. Behind a proxy, set HTTPS_PROXY before running install.sh; offline, set DOCRAG_DOCLING_MODELS_URL to a file:// copy of that file.")
+  notes+=("Installing gets docmill's models (about 360 MB, 390 MB unpacked) from $models_url. Behind a proxy, set HTTPS_PROXY before running install.sh; offline, set DOCRAG_DOCLING_MODELS_URL to a file:// copy of that file.")
 fi
 # A 0.4 install's Python writer: install.sh made venv/ and bin/docrag-ingest, so it removes them (kept until the
 # upgrade commits). Anything else in their place is not ours and stays.
@@ -349,14 +383,19 @@ if [ -n "$python_mode" ]; then
 fi
 # docrag.toml keys of 0.4's writers that docrag now refuses: the lines install.sh wrote are removed on upgrade, and
 # the writer gets its docmill_binary. Any other line naming those keys is yours to remove; docrag names it.
+# The search comment 0.4 wrote names its writer's index command; it now names docrag's, whatever search is set to.
 toml="$folder/docrag.toml"
 toml_edit=0
-if [ "$reader_only" = 0 ] && [ -f "$toml" ]; then
-  if grep -qxF "ingest_command = [\"$folder/bin/docrag-ingest\"]" "$toml" || grep -qxE 'converter = "docmill"|exporter = "rust"|indexer = "rust"|writer = "rust" +# bin/docrag writes the store itself: no Python' "$toml" \
-    || ! grep -q '^docmill_binary[[:space:]]*=' "$toml"; then toml_edit=1; fi
-elif [ -f "$toml" ] && grep -qxF "ingest_command = [\"$folder/bin/docrag-ingest\"]" "$toml"; then
-  toml_edit=1
+old_search='^search[[:space:]]*=.*# true once (you have built an index: bin/docrag-ingest index|the writer.s host has built an index \(docrag-ingest index\))$'
+if [ -f "$toml" ]; then
+  if grep -qxF "ingest_command = [\"$folder/bin/docrag-ingest\"]" "$toml" || grep -qE "$old_search" "$toml"; then toml_edit=1
+  elif [ "$reader_only" = 0 ] && { grep -qxE 'converter = "docmill"|exporter = "rust"|indexer = "rust"|writer = "rust" +# bin/docrag writes the store itself: no Python' "$toml" \
+      || ! grep -q '^docmill_binary[[:space:]]*=' "$toml"; }; then toml_edit=1; fi
 fi
+# env.sh's first line as 0.4 wrote it names the writer it removes; only that line is changed.
+old_env_line="# Environment for the docrag service and for bin/docrag-ingest. Edit freely; install.sh keeps it."
+env_line="# Environment for the docrag service and for docrag in your shell. Edit freely; install.sh keeps it."
+env_edit=0; ! grep -qxF "$old_env_line" "$folder/env.sh" 2>/dev/null || env_edit=1
 
 report() {
   printf '\ndocrag %s for %s, as %s in %s\n' "$version" \
@@ -401,13 +440,14 @@ refuse_if_busy
 [ -z "$state_seen" ] || settle  # again under the lock, with nothing running: another run may have stopped since
 record=$(printf 'folder=%s\nmode=%s\nhost=%s\nport=%s\nservice=%s\ndocmill=%s\nupload=%s' \
   "$folder" "$mode" "$host" "$port" "$service" "$docmill" "$upload")
-write_record() { printf '%s\n' "$record" > "$state.tmp"; mv -f "$state.tmp" "$state"; }  # whole or not at all
-# A first install writes its record now, so a retry knows the folder; an upgrade changes it with the programs.
-[ -n "$state_seen" ] || write_record
+write_record() { printf '%s\n' "$1" > "$state.tmp"; mv -f "$state.tmp" "$state"; }  # whole or not at all
+# A first install writes its record now, marked unfinished, so a retry knows the folder and that it is still a first
+# install; the programs' switch-over writes it whole. An upgrade changes it with the programs.
+[ -n "$state_seen" ] || write_record "$record"$'\n'"finished=no"
 mkdir -p "$folder/bin" "$folder/share" "$folder/cache"
 # Only a first run makes room for its store (init makes the folders in it). A later run never recreates store
 # folders, which could hide an unmounted disk.
-[ -n "$state_seen" ] || [ "$reader_only" = 1 ] || mkdir -p "$folder/store"
+[ "$first" = 0 ] || [ "$reader_only" = 1 ] || mkdir -p "$folder/store"
 mkdir -p "$folder/tmp" && chmod 0700 "$folder/tmp"
 for item in docs templates plugin; do  # share/ is replaced on every upgrade
   [ ! -d "$bundle/$item" ] || { rm -rf "${folder:?}/share/$item"; cp -R "$bundle/$item" "$folder/share/$item"; }
@@ -471,7 +511,11 @@ EOF
 rollback() {
   trap - ERR INT TERM HUP
   restore
-  echo "install.sh: the install did not finish; the previous version is still in place." >&2
+  if [ "$first" = 1 ]; then
+    echo "install.sh: the install did not finish, so docrag is not installed in $folder yet. Fix the problem above, then run install.sh again with the same options." >&2
+  else
+    echo "install.sh: the install did not finish; the previous version is still in place." >&2
+  fi
   exit 1
 }
 trap rollback ERR INT TERM HUP
@@ -500,7 +544,7 @@ if [ "$bundled_docmill" = 1 ]; then
       ln "$folder/bin/docling-models/$name" "$models/$name"
     done < "$bundle/docling-models.sums"
   else
-    echo "Downloading docmill's models (about 410 MB)..."
+    echo "Getting docmill's models (about 360 MB, 390 MB unpacked) from $models_url..."
     curl -fsSL --retry 3 -o "$up/models.tar.gz" "$models_url" \
       || { echo "install.sh: could not download $models_url. Check the network (or HTTPS_PROXY), or set DOCRAG_DOCLING_MODELS_URL to a copy of that file." >&2; false; }
     # Only files and folders, inside the folder: the archive is checked before anything is unpacked.
@@ -514,7 +558,7 @@ if [ "$bundled_docmill" = 1 ]; then
   cp -R "$bundle/docling-parse-resources" "$models/docling-parse-resources"
 fi
 [ "$("$up/new/docrag" --version 2>&1)" = "docrag $version" ]  # the staged reader runs
-if [ "$(cat "$state")" != "$record" ]; then ln -f "$state" "$up/prev/record"; write_record; fi  # the link keeps the old record whole
+if [ "$(cat "$state")" != "$record" ]; then ln -f "$state" "$up/prev/record"; write_record "$record"; fi  # the link keeps the old record whole
 # Keep the current programs: hard links leave them working where they are until the switch-over.
 for name in $programs; do
   if [ -e "$folder/bin/$name" ]; then ln -f "$folder/bin/$name" "$up/prev/$name"; else touch "$up/absent/$name"; fi
@@ -523,11 +567,19 @@ if [ "$toml_edit" = 1 ]; then  # a copy for rollback, then the edited file repla
   cp -p "$toml" "$up/prev/docrag.toml"
   { grep -vxF "ingest_command = [\"$folder/bin/docrag-ingest\"]" "$toml" \
       | grep -vxE 'converter = "docmill"|exporter = "rust"|indexer = "rust"|writer = "rust" +# bin/docrag writes the store itself: no Python' \
+      | sed -e '/^search[[:space:]]*=/s|# true once you have built an index: bin/docrag-ingest index$|# true once you have built an index: bin/docrag index|' \
+            -e "/^search[[:space:]]*=/s|# true once the writer's host has built an index (docrag-ingest index)\$|# true once the writer's host has built an index (docrag index)|" \
       | if [ "$reader_only" = 0 ] && ! grep -q '^docmill_binary[[:space:]]*=' "$toml"; then
           awk -v line="docmill_binary = \"$docmill\"" '!done && /^\[/ {print line; print ""; done=1} {print} END {if (!done) print line}'
         else cat; fi; } > "$up/docrag.toml"
   chmod --reference="$toml" "$up/docrag.toml"
   mv -f "$up/docrag.toml" "$toml"
+fi
+if [ "$env_edit" = 1 ]; then
+  cp -p "$folder/env.sh" "$up/prev/env.sh"
+  awk -v old="$old_env_line" -v new="$env_line" '$0 == old {print new; next} {print}' "$folder/env.sh" > "$up/env.sh"
+  chmod --reference="$folder/env.sh" "$up/env.sh"
+  mv -f "$up/env.sh" "$folder/env.sh"
 fi
 # Switch over, then commit. A failure before "committed" exists restores the whole previous set.
 for name in $programs; do
@@ -552,7 +604,7 @@ rm -rf "$folder/.upgrade.done"
 store_problem=''
 init_cmd="mkdir -p '$folder/store' && '$folder/bin/docrag' --config '$folder/docrag.toml' init"
 init=("$folder/bin/docrag" --config "$folder/docrag.toml" init)
-if [ "$reader_only" = 0 ] && [ -z "$state_seen" ]; then
+if [ "$reader_only" = 0 ] && [ "$first" = 1 ]; then
   if ! out=$(env -u DOCRAG_CONFIG "${init[@]}" --md "$folder/store/md" --raw "$folder/store/raw" \
       --archive "$folder/store/archive" 2>&1 >/dev/null); then
     out=${out##*$'\n'}

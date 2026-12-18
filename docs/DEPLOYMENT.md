@@ -53,12 +53,13 @@ between builds of the same release.
 The glibc and Windows bundles carry docmill, built from the docmill commit pinned in the release workflow
 (`DOCMILL_COMMIT`) with Docling's pipeline and docling-parse, plus its `docling-parse-resources/`, its notices
 (`DOCMILL_NOTICES.txt`) and `docling-models.sums`. docmill needs Docling's layout and table models (heron and
-TableFormer as ONNX, about 410 MB, Apache-2.0 and CDLA-Permissive-2.0). They are not in the bundle but published
+TableFormer as ONNX, about 360 MB to download and 390 MB unpacked, Apache-2.0 and CDLA-Permissive-2.0). They are not in the bundle but published
 beside it, as `docrag-<ver>-docling-models.tar.gz` (in `SHA256SUMS`), exported in release CI from the original
 Hugging Face weights. `install.sh` downloads that archive once with curl, checks every file against
 `docling-models.sums`, and installs it as `bin/docling-models/` beside `bin/docmill`. An upgrade reuses models that
 still match and downloads only when the pins change. `--check` says when it would download. Without internet
-access on the server, download the archive elsewhere and point the installer at the copy:
+access on the server, download the archive elsewhere and point the installer at the copy (a first install that
+stopped while getting the models can be run again this way):
 
 ```bash
 DOCRAG_DOCLING_MODELS_URL=file:///srv/media/docrag-<ver>-docling-models.tar.gz ./install.sh /data/docrag
@@ -84,6 +85,9 @@ does not embed (often Helvetica, Arial or Times) with a font installed on the ho
 minimal server or container images, that text is missing from the page image, and headings and other layout can
 come out differently. Docling does the same (its default PDF backend renders pages with docling-parse too), so
 this is not a difference from Docling: the output matches Docling's on the same host. Install a sans font such as DejaVu Sans on writer hosts: `sudo dnf install -y dejavu-sans-fonts` on RHEL, Rocky and Alma Linux, `sudo apt install fonts-dejavu-core` on Debian and Ubuntu.
+`install.sh` looks where docling-parse does (`DOCLING_PARSE_FALLBACK_FONT`, then any `.ttf`, `.otf` or `.ttc`
+under `/usr/share/fonts`, `/usr/local/share/fonts`, `$XDG_DATA_HOME/fonts`, `~/.local/share/fonts` and
+`~/.fonts`) and asks IT for the package when it finds none.
 Windows has fonts installed already.
 
 ### A server in your own folder, with the fewest root steps (Linux)
@@ -98,7 +102,8 @@ with it.
 tar -xzf docrag-<ver>-linux-x86_64-glibc.tar.gz && cd docrag-<ver>-linux-x86_64-glibc
 ./install.sh --check /data/docrag    # what is missing and the root commands for it; changes nothing,
                                      # and exits 1 while anything is missing or left for IT
-                                     # (a firewall step alone doesn't count: the port may be open already)
+                                     # (a firewall step, the sudoers rule or a font alone doesn't count:
+                                     # the server runs without them)
 ./install.sh /data/docrag            # installs what it can and writes /data/docrag/IT-REQUEST.txt
 # run it as the account that will run docrag, never with sudo
 ```
@@ -108,7 +113,7 @@ At most, IT runs these, all in one request:
 | needed for | command |
 |---|---|
 | curl, to download docmill's models, if it is missing | `sudo dnf install -y curl` |
-| a font for PDFs that do not embed theirs (see [docmill and its models](#docmill-and-its-models)), if missing | `sudo dnf install -y dejavu-sans-fonts` |
+| a font for PDFs that do not embed theirs (see [docmill and its models](#docmill-and-its-models)), if missing on a writer | `sudo dnf install -y dejavu-sans-fonts` |
 | the folder, if you can't create it | `sudo install -d -o you -g yourgroup -m 0750 /data/docrag` |
 | starting at boot, with the default `--service user` | `sudo loginctl enable-linger you` |
 | or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |
