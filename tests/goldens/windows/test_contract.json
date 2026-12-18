@@ -1062,6 +1062,65 @@
    ]
   }
  ],
+ "test_a_folder_in_place_of_the_publication_token": [
+  {
+   "answers": [
+    {
+     "code": 1,
+     "stderr": "docrag error: Could not finish the add. Writers need write access to md/, raw/ and archive/. Check permissions for STORE\\md\\.publication and retry. [Errno 13] Permission denied: 'STORE\\\\md\\\\.publication'. Published 0 of 2 files. Rerunning the same command skips files already in the store.\n",
+     "stdout": "{\n  \"results\": []\n}\n"
+    },
+    {
+     "code": 1,
+     "stderr": "docrag error: Could not finish c.md. Writers need write access to md/, raw/ and archive/. Check permissions for STORE\\md\\.stage-<hex> and retry. [WinError 5] Access is denied: 'STORE\\\\md\\\\.stage-<hex>' -> 'STORE\\\\md\\\\.publication'.\n",
+     "stdout": "{\n  \"results\": []\n}\n"
+    },
+    {
+     "code": 1,
+     "stderr": "docrag error: Could not finish the add. Writers need write access to md/, raw/ and archive/. Check permissions for STORE\\md\\.stage-<hex> and retry. [WinError 5] Access is denied: 'STORE\\\\md\\\\.stage-<hex>' -> 'STORE\\\\md\\\\.publication'. Published 0 of 2 files. Rerunning the same command skips files already in the store.\n",
+     "stdout": "{\n  \"results\": []\n}\n"
+    }
+   ],
+   "files": [
+    "archive",
+    "archive/.docrag-owner",
+    "archive/.owner.lock",
+    "c.md",
+    "in",
+    "in/a.md",
+    "in/b.md",
+    "md",
+    "md/.docrag-format",
+    "md/.docrag-owner",
+    "md/.ingest.lock",
+    "md/.pending.json",
+    "md/.publication",
+    "md/docs",
+    "md/docs/v",
+    "md/docs/v/t",
+    "md/docs/v/t/v1",
+    "md/docs/v/t/v1/.plain-4a0d872637e1a655b6fd6c4c92af2196d7ab6f6816b9376939dcc444b4e02785.sha256",
+    "md/docs/v/t/v1/c.md",
+    "md/docs/v/t/v1/manifest.tsv",
+    "md/docs/v/t/v2",
+    "md/docs/v/t/v2/.ingest-stage.<hex>",
+    "md/docs/v/t/v2/.ingest-stage.<hex>/.lock",
+    "md/docs/v/t/v2/.plain-51757a9198e435b9979e7d06425501b3777109b4b447eeda71ada26fccccdee2.sha256",
+    "md/docs/v/t/v2/c.md",
+    "md/docs/v/t/v2/manifest.tsv",
+    "raw",
+    "raw/.docrag-owner",
+    "raw/.owner.lock",
+    "raw/docs",
+    "raw/docs/v",
+    "raw/docs/v/t",
+    "raw/docs/v/t/v1-ef1fac987a48",
+    "raw/docs/v/t/v1-ef1fac987a48/c.md",
+    "raw/docs/v/t/v2-ef1fac987a48",
+    "raw/docs/v/t/v2-ef1fac987a48/c.md"
+   ]
+  }
+ ],
  "test_a_journal_written_despite_an_error_keeps_its_originals": [
   {
    "archive": [
