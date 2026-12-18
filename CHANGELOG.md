@@ -38,6 +38,9 @@ keys and hidden commands they name are gone.
     now reads as 0.4's ("... was reported missing but is listed. Check the storage and retry").
   - A OneDrive or SharePoint item whose name holds a lone surrogate is refused alone, with 0.4's sentence; the
     other items sync and the checkpoint is not advanced. Before, the whole Graph answer was refused.
+- **Benchmark** (BENCHMARK_REPORT.md): 0.5.0 scores 95.0% of 540 facts against 0.4.0's 94.3%, over the main,
+  held-out and hard suites with Haiku and Sonnet, 3 runs each; no suite or model is lower. The stores were
+  converted again from the same originals: 11,928 of 11,934 documents have identical Markdown.
 - **Docs for one program.** README, `docs/USER_GUIDE.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md`, `STORE_FORMAT.md`,
   `docrag.toml` and `AGENTS.md` describe one Rust program, and `docs/architecture.png` is redrawn for it
   (`scripts/draw_architecture.py`). The user guide says that docmill, as docrag runs it, reads no text from

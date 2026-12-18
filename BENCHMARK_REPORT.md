@@ -1,4 +1,98 @@
-# docrag benchmark (v0.4.0, 2026-12-13)
+# docrag benchmark (v0.5.0, 2026-12-17)
+
+**Finding:** docrag 0.5.0, one Rust program converting with docmill and Docling's models, scores the same as
+docrag 0.4 on every suite. Over all three suites and both models it gets **95.0% (513/540 facts)**, against
+**94.3% (509/540)** for 0.4.0. 0.4.1 and 0.4.2 kept the 0.4.0 benchmark, so these are the 0.4.2 numbers too. No
+suite or model is lower. Cost per question is 6–30% higher. The cause is the agents' own run-to-run variation on
+documents that are byte-identical in both stores, not docrag (see "Cost and the differences").
+
+The suites, grader, models and run settings are those of the v0.4.0 run below. Only the `docrag` arm was run
+again, because the plain-tools and no-tools arms run no docrag code. Their v0.4.0 results stand.
+
+## Results: docrag over MCP, 0.5.0 against 0.4.0 (3 runs per question)
+
+| Suite | Model | **0.5.0** | Range of the 3 runs | **0.4.0 / 0.4.2** | Cost per question, 0.5.0 / 0.4.0 | Model turns, 0.5.0 / 0.4.0 |
+|---|---|---:|---:|---:|---:|---:|
+| Main (150 facts) | Haiku | **91% (136)** | 90–92% | 89% (134) | $0.0032 / $0.0025 | 7.2 / 6.2 |
+| Main | Sonnet | **94% (141)** | 94–94% | 94% (141) | $0.0275 / $0.0251 | 4.9 / 4.6 |
+| Held-out (36 facts) | Haiku | **100% (36)** | 100–100% | 100% (36) | $0.0015 / $0.0014 | 4.8 / 4.4 |
+| Held-out | Sonnet | **100% (36)** | 100–100% | 100% (36) | $0.0194 / $0.0149 | 4.1 / 4.0 |
+| Hard (84 facts) | Haiku | **96% (81)** | 96–96% | 96% (81) | $0.0173 / $0.0162 | 14.7 / 16.7 |
+| Hard | Sonnet | **99% (83)** | 96–100% | 96% (81) | $0.1368 / $0.1285 | 14.5 / 13.8 |
+| **All** | **both** | **95.0% (513/540)** | | **94.3% (509/540)** | | |
+
+- **Questions that scored differently** (facts right and cited over 3 runs, 0.4.0 to 0.5.0):
+  - Haiku, main: B1 17→18/18, B3 colleague 6→10/12, B6 expert 18→17/18, B7 15→13/15.
+  - Sonnet, hard: H2 33→35/36.
+  - Every other question scored the same.
+- **Losses.** Each loss was traced to its answer. None comes from a document that changed:
+  - **B7, one run:** the right QFN body sizes, cited to the line "RP2350 comes in 7 × 7 mm QFN-60 and 10 × 10 mm
+    QFN-80 packages". Both stores have that line. The grader counts these figure-only facts only when they are
+    cited to their drawing, as the other runs did.
+  - **B6 expert, one run:** answered "not documented" for a clearance on the TPS22916 drawing. The TPS22916
+    Markdown and figures are identical in both stores.
+- **Trap values:** none in the main and held-out suites. In the hard suite, Haiku answered "Yes" to "do the
+  test report and the unit log agree that the fix worked?" in 2 of 3 runs, although its own answer cited 0
+  missing readings against 37. That is a reasoning slip on documents identical in both stores. Its score is
+  unchanged, because 0.4.0's Haiku runs missed a different verdict in two runs ("do the chips share an
+  address?").
+- **No failed runs.** The model IDs were the same as for 0.4.0: `claude-haiku-5-5` and `claude-sonnet-5-5`.
+
+## What changed in the stores
+Both stores hold the same originals: the v0.4.0 snapshot's files, byte for byte. 0.5.0 converted every one again
+with `docrag add`. Compared with the benchmarked 0.4.0 stores (measured):
+- **Markdown:** 11,928 of 11,934 documents are identical, five of them now stored compressed.
+  - Two Markdown fixtures link their figure under its new name (`tmp102_app_assets/fig_001.png`, was
+    `tmp102_assets/fig_005.png`; likewise for the WLCSP datasheet). The suite now names those figures.
+  - TMP102 and ADS1115 write "I2C" where Docling writes "I 2 C" (the approved deviation).
+  - The RP2040 and RP2350 datasheets: the two accepted differences from Docling. Their words, headings, tables,
+    code blocks, list items, figures and pages are the same in number. In RP2350 one paragraph on p.1137 is
+    split, which moves the line numbers after it by two.
+- **Figures:** all 405 with the same name have the same pixels. The PNG bytes differ, because the encoder changed.
+- **Fact recall** (`scripts/fact_recall.py`): every fact stated in the text is still in the same document. That is
+  main 19/19, held-out 5/5 and hard 17/17.
+
+## Cost and the differences
+docrag's read side (`mcp`, `serve`, `grep`, `read`) has no change since 0.4.0 that affects these runs; only
+config checks and messages that name the writer changed. Most of the stores are byte-identical. So the score and cost differences
+come from the agents, not from docrag:
+- The extra cost is mostly cache-creation tokens. For example, held-out Sonnet wrote 2,957 cache tokens per
+  question against 1,905, with cache reads about the same.
+- Haiku took more turns on the B3 questions (13.7 against 9.3), whose enterprise documents are identical in both
+  stores. On B3 colleague that bought 4 more cited facts.
+- Run-to-run cost moves this much on the same store. The 0.5.0 docmill-gate run on the restored 0.4.0 store cost
+  $0.0237 per main question for Sonnet, against 0.4.0's $0.0251.
+- One comparison flips: on Sonnet's held-out lookups docrag ($0.0194) now costs more than plain tools on the
+  original files did in the v0.4.0 run ($0.0184). It still costs less than plain tools on the Markdown ($0.0200).
+
+## Setup (0.5.0)
+- **docrag:** `cargo build --release` of commit 15496a5 (code tree `4220679d…`, the 0.5.0 version bump), binary
+  SHA-256 `e6003418…`, recorded in each result file.
+- **docmill:** commit ec98d55 (`DOCMILL_COMMIT`), built as the release workflow now builds it: `-p docmill-cli
+  --features docmill-cli/docling`, with docling-parse 7.29.0 and ONNX Runtime 1.31.0 (SHA-256 `f6e21ed0…`). The
+  release's Docling models come from CI, checked against `docling-models.sums`, beside it in `docling-models/`.
+  pdfium is the glibc bundle's `libpdfium.so`.
+- **Stores:** the snapshot's originals (`docrag-bench-data-20261214.tar.zst`), ingested group by group with
+  `docrag add`, as `scripts/bench_data.py build` does for downloaded originals. The main store took 9.7 min for the
+  11,919-page PHP manual and 42 min for the six PDFs on a shared machine.
+  The hard store is the main store plus the hard suite's fictional project, from the snapshot's files.
+- **Runs:** `scripts/run_v2_3arm_bench.py` with `BENCH_ARMS=docrag_mcp BENCH_REPEATS=3`, one runner per suite and
+  model. Signed in, without an API key, so not hermetic, as for 0.4.0. Graded by the shipped `scripts/grader.py`.
+  Its rules are unchanged since 0.4.0; only its file reading moved in from the Python writer.
+  ```bash
+  BENCH_ARMS=docrag_mcp BENCH_REPEATS=3 BENCH_DOCRAG=<docrag> BENCH_MODELS=haiku \
+    BENCH_STORE_MD=<stores>/main/md BENCH_MD=<stores>/main_plain BENCH_SUITE=eval/v2_benchmark_suite.json \
+    BENCH_OUT=<results>/main_haiku.json uv run python scripts/run_v2_3arm_bench.py
+  ```
+  The same was run for `sonnet`, for `eval/heldout_suite.json` on the main store, and for `eval/hard_suite.json`
+  on the hard store.
+- **Files:** `benchmark_v0.5_main.json`, `benchmark_v0.5_heldout.json` and `benchmark_v0.5_hard.json`. As with
+  0.4.0's, they are kept outside the repository with the stores, and available on request.
+
+## Earlier: the v0.4.0 benchmark (2026-12-13)
+
+These results also stood for 0.4.1 and 0.4.2. Their numbers are the 0.4.0 column above.
+
 
 **Finding:** with docrag, agents answered and cited at least as many facts as with plain file tools in every suite,
 at lower cost per question:
@@ -14,7 +108,7 @@ the original files (PDF, Office) did worse in every suite, partly because they c
 
 The suites are small, so treat one- or two-fact differences as noise (see Limits).
 
-## What the score means
+### What the score means
 **Score** is the share of facts answered right *and* cited: the answer gives the value and points to the line, page
 or drawing that states it. A fact that is correct only as "not documented" needs no citation, and neither does a
 verdict such as "do these documents agree?" (its evidence is the question's other facts, each cited on its own).
@@ -26,9 +120,9 @@ Every question ran 3 times per model and run type.
 | Held-out | `eval/heldout_suite.json` | 6 | 12 | Untouched parts of the same store: datasheet tables, a drawing, an Excel row, a version change, an absent fact |
 | Hard | `eval/hard_suite.json` | 2 | 28 | 6–7 dependent steps each, 21 cited facts across 9 project documents and 4 vendor datasheets, 7 verdicts on 6 planted contradictions |
 
-## Results
+### Results
 
-### Main suite (150 facts per model and run type)
+#### Main suite (150 facts per model and run type)
 
 | Model | Run type | **Score** | Range of the 3 runs | Right, cited or not | Cost per question | Time per question |
 |---|---|---:|---:|---:|---:|---:|
@@ -54,14 +148,14 @@ By area (score; docrag, then the better plain-tools run):
 "Not in the docs" was right in every run of every tool run type. No run used a trap value (a superseded version, an
 overridden value, or a caption that disagrees with its drawing).
 
-### Held-out suite (36 facts per model and run type)
+#### Held-out suite (36 facts per model and run type)
 
 | Model | Plain tools on the originals | Plain tools on the Markdown | **docrag** |
 |---|---:|---:|---:|
 | Haiku | 72% · $0.0020 | 100% · $0.0019 | **100% · $0.0014** |
 | Sonnet | 75% · $0.0184 | 100% · $0.0200 | **100% · $0.0149** |
 
-### Hard suite (84 facts per model and run type)
+#### Hard suite (84 facts per model and run type)
 
 | Model | Run type | **Score** | Range of the 3 runs | Cost per question | Model turns | Time |
 |---|---|---:|---:|---:|---:|---:|
@@ -92,7 +186,7 @@ The other misses with docrag, for both models, were right answers cited to the w
 real speed, and once the switch's discharge feature). Trap values: none with docrag; Sonnet with plain tools on the Markdown used one
 overridden logging interval.
 
-## Reading it
+### Reading it
 - **docrag finds what the question doesn't name.** In the hard suite, plain tools on the Markdown often answered "not
   documented" for the meeting notes and the logging policies. The junior wording doesn't grep to them, and they sit
   in other categories (`internal/`, `feedback/`). With docrag, the facts from those documents were found in every
@@ -114,7 +208,7 @@ overridden logging interval.
   versions of this report overstated docrag's lead. Every number here is regraded with the final grader. To test any
   rule, regrade with `BENCH_REGRADE`.
 
-## MCP or the command line through the agent's shell
+### MCP or the command line through the agent's shell
 Cloudflare's "Code Mode" proposes having agents write code against an API instead of calling MCP tools. The
 nearest test without adding a sandbox to docrag is a run type where the agent drives the `docrag` CLI in its own
 shell: Bash allowed only for plain `docrag ...` commands, plus Read to view the figure PNGs that `docrag image`
@@ -137,7 +231,7 @@ An earlier CLI run was lower: the shell refused piped commands, and `docrag imag
 path, which agents then cited. The run above told the agent about the shell rule, and `docrag image` now prints the
 store path beside the local file.
 
-## The converters: Docling and docmill
+### The converters: Docling and docmill
 docmill 0.3.0 release candidate 2 was tested as the experimental `converter = "docmill"` in two builds: default
 (`901ed0ad…`, run with `DOCMILL_MODELS` set so it does OCR) and full (`528ce8c6…`, layout and OCR models built in).
 Each build converted the whole corpus. The same docrag binary as the Docling results above (`aa070fbe…`) served each
@@ -170,7 +264,7 @@ result files stay outside the repository, beside the docmill stores that regradi
 Docling stays the default. docmill matches it on answers and is much faster, but it is a young, unpublished
 project. See `docs/DEPLOYMENT.md`.
 
-## Setup
+### Setup
 - **Code under test.** The docrag binary is recorded by SHA-256 (`docrag_sha256`) in each result file. The docrag
   (MCP) runs of all three suites used binary `aa070fbe…` (code tree `ea6f798d…`), re-run after the reader change
   that corrected grep's page citations after a stray backtick (the binary before it cited the wrong page on about
@@ -208,7 +302,7 @@ project. See `docs/DEPLOYMENT.md`.
   - Exact values after unit normalisation. Hedges ("5 or 10", "about 4.7k") are wrong, and trap values are flagged.
   - A citation counts only if the cited lines, page or drawing contain the value.
 
-## Limits
+### Limits
 - **Small suites.** 21 questions in all. The same code varies by about 2 points between runs, so compare run types,
   and don't read the scores as general accuracy figures.
 - **Tuning and the held-out check.** docrag's skill and tool text were tuned over several rounds against the main
@@ -226,7 +320,7 @@ project. See `docs/DEPLOYMENT.md`.
   ships, but it isn't a tools-only comparison.
 - **Citation checks are a proxy.** A cited line can contain the value without the answer having read it.
 
-## Files
+### Files
 The question suites are in the repository. The result files below are no longer tracked: they hold generated
 answers and quoted corpus text. Earlier copies remain readable in the repository's history (up to commit
 `441a0ce`), which was not rewritten. The current files are kept, with every original of both stores, in a snapshot

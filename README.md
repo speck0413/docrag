@@ -192,15 +192,17 @@ What it covers:
 runs `claude -p --strict-mcp-config` (with `--bare` when `ANTHROPIC_API_KEY` is set), and `scripts/grader.py` grades
 them deterministically.
 
-[BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) has the v0.4.0 results: three suites, Haiku and Sonnet, 3 runs each.
-Scores are facts answered right and cited; the comparison is plain file tools on an uncompressed Markdown copy.
+[BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) has the v0.5.0 results: three suites, Haiku and Sonnet, 3 runs each.
+Scores are facts answered right and cited. The comparison is plain file tools on an uncompressed Markdown copy, from
+the v0.4.0 run (plain tools run no docrag code). docrag 0.5.0 scores the same as 0.4.0 on every suite.
 
 | Suite | Haiku | Sonnet |
 |---|---|---|
-| Main (13 questions) | docrag 89% against 87% | 94% against 93% |
+| Main (13 questions) | docrag 91% against 87% | 94% against 93% |
 | Held-out (6 questions) | 100% against 100% | 100% against 100% |
-| Hard (2 multi-step questions, 6 planted contradictions) | 96% against 87% | 96% against 89% |
+| Hard (2 multi-step questions, 6 planted contradictions) | 96% against 87% | 99% against 89% |
 
-docrag cost less per question than plain file tools in every suite. Its lead on the hard questions comes from finding documents the
-question doesn't name, and from surfacing contradictions between them. The suites are small. Plain tools can't
-read a default (compressed) store at all.
+docrag cost less per question than plain file tools on the Markdown in every suite. Plain tools on the original
+files were cheaper only on Sonnet's one-line held-out lookups. Its lead on the hard questions comes from finding
+documents the question doesn't name, and from surfacing contradictions between them. The suites are small. Plain
+tools can't read a default (compressed) store at all.
