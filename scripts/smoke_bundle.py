@@ -131,7 +131,8 @@ assert figure[0].endswith("fig_001.png") and Path(figure[1]).read_bytes().starts
 
 # A PDF and a Word document, converted by docmill with its models.
 pdf, = add(str(REPO / "tests/fixtures/stations.pdf"), "--vendor", "acme", "--tool", "widget", "--version", "1")
-assert pdf in run("grep", "Elm Ridge") and "## Weather stations" in run("read", pdf)
+hits, text = run("grep", "Elm Ridge"), run("read", pdf)
+assert pdf in hits and "## Weather stations" in text, (hits, text[:2000])
 docx, = add(str(args.docx), "--vendor", "acme", "--tool", "widget", "--version", "1")
 assert docx in run("grep", "Flow 12 m3/h")
 
