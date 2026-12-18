@@ -6,6 +6,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      record_goldens:
+        description: "Only record the Windows goldens from docrag 0.4's Python writer (scripts/record_goldens.py)"
+        type: boolean
+        default: false
 
 env:
   PYTHONUTF8: "1"
@@ -15,6 +20,7 @@ env:
 
 jobs:
   tests:
+    if: ${{ !inputs.record_goldens }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -45,6 +51,7 @@ jobs:
   # docmill, the converter the glibc and Windows bundles carry: Docling's pipeline (docling feature),
   # built from the pinned commit with docling-parse 7.29.0 linked in, plus docling-parse's resources.
   docmill:
+    if: ${{ !inputs.record_goldens }}
     strategy:
       fail-fast: false
       matrix:
@@ -156,6 +163,7 @@ jobs:
   # docmill's Docling models (heron layout, TableFormer accurate) exported to ONNX from the original Hugging Face
   # weights by docmill's script, checked against the SHA-256 that docrag pins; published with the release.
   docling-models:
+    if: ${{ !inputs.record_goldens }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -180,6 +188,50 @@ jobs:
         with:
           name: docling-models
           path: dist/*
+
+  # tests/goldens/windows: where docrag 0.4's Python writer (60253f9) answered differently on Windows, recorded
+  # there by scripts/record_goldens.py against this docrag. Run by hand only:
+  #   gh workflow run release.yml --ref <branch> -f record_goldens=true
+  # then commit the windows-goldens artifact as tests/goldens/windows/ (the log lists tests that did not record).
+  record-goldens-windows:
+    if: ${{ inputs.record_goldens }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0  # record_goldens.py takes the Python writer from commit 60253f9
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.93.1"
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
+      - name: Fetch pdfium from the pinned pypdfium2 wheel, as the Windows bundle does
+        run: |
+          mkdir -p pdfium-wheel
+          wheel=pdfium-wheel/pypdfium2-5.15.2-py3-none-win_amd64.whl
+          curl -sSfL -o "$wheel" https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl
+          echo "74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd  $wheel" | sha256sum -c -
+          python -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("pypdfium2_raw/pdfium.dll"))' "$wheel" pdfium-wheel/pdfium.dll
+      - run: cargo build --locked --release
+      - run: cp pdfium-wheel/pdfium.dll target/release/ && cargo fetch --locked
+      - name: TEMPORARY Ctrl-Break diagnostic
+        run: uv run --no-project --with docling-core python scripts/diag_break.py || true
+      - name: Record (every test runs; the goldens of those that pass are kept)
+        run: |
+          set -o pipefail
+          uv run --no-project python scripts/record_goldens.py --python-dir "$RUNNER_TEMP/docrag-0.4" -q -rfE tests \
+            2>&1 | tee record.log || echo "Some tests did not record: see record.log"
+          ls -l tests/goldens/windows || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-goldens
+          path: |
+            tests/goldens/windows
+            record.log
 
   bundle:
     needs: [tests, docmill, docling-models]

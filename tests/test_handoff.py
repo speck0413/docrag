@@ -472,7 +472,7 @@ def test_explicit_config_unicode_and_single_conflict(tmp_path, env):
 
 
 def test_local_indexed_folder_uses_one_writer(tmp_path, env):
-    log = fake_docmill(tmp_path / "docmill", env)  # docmill's parent is the writer that converts with it
+    log = fake_docmill(tmp_path / "docmill", env)  # the docrag that runs docmill is the writer that converts
     config = write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True, search=True)
     folder = make_files(tmp_path)
     (folder / "c.html").write_text("Gamma\n")
@@ -481,7 +481,7 @@ def test_local_indexed_folder_uses_one_writer(tmp_path, env):
     result = docrag(args(folder, extra), config, env)
     assert result.returncode == 0, result.stderr
     assert len(json.loads(result.stdout)["results"]) == 4
-    assert len(runs(log)) == 2 and len({run["ppid"] for run in runs(log)}) == 1
+    assert len(runs(log)) == 2 and len({run["docrag"] for run in runs(log)}) == 1, runs(log)
 
 
 def test_interactive_archive_requires_batch_consent(tmp_path, env):
@@ -861,7 +861,7 @@ def test_interactive_folder_batches_and_prompts_only_for_conflicts(tmp_path, env
     import pytest
     from conftest import RUST
     pty = pytest.importorskip("pty")
-    log = fake_docmill(tmp_path / "docmill", env)  # docmill's parent is the writer that converts with it
+    log = fake_docmill(tmp_path / "docmill", env)  # the docrag that runs docmill is the writer that converts
     src = make_files(tmp_path)
     cfg = write_cfg(tmp_path, md=tmp_path / "md", allow_upload=True)
     for i, answer in enumerate((b"", b"n\n", b"y\n"), 1):
@@ -878,7 +878,7 @@ def test_interactive_folder_batches_and_prompts_only_for_conflicts(tmp_path, env
         assert r.returncode == (3 if answer == b"n\n" else 0), r.stderr
         assert r.stderr.count(b"[y/N]") == bool(answer)
         converted = runs(log)[before:]  # declined: nothing converted; accepted: this run's and the last's
-        assert len(converted) == {1: 2, 2: 0, 3: 4}[i] and len({run["ppid"] for run in converted}) <= 1
+        assert len(converted) == {1: 2, 2: 0, 3: 4}[i] and len({run["docrag"] for run in converted}) <= 1
         (src / "sub/b.txt").write_text("changed")
     assert "changed" in docrag(["grep", "changed"], cfg, env).stdout
 
@@ -949,7 +949,10 @@ def test_upload_handoff_refuses_swapped_roots(tmp_path, env, serve):
     assert code == 500 and "mount" in body["error"], body
     assert runs(log)[0]["first"] == "swap"
     live = tmp_path / "server/store"
-    assert {p.name for p in live.rglob("*") if p.is_file()} <= {".ingest.lock"}  # nothing but the lock it took
+    if os.name == "nt":  # the store stayed (only its markers moved): nothing was published or claimed in it
+        assert not list(live.rglob("*.md.zst")) and not list(live.rglob(".docrag-owner"))
+    else:
+        assert {p.name for p in live.rglob("*") if p.is_file()} <= {".ingest.lock"}  # nothing but the lock it took
     assert not list((tmp_path / "server/offline").rglob("*.md.zst"))
     shutil.rmtree(live)
     live.mkdir()

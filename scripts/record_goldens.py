@@ -20,16 +20,24 @@ error sentences. This script records them again from the last commit that has th
    SHA-256 and size.
 
 The goldens committed with 0.5.0 were recorded on Linux x86-64 from commit 60253f9 with Python 3.12 and the
-packages its uv.lock pins. Review `git diff tests/goldens` after recording: a change there is a change in what the
+packages its uv.lock pins. On Windows the same command records into tests/goldens/windows/ only the answers that
+differ from the Linux ones (docrag 0.4's Windows paths, Pillow's zlib, ...); tests/conftest.py reads them in their
+place on Windows. CI records them on windows-latest:
+
+    gh workflow run release.yml --ref <branch> -f record_goldens=true
+
+and uploads tests/goldens/windows as the artifact windows-goldens, to commit. Review `git diff tests/goldens` after recording: a change there is a change in what the
 Rust writer is held to.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -48,7 +56,8 @@ def main() -> int:
         folder.mkdir(parents=True, exist_ok=True)
         archive = subprocess.run(["git", "-C", str(REPO), "archive", args.commit, "src", "pyproject.toml", "uv.lock",
                                   "README.md", "LICENSE"], check=True, capture_output=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(folder)], input=archive, check=True)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:  # Python's tar: Windows has no GNU tar on PATH
+            tar.extractall(folder, filter="data")
     subprocess.run(["uv", "sync", "--frozen", "--extra", "dev", "--extra", "search", "--extra", "captions"],
                    cwd=folder, check=True)
     python = folder / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

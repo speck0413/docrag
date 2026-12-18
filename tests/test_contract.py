@@ -198,7 +198,7 @@ def _a_row(md_path: str, raw_path: str, sha: str, vendor: str, tool: str, versio
 def _a_manifest(folder: Path, rows: list[str]) -> None:
     """A manifest.tsv as store.write_manifest wrote it: the header, then rows sorted by md_path."""
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "manifest.tsv").write_text("\n".join([MANIFEST_HEADER, *sorted(rows)]) + "\n", encoding="utf-8")
+    (folder / "manifest.tsv").write_text("\n".join([MANIFEST_HEADER, *sorted(rows)]) + "\n", encoding="utf-8", newline="\n")
 
 
 def _a_original(path: Path, data: bytes) -> None:
@@ -226,7 +226,7 @@ def _a_set_raw_path(manifest: Path, md_path: str, raw_path: str) -> None:
         if cols[0] == md_path:
             cols[1] = raw_path
             lines[i] = "\t".join(cols)
-    manifest.write_text("\n".join(lines), encoding="utf-8")
+    manifest.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 def _a_hash(path: Path) -> str:
@@ -1176,7 +1176,7 @@ def _b_rows(md: Path) -> dict[str, dict[str, str]]:
 def _b_legacy(manifest: Path) -> None:
     """Rewrite a manifest as writers before 0.4 left it: without the md_sha256 column."""
     lines = manifest.read_text(encoding="utf-8").splitlines()
-    manifest.write_text("".join(line.rsplit("\t", 1)[0] + "\n" for line in lines), encoding="utf-8")
+    manifest.write_text("".join(line.rsplit("\t", 1)[0] + "\n" for line in lines), encoding="utf-8", newline="\n")
 
 
 def _b_plain_checksum(path: Path, rel: str) -> Path:
@@ -1745,7 +1745,7 @@ def test_casefolded_history_and_duplicate_latest_warning(tmp_path, env):
     header, line = manifest.read_text(encoding="utf-8").splitlines()
     fields = line.split("\t")
     fields[0], fields[7] = renamed, "true"
-    manifest.write_text(header + "\n" + "\t".join(fields) + "\n", encoding="utf-8")
+    manifest.write_text(header + "\n" + "\t".join(fields) + "\n", encoding="utf-8", newline="\n")
     check = docrag(["find", "."], config, env)
     assert "conflicting latest versions" in check.stdout
     assert renamed in check.stdout and second in check.stdout
@@ -1973,6 +1973,7 @@ def test_clean_empty_version_trees_only_when_idle(tmp_path, env):
         (folder / "nested").mkdir(parents=True)
     held = (md / ".ingest.lock").open("a+b")
     try:
+        held.seek(0)  # byte 0, where docrag 0.4 and docrag lock on Windows (append mode starts at the end)
         if os.name == "nt":
             import msvcrt
             msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)

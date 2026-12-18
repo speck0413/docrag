@@ -9,13 +9,15 @@ What the fake does depends on the first line of the input file:
   `kill <SIG>`   sends the signal to its writer, then waits until the writer is gone
   `slow`         takes 0.3 s
   `swap`         moves ./store aside and makes a ./store with the same folders but no store markers (another
-                 storage mounted there), then converts
+                 storage mounted there), then converts. Windows cannot move folders a process has open, so there
+                 it moves only the store's markers (.docrag-owner) aside, to ./offline
   `bad`          fails
   `noisy`        writes noise to its stdout and stderr, then converts
 Anything else converts at once: the first line is the heading, the other lines paragraphs. $FAKE_DOCMILL_TEXT,
 when set, is converted in place of the file's text (two stores' conversions of identical bytes can then differ).
 
-Every run appends one JSON line to $FAKE_DOCMILL_LOG: its writer's process ID, start and end times, the input path,
+Every run appends one JSON line to $FAKE_DOCMILL_LOG: its parent's process ID (`ppid`; cmd.exe on Windows, which
+runs the fake through a .cmd), the process ID of the docrag that ran it (`docrag`), start and end times, the input path,
 the environment it got (TMPDIR, DOCRAG_WRITER_TMP, ORT_DISABLE_TELEMETRY) and the registered stage, if any."""
 
 from __future__ import annotations
@@ -36,9 +38,40 @@ src, out = Path(sys.argv[2]), Path(sys.argv[-1])
 data = src.read_bytes()
 first = data.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
 writer = os.getppid()
+
+
+def parent_of(pid):
+    """The parent process ID of `pid` on Windows (os.getppid only knows this process's own)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_char * 260)]
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = kernel32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    entry = Entry()
+    entry.dwSize = ctypes.sizeof(Entry)
+    try:
+        ok = kernel32.Process32First(snapshot, ctypes.byref(entry))
+        while ok:
+            if entry.th32ProcessID == pid:
+                return entry.th32ParentProcessID
+            ok = kernel32.Process32Next(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return None
+
+
+# The docrag process that ran this docmill. On Windows the fake runs inside a .cmd, so that is cmd.exe's parent.
+docrag = parent_of(writer) if os.name == "nt" else writer
 job = os.environ.get("DOCRAG_WRITER_TMP")
 stage = Path(job, "stage") if job else None
-entry = {"ppid": writer, "start": time.time(), "src": str(src), "first": first,
+entry = {"ppid": writer, "docrag": docrag, "start": time.time(), "src": str(src), "first": first,
          "TMPDIR": os.environ.get("TMPDIR"), "DOCRAG_WRITER_TMP": job,
          "ORT_DISABLE_TELEMETRY": os.environ.get("ORT_DISABLE_TELEMETRY", "unset"),
          "stage": stage.read_text() if stage and stage.is_file() else None}
@@ -73,7 +106,11 @@ if first in ("hang", "freeze") or first.startswith("kill "):
     sys.exit(1)
 if first == "slow":
     time.sleep(0.3)
-if first == "swap":  # another storage is mounted where the writer's store was, with the same folders
+if first == "swap" and os.name == "nt":  # Windows cannot move a store its writer has open: take its markers away
+    for root in ("md", "raw", "archive"):
+        os.makedirs(Path("offline", root))
+        os.rename(Path("store", root, ".docrag-owner"), Path("offline", root, ".docrag-owner"))
+elif first == "swap":  # another storage is mounted where the writer's store was, with the same folders
     os.rename("store", "offline")
     for folder in ("md/" + entry["stage"], "raw", "archive"):
         os.makedirs(Path("store", folder))

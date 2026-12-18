@@ -54,6 +54,19 @@ RECORD = os.environ.get("DOCRAG_RECORD_GOLDENS", "")
 # The Python writer's command line, only while recording.
 PY_WRITER = [sys.executable, "-m", "docrag_ingest"] if RECORD else None
 GOLDENS = REPO / "tests" / "goldens"
+# Where docrag 0.4 on Windows answered differently (its own paths, Pillow's zlib, ...): the answers recorded there
+# from the same commit, kept only where they differ from the Linux ones. They take precedence on Windows.
+WINDOWS_GOLDENS = GOLDENS / "windows"
+
+
+def stored_goldens(module: str) -> dict:
+    """The goldens of one test module for this platform."""
+    path = GOLDENS / f"{module}.json"
+    stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    windows = WINDOWS_GOLDENS / f"{module}.json"
+    if os.name == "nt" and windows.exists():
+        stored.update(json.loads(windows.read_text(encoding="utf-8")))
+    return stored
 
 
 @pytest.fixture
@@ -188,7 +201,8 @@ class Golden:
     """The Python writer's answers for one test, in order. `check(rust, python)` asserts that `rust` equals the
     Python writer's answer: while recording, `python()` runs it and the answer is kept; otherwise it is read from
     tests/goldens/<module>.json. Pass `subs` (old, new) pairs to mask what varies per run, and `normalize` to
-    compare both answers in a form that holds on every platform (the goldens are recorded on Linux)."""
+    compare both answers in a form that holds on every platform. Windows reads the Linux goldens with the Windows
+    ones (WINDOWS_GOLDENS) in place of those that differ."""
 
     def __init__(self, node, tmp_path: Path) -> None:
         self.module = Path(str(node.fspath)).stem
@@ -196,8 +210,7 @@ class Golden:
         self.subs = [(str(tmp_path), "<tmp>"), (json.dumps(str(tmp_path))[1:-1], "<tmp>")]
         self.values: list = []
         if not RECORD:
-            path = GOLDENS / f"{self.module}.json"
-            stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            stored = stored_goldens(self.module)
             if self.key not in stored:
                 pytest.fail(f"No golden for {self.module}::{self.key}. Record it with scripts/record_goldens.py.")
             self.expected = stored[self.key]
@@ -223,7 +236,10 @@ class Golden:
 
     def stop_here(self) -> None:
         """The test ends early on this platform (say, a check root or Windows cannot make): the checks after this
-        point are not run, so they count as done. Recording must run every check."""
+        point are not run, so they count as done. Recording must run every check: on Windows such a test is not
+        recorded and keeps its Linux golden."""
+        if RECORD and os.name == "nt":
+            pytest.skip("Not every check runs on Windows: this test keeps its Linux golden.")
         assert not RECORD, "Record the goldens where every check runs (Linux, not as root)."
         self.values = list(self.expected)
 
@@ -270,12 +286,26 @@ def pytest_runtest_makereport(item, call):
 def pytest_sessionfinish(session, exitstatus):
     if not RECORD:
         return
-    GOLDENS.mkdir(exist_ok=True)
+    # Linux records the goldens; Windows records into WINDOWS_GOLDENS only the answers that differ from them.
+    folder = WINDOWS_GOLDENS if os.name == "nt" else GOLDENS
+    folder.mkdir(exist_ok=True)
     for module, tests in _recorded.items():
-        path = GOLDENS / f"{module}.json"
+        path = folder / f"{module}.json"
         stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        stored.update(tests)
-        path.write_text(json.dumps(stored, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+        if os.name == "nt":
+            linux = GOLDENS / f"{module}.json"
+            linux = json.loads(linux.read_text(encoding="utf-8")) if linux.exists() else {}
+            for key, values in tests.items():
+                stored.pop(key, None)
+                if linux.get(key) != values:
+                    stored[key] = values
+        else:
+            stored.update(tests)
+        if stored:
+            path.write_text(json.dumps(stored, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8",
+                            newline="\n")
+        else:
+            path.unlink(missing_ok=True)
 
 
 def free_port() -> int:

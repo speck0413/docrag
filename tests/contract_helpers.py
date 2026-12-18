@@ -148,11 +148,17 @@ def _bytes(value, tmp_path: Path, rel: str) -> bytes:
     raise AssertionError("A recorded file is too large to restore. Keep recorded stores small.")
 
 
+def _writable_then_retry(func, path, _exc) -> None:
+    """rmtree's error handler: Windows refuses to delete a read-only file (an original), so clear the flag first."""
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    func(path)
+
+
 def restore(snap: dict, tmp_path: Path) -> None:
     """Write a recorded snapshot back under tmp_path, modes included (folders last, deepest first)."""
     for rel in {r.split("/", 1)[0] for r in snap}:
         if (tmp_path / rel).exists():
-            shutil.rmtree(tmp_path / rel)
+            shutil.rmtree(tmp_path / rel, onexc=_writable_then_retry)
     for rel, (kind, mode, data) in sorted(snap.items()):
         path = tmp_path / rel
         if kind == "dir":
