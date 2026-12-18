@@ -82,8 +82,8 @@ are stored without docmill.
 **Fonts.** docmill draws each PDF page for the layout model with docling-parse, which draws text in fonts the PDF
 does not embed (often Helvetica, Arial or Times) with a font installed on the host. With none installed, as in
 minimal server or container images, that text is missing from the page image, and headings and other layout can
-come out differently. Docling renders its page images with pdfium, which has these fonts built in, so its output does not
-depend on the host. Install a sans font such as DejaVu Sans on writer hosts: `sudo dnf install -y dejavu-sans-fonts` on RHEL, Rocky and Alma Linux, `sudo apt install fonts-dejavu-core` on Debian and Ubuntu.
+come out differently. Docling does the same (its default PDF backend renders pages with docling-parse too), so
+this is not a difference from Docling: the output matches Docling's on the same host. Install a sans font such as DejaVu Sans on writer hosts: `sudo dnf install -y dejavu-sans-fonts` on RHEL, Rocky and Alma Linux, `sudo apt install fonts-dejavu-core` on Debian and Ubuntu.
 Windows has fonts installed already.
 
 ### A server in your own folder, with the fewest root steps (Linux)
