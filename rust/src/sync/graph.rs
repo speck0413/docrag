@@ -4,6 +4,7 @@
 //! `DOCRAG_GRAPH_URL` and `DOCRAG_LOGIN_URL` replace the Graph and sign-in addresses; tests point them at a fake
 //! server on 127.0.0.1.
 
+use crate::writer::fs::Shown;
 use super::{atomic_write_private, lock, py_dumps};
 use base64::Engine as _;
 use serde_json::Value;
@@ -61,7 +62,7 @@ pub fn graph_download(url: &str, token: &str, dest: &Path) -> Result<(), String>
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    let mut file = std::fs::File::create(dest).map_err(|e| format!("Cannot write {}. Check free space and retry. {e}", dest.display()))?;
+    let mut file = std::fs::File::create(dest).map_err(|e| format!("Cannot write {}. Check free space and retry. {e}", dest.shown()))?;
     let mut reader = response.body_mut().as_reader();
     let mut buf = vec![0u8; 1024 * 1024];
     let mut written = 0u64;
@@ -70,7 +71,7 @@ pub fn graph_download(url: &str, token: &str, dest: &Path) -> Result<(), String>
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n]).map_err(|e| format!("Cannot write {}. Check free space and retry. {e}", dest.display()))?;
+        file.write_all(&buf[..n]).map_err(|e| format!("Cannot write {}. Check free space and retry. {e}", dest.shown()))?;
         written += n as u64;
     }
     if expected.is_some_and(|len| len != written) {
@@ -102,12 +103,12 @@ pub fn device_code_login(tenant_id: &str, client_id: &str, state_dir: &Path) -> 
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o600));
         }
-        let refresh = std::fs::read_to_string(&cache).map_err(|e| format!("Cannot read {}. Check permissions and retry. {e}", cache.display()))?;
+        let refresh = std::fs::read_to_string(&cache).map_err(|e| format!("Cannot read {}. Check permissions and retry. {e}", cache.shown()))?;
         let form = [("grant_type", "refresh_token"), ("client_id", client_id), ("refresh_token", refresh.as_str())];
         match token_post(&format!("{base}/token"), &form) {
             Ok(Ok(tokens)) => tokens,
             Ok(Err(error)) if error["error"] == "invalid_grant" => {
-                return Err(format!("SharePoint authorization expired. Remove {} and sign in again interactively.", cache.display()))
+                return Err(format!("SharePoint authorization expired. Remove {} and sign in again interactively.", cache.shown()))
             }
             _ => return Err("Cannot refresh SharePoint access. Check the Entra application and retry.".into()),
         }

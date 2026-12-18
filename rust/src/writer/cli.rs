@@ -2,6 +2,7 @@
 //! arguments, stdout, stderr sentences and exit codes of docrag 0.4's `docrag-ingest` (0 ok, 3 the version exists
 //! with different content, 1 any other error). `docrag ingest` and the server hand uploads to `add`.
 
+use crate::writer::fs::Shown;
 use super::{check_format, init, publish, recover, validate_roots, Roots};
 use crate::sync::{self, SyncCmd};
 use std::path::{Path, PathBuf};
@@ -116,7 +117,7 @@ fn maintain(action: Action, s: &Scope, config: Option<&Path>) -> Result<i32, Str
         }
         Action::Index => {
             if !md.is_dir() {
-                return Err(format!("Store not found at {}. Check md_dir or pass --md with an existing store.", md.display()));
+                return Err(format!("Store not found at {}. Check md_dir or pass --md with an existing store.", md.shown()));
             }
             let roots = Roots::resolve(&md, &raw, &archive).map_err(failed)?;
             validate_roots(&roots).map_err(failed)?;

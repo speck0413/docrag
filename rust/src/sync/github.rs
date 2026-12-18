@@ -1,6 +1,7 @@
 //! Shallow, non-interactive GitHub imports at one commit (port of `github.py` and the `--from-github` branch of
 //! `docrag-ingest add`). Git never receives credentials on argv: a token travels in Git's environment config.
 
+use crate::writer::fs::Shown;
 use super::{fold, ingest, locked, quote, IngestError, IngestFile, SyncOpts, IMAGE_EXTS};
 use crate::store;
 use base64::Engine as _;
@@ -187,7 +188,7 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
     }
     let git = Git { root: root.to_path_buf(), env, remove };
 
-    std::fs::create_dir(root).map_err(|e| format!("Cannot create {}. Free space and retry. {e}", root.display()))?;
+    std::fs::create_dir(root).map_err(|e| format!("Cannot create {}. Free space and retry. {e}", root.shown()))?;
     git.run(&["init", "-q"])?;
     let mut remote = format!("{url}.git");
     if parsed.scheme == "file" && file_url_path(&parsed.path, cfg!(windows)).join(repo).is_dir() {
@@ -271,7 +272,7 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
         let mut stdout = BufReader::new(child.stdout.take().ok_or_else(error)?);
         for (oid, size, dest) in &blobs {
             if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}. Free space and retry. {e}", parent.display()))?;
+                std::fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}. Free space and retry. {e}", parent.shown()))?;
             }
             stdin.write_all(format!("{oid}\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|_| error())?;
             let mut header = String::new();
@@ -283,7 +284,7 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
                 .write(true)
                 .create_new(true)
                 .open(dest)
-                .map_err(|e| format!("Cannot write {}. Free space and retry. {e}", dest.display()))?;
+                .map_err(|e| format!("Cannot write {}. Free space and retry. {e}", dest.shown()))?;
             let copied = std::io::copy(&mut (&mut stdout).take(*size), &mut out).map_err(|_| error())?;
             let mut newline = [0u8; 1];
             if copied != *size || stdout.read_exact(&mut newline).is_err() || newline[0] != b'\n' {

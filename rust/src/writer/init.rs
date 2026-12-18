@@ -1,6 +1,7 @@
 //! `init`: create an empty store or confirm an existing one (Python `init_store`), and the hidden
 //! `docrag writer-store` command that exposes the core to tests and operators.
 
+use crate::writer::fs::Shown;
 use super::fs::{self as wfs};
 use super::lock::Lock;
 use super::ownership::ownership;
@@ -53,7 +54,7 @@ fn refuse_foreign(roots: &[(&str, &Path); 3], held: bool) -> Result<()> {
             return Err(Error::Invalid(format!(
                 "{} already holds files but no docrag store. Choose an empty folder for a new store; on a new disk, \
                  use a folder inside it, not its top level (which holds lost+found).",
-                root.display()
+                root.shown()
             )));
         }
     }
@@ -68,15 +69,15 @@ pub fn init_store(md: &Path, raw: &Path, archive: &Path) -> Result<PathBuf> {
     separate_roots(&Roots { md: md.into(), raw: raw.into(), archive: archive.into() })?;
     for (_, root) in given {
         if is_symlink(root) && !root.exists() {
-            return Err(Error::Invalid(format!("{} links to a missing folder. Mount or create it, then retry.", root.display())));
+            return Err(Error::Invalid(format!("{} links to a missing folder. Mount or create it, then retry.", root.shown())));
         }
         let parent = wfs::parent(root);
         if !parent.is_dir() {
             // Never make a store's parents: a missing parent is more likely an unmounted share than a new store.
-            return Err(Error::Invalid(format!("{} does not exist. Mount or create it, then retry.", parent.display())));
+            return Err(Error::Invalid(format!("{} does not exist. Mount or create it, then retry.", parent.shown())));
         }
         if root.exists() && !root.is_dir() {
-            return Err(Error::Invalid(format!("{} is not a folder. Choose an empty folder for a new store.", root.display())));
+            return Err(Error::Invalid(format!("{} is not a folder. Choose an empty folder for a new store.", root.shown())));
         }
     }
     refuse_foreign(&given, false)?;

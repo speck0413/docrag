@@ -1,6 +1,7 @@
 //! Manifest rows as the writer reads and writes them (`manifest.tsv` per version folder), byte for byte as the
 //! Python writer does.
 
+use crate::writer::fs::Shown;
 use super::fs::{self as wfs, Data};
 use super::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -214,7 +215,7 @@ pub fn read_manifest(path: &Path, confirm: bool) -> Result<Rows> {
         }
         Err(e) => return Err(e.into()),
     };
-    let invalid = || Error::Invalid(format!("Invalid manifest {}. Restore it from backup before writing.", path.display()));
+    let invalid = || Error::Invalid(format!("Invalid manifest {}. Restore it from backup before writing.", path.shown()));
     let text = String::from_utf8(bytes).map_err(|_| invalid())?;
     let parsed = parse_manifest(&text);
     let count = parsed.len();
@@ -243,7 +244,7 @@ pub fn read_manifest(path: &Path, confirm: bool) -> Result<Rows> {
             || (!m.md_sha256.is_empty() && !is_hex(&m.md_sha256, 64))
             || m.priority != priority_of(&m.category);
         if bad {
-            return Err(Error::Invalid(format!("Invalid row in {}. Restore the manifest before writing.", path.display())));
+            return Err(Error::Invalid(format!("Invalid row in {}. Restore the manifest before writing.", path.shown())));
         }
     }
     Ok(rows)
@@ -257,7 +258,7 @@ pub fn write_manifest(folder: &Path, rows: &Rows) -> Result<()> {
 fn listed_missing(path: &Path, e: io::Error) -> Error {
     Error::Io(wfs::eio(format!(
         "{} was listed but then reported missing. Check that the store's storage is reachable, then retry the command ({e})",
-        path.display()
+        path.shown()
     )))
 }
 

@@ -9,6 +9,7 @@
 //! Known difference: sparse TAR members (GNU `S` headers or `GNU.sparse.*` PAX records) are refused here; Python
 //! fills their holes.
 
+use crate::writer::fs::Shown;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -525,7 +526,7 @@ fn contained(root: &Path, rel: &str) -> Res<PathBuf> {
     let mut expected = base.clone();
     expected.extend(rel.split('/'));
     if resolved != expected || !resolved.starts_with(&base) {
-        return Err(Fail::Value(format!("Invalid destination {}. Remove links and retry.", path.display())));
+        return Err(Fail::Value(format!("Invalid destination {}. Remove links and retry.", path.shown())));
     }
     Ok(path)
 }
@@ -557,7 +558,7 @@ fn check_inodes(space: &dyn Space, staging: &Path, roots: &[PathBuf], entries: u
             if files != 0 && 0 <= available && (available as u64) < required {
                 return Err(Fail::Value(format!(
                     "Not enough free inodes on {}. Free at least {} inodes in total or split the archive and retry.",
-                    parent.display(),
+                    parent.shown(),
                     commas(required as i128)
                 )));
             }
@@ -601,7 +602,7 @@ fn unpack_inner(
             "Not enough free space to unpack {}. Free at least {} bytes in total on {} or split the archive and retry.",
             file_name(archive),
             commas(required),
-            staging.display()
+            staging.shown()
         )));
     }
     check_inodes(space, &staging, roots, entries, reserved)?;

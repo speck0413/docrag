@@ -22,6 +22,7 @@ pub mod rows;
 pub mod stop;
 pub mod unpack;
 
+use crate::writer::fs::Shown;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -103,8 +104,8 @@ pub fn separate_roots(roots: &Roots) -> Result<()> {
             if root.starts_with(other) || other.starts_with(root) {
                 return invalid(format!(
                     "Store roots overlap at {} and {}. Choose separate Markdown, raw and archive folders.",
-                    root.display(),
-                    other.display()
+                    root.shown(),
+                    other.shown()
                 ));
             }
         }

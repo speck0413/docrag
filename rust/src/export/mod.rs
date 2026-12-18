@@ -12,6 +12,7 @@ pub mod check;
 pub mod schema;
 pub mod serialize;
 
+use crate::writer::fs::Shown;
 use base64::Engine as _;
 use serde_json::Value as V;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -210,9 +211,9 @@ pub fn export(doc: &V, stage: &Path, md_name: &str, opts: &Options) -> Result<St
             blocks.push((page, String::new()));
             continue;
         }
-        fs::create_dir_all(&assets).map_err(|e| format!("Cannot create {}: {e}", assets.display()))?;
+        fs::create_dir_all(&assets).map_err(|e| format!("Cannot create {}: {e}", assets.shown()))?;
         let name = format!("fig_{number:03}.png");
-        fs::write(assets.join(&name), &png).map_err(|e| format!("Cannot write {}: {e}", assets.join(&name).display()))?;
+        fs::write(assets.join(&name), &png).map_err(|e| format!("Cannot write {}: {e}", assets.join(&name).shown()))?;
         let cap = words(&caption_text(doc, pic)?);
         let mut tag = if page > 0 { format!("fig_{number:03} (p.{page})") } else { format!("fig_{number:03}") };
         if !cap.is_empty() {

@@ -60,6 +60,7 @@ def parent_of(pid):
         ok = kernel32.Process32First(snapshot, ctypes.byref(entry))
         while ok:
             if entry.th32ProcessID == pid:
+                CHAIN.append((pid, entry.szExeFile.decode(errors="replace")))  # TEMPORARY diagnostic
                 return entry.th32ParentProcessID
             ok = kernel32.Process32Next(snapshot, ctypes.byref(entry))
     finally:
@@ -68,10 +69,15 @@ def parent_of(pid):
 
 
 # The docrag process that ran this docmill. On Windows the fake runs inside a .cmd, so that is cmd.exe's parent.
+CHAIN = []
 docrag = parent_of(writer) if os.name == "nt" else writer
+if os.name == "nt":  # TEMPORARY diagnostic
+    _p = docrag
+    for _ in range(3):
+        _p = _p and parent_of(_p)
 job = os.environ.get("DOCRAG_WRITER_TMP")
 stage = Path(job, "stage") if job else None
-entry = {"ppid": writer, "docrag": docrag, "start": time.time(), "src": str(src), "first": first,
+entry = {"ppid": writer, "docrag": docrag, "chain": CHAIN, "start": time.time(), "src": str(src), "first": first,
          "TMPDIR": os.environ.get("TMPDIR"), "DOCRAG_WRITER_TMP": job,
          "ORT_DISABLE_TELEMETRY": os.environ.get("ORT_DISABLE_TELEMETRY", "unset"),
          "stage": stage.read_text() if stage and stage.is_file() else None}

@@ -1,0 +1,20 @@
+{
+ "test_inodes_for_staging_and_store[263]": [
+  {
+   "error": "Not enough free inodes on <tmp>\\raw. Free at least 264 inodes in total or split the archive and retry.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[..\\\\evil.md]": [
+  {
+   "error": "invalid file name: ../evil.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ],
+ "test_zip_slip_and_absolute_names[\\\\\\\\host\\\\share\\\\abs.md]": [
+  {
+   "error": "invalid file name: //host/share/abs.md (in slip.zip). Repack with relative names without parent references.",
+   "files": []
+  }
+ ]
+}

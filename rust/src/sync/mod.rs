@@ -12,6 +12,7 @@ pub mod github;
 mod graph;
 pub mod sharepoint;
 
+use crate::writer::fs::Shown;
 use crate::store::{self, Meta};
 use crate::writer::lock::{Lock, WRITER_WAIT};
 use crate::writer::{self, publish};
@@ -399,7 +400,7 @@ pub fn locked<T>(o: &SyncOpts, mut f: impl FnMut() -> Result<T, String>) -> Resu
 /// `store.atomic_write`: a synced temporary beside `path`, then an atomic rename.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
     crate::writer::fs::atomic_write(path, crate::writer::fs::Data::Bytes(data), "")
-        .map_err(|e| format!("Cannot write {}. Check free space and permissions, then retry. {e}", path.display()))
+        .map_err(|e| format!("Cannot write {}. Check free space and permissions, then retry. {e}", path.shown()))
 }
 
 /// A credential, readable by the owner only, rotated as `sharepoint.device_code_login` does (a `.token-`
@@ -415,11 +416,11 @@ pub fn atomic_write_private(path: &Path, data: &[u8]) -> Result<(), String> {
     }
     let mut tmp = builder
         .tempfile_in(folder)
-        .map_err(|e| format!("Cannot write in {}. Check permissions and retry. {e}", folder.display()))?;
+        .map_err(|e| format!("Cannot write in {}. Check permissions and retry. {e}", folder.shown()))?;
     tmp.write_all(data)
         .and_then(|_| tmp.as_file().sync_all())
-        .map_err(|e| format!("Cannot write {}. Free space and retry. {e}", path.display()))?;
-    tmp.persist(path).map_err(|e| format!("Cannot replace {}. Check permissions and retry. {e}", path.display()))?;
+        .map_err(|e| format!("Cannot write {}. Free space and retry. {e}", path.shown()))?;
+    tmp.persist(path).map_err(|e| format!("Cannot replace {}. Check permissions and retry. {e}", path.shown()))?;
     Ok(())
 }
 
@@ -429,7 +430,7 @@ pub fn tool_rows(md: &Path, category: &str, vendor: &str, tool: &str) -> Result<
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("Cannot list {}. Check the storage and retry. {e}", dir.display())),
+        Err(e) => return Err(format!("Cannot list {}. Check the storage and retry. {e}", dir.shown())),
     };
     let mut folders: Vec<String> = entries
         .flatten()

@@ -8,6 +8,7 @@
 //!
 //! The lock files are the Python writer's (`store.Lock`): `md/.ingest.lock` and `<folder>/.docrag-index.lock`,
 //! taken through the Rust writer's `writer::lock` (flock on Unix, byte 0 with LockFileEx on Windows).
+use crate::writer::fs::Shown;
 use crate::writer::fs::{self as wfs, Data};
 use crate::writer::lock::{Lock, WRITER_WAIT};
 use crate::{search, store, writer};
@@ -99,20 +100,20 @@ fn lock(path: &Path) -> Result<Lock, String> {
 fn publish(dir: &Path, name: &str, data: Data) -> Result<(), String> {
     let path = dir.join(name);
     wfs::atomic_write(&path, data, "")
-        .map_err(|e| format!("Cannot write {}: {e}. Check free space and permissions, then retry.", path.display()))
+        .map_err(|e| format!("Cannot write {}: {e}. Check free space and permissions, then retry.", path.shown()))
 }
 
 /// The index folder of a version folder; it must be a real folder, not a link out of the store.
 fn index_dir(folder: &Path) -> Result<PathBuf, String> {
     let dir = folder.join(search::INDEX_DIR);
     match fs::symlink_metadata(&dir) {
-        Ok(m) if !m.is_dir() => Err(format!("{} is not a folder. Remove it and retry.", dir.display())),
+        Ok(m) if !m.is_dir() => Err(format!("{} is not a folder. Remove it and retry.", dir.shown())),
         Ok(_) => Ok(dir),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(&dir).map_err(|e| format!("Cannot create {}: {e}. Check permissions and retry.", dir.display()))?;
+            fs::create_dir(&dir).map_err(|e| format!("Cannot create {}: {e}. Check permissions and retry.", dir.shown()))?;
             Ok(dir)
         }
-        Err(e) => Err(format!("Cannot read {}: {e}. Check storage and retry.", dir.display())),
+        Err(e) => Err(format!("Cannot read {}: {e}. Check storage and retry.", dir.shown())),
     }
 }
 
@@ -203,7 +204,7 @@ fn fresh(dir: &Path, rows: &[store::Meta], digests: &BTreeMap<String, String>) -
 /// Build the chunks and vectors of `rows` into `out`. Returns each document's digest.
 fn build(root: &Path, rows: &[store::Meta], embedder: &mut search::Embedder, out: &Path) -> Result<BTreeMap<String, String>, String> {
     let dim = dimension();
-    let fail = |e: std::io::Error| format!("Cannot write the index in {}: {e}", out.display());
+    let fail = |e: std::io::Error| format!("Cannot write the index in {}: {e}", out.shown());
     let mut chunks = std::io::BufWriter::new(fs::File::create(out.join("chunks.tsv")).map_err(fail)?);
     let mut vectors = std::io::BufWriter::new(fs::File::create(out.join("vectors.f32")).map_err(fail)?);
     chunks.write_all(b"md_path\tstart\tend\n").map_err(fail)?;
@@ -261,10 +262,10 @@ fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedde
     let tmp = tempfile::Builder::new()
         .prefix(".index-")
         .tempdir_in(&dir)
-        .map_err(|e| format!("Cannot create a folder in {}: {e}. Check permissions and retry.", dir.display()))?;
+        .map_err(|e| format!("Cannot create a folder in {}: {e}. Check permissions and retry.", dir.shown()))?;
     let digests = build(root, &rows, embedder, tmp.path())?;
     let (tsv, vectors) = (tmp.path().join("chunks.tsv"), tmp.path().join("vectors.f32"));
-    let hash = |p: &Path| file_hash(p).map_err(|e| format!("Cannot read {}: {e}", p.display()));
+    let hash = |p: &Path| file_hash(p).map_err(|e| format!("Cannot read {}: {e}", p.shown()));
     let mut meta = Map::new();
     meta.insert("format".into(), json!(INDEX_FORMAT));
     meta.insert("dim".into(), json!(dimension()));
@@ -289,7 +290,7 @@ fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedde
     publish(&dest, "chunks.tsv", Data::File(&tsv))?;
     publish(&dest, "vectors.f32", Data::File(&vectors))?;
     publish(&dest, "meta.json", Data::Bytes(Value::Object(meta).to_string().as_bytes()))?;
-    fs::remove_file(dest.join(".publishing")).map_err(|e| format!("Cannot finish {}: {e}. Retry the index command.", dest.display()))?;
+    fs::remove_file(dest.join(".publishing")).map_err(|e| format!("Cannot finish {}: {e}. Retry the index command.", dest.shown()))?;
     Ok(true)
 }
 
@@ -328,7 +329,7 @@ fn os_error_text(e: &walkdir::Error) -> String {
 pub fn refresh(md_root: &Path, only: &[String]) -> Result<(Vec<String>, usize), String> {
     let root = md_root
         .canonicalize()
-        .map_err(|e| format!("Cannot open the store {}: {e}. Check --md and retry.", md_root.display()))?;
+        .map_err(|e| format!("Cannot open the store {}: {e}. Check --md and retry.", md_root.shown()))?;
     {
         let _store = lock(&root.join(".ingest.lock"))?;
         // As search.py `index_store`: `store.check_format` writes the marker on a store that has none.

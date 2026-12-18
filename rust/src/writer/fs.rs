@@ -12,6 +12,19 @@ pub enum Data<'a> {
     File(&'a Path),
 }
 
+/// A path in a message, as docrag 0.4 printed it: Python's `str(Path)`, which on Windows writes every separator as
+/// `\` (a store path joined from `docs/acme/widget` would otherwise show both kinds).
+pub trait Shown {
+    fn shown(&self) -> String;
+}
+
+impl Shown for Path {
+    fn shown(&self) -> String {
+        let text = self.display().to_string();
+        if cfg!(windows) { text.replace('/', "\\") } else { text }
+    }
+}
+
 /// An I/O error with a plain message (Python `OSError(errno.EIO, ...)`).
 pub fn eio(msg: impl Into<String>) -> io::Error {
     io::Error::other(msg.into())
@@ -92,7 +105,7 @@ fn follow(abs: &Path, depth: usize) -> io::Result<PathBuf> {
                 match fs::symlink_metadata(&next) {
                     Ok(m) if m.file_type().is_symlink() => {
                         if depth >= 40 {
-                            return Err(eio(format!("Too many levels of links at {}. Remove the loop and retry.", next.display())));
+                            return Err(eio(format!("Too many levels of links at {}. Remove the loop and retry.", next.shown())));
                         }
                         let target = fs::read_link(&next)?;
                         out = follow(&out.join(target), depth + 1)?;
@@ -111,7 +124,7 @@ pub fn contained(root: &Path, rel: &str) -> Result<PathBuf> {
     let base = resolve(root)?;
     let resolved = resolve(&path)?;
     if resolved != base.join(rel) || !resolved.starts_with(&base) {
-        return Err(Error::Invalid(format!("Invalid destination {}. Remove links and retry.", path.display())));
+        return Err(Error::Invalid(format!("Invalid destination {}. Remove links and retry.", path.shown())));
     }
     Ok(path)
 }
@@ -213,7 +226,7 @@ fn listed(folder: &Path, name: &str) -> io::Result<bool> {
 pub fn confirmed_missing(path: &Path, err: io::Error) -> io::Result<()> {
     let up = parent(path);
     let name = name_of(path);
-    let misreported = || eio(format!("{} was reported missing but is listed. Check the storage and retry ({err})", path.display()));
+    let misreported = || eio(format!("{} was reported missing but is listed. Check the storage and retry ({err})", path.shown()));
     match listed(&up, &name) {
         Ok(true) => Err(misreported()),
         Ok(false) => Ok(()),
@@ -380,7 +393,7 @@ pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
     if !digest.is_empty() {
         let verified = (|| -> io::Result<()> {
             if file_hash(&tmp)? != digest {
-                return Err(eio(format!("Original verification failed for {}. Check the disk and retry.", path.display())));
+                return Err(eio(format!("Original verification failed for {}. Check the disk and retry.", path.shown())));
             }
             if let Data::File(source) = data {
                 mode &= mode_of(&fs::metadata(source)?);
@@ -442,6 +455,13 @@ pub fn remove_file_confirmed(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_in_messages_use_the_platform_separator_as_python_printed_them() {
+        let path = Path::new("store").join("md").join("docs/acme/widget").join("v1/manifest.tsv");
+        let want = if cfg!(windows) { r"store\md\docs\acme\widget\v1\manifest.tsv" } else { "store/md/docs/acme/widget/v1/manifest.tsv" };
+        assert_eq!(path.shown(), want);
+    }
 
     #[cfg(unix)]
     #[test]

@@ -6,6 +6,7 @@
 //! about to create in `$DOCRAG_WRITER_TMP/stage` (`StageRegistration`) and withdraws it before the plan is
 //! journalled, so `docrag` may delete only an unpublished stage after a timed-out writer exits.
 
+use crate::writer::fs::Shown;
 use super::fs::{self as wfs, Data};
 use super::recover::{self, assets_stem, pending_stage, plain_checksum, Recovery};
 use super::rows::{doc_key, is_hex, tool_manifests, Manifests, Row};
@@ -273,7 +274,7 @@ fn take_back(pending: &Path, installed: &[PathBuf]) {
     }
     for path in installed {
         if let Err(e) = wfs::remove_file_confirmed(path) {
-            eprintln!("Warning: Cannot remove the unused original {}. Remove it manually. {e}", path.display());
+            eprintln!("Warning: Cannot remove the unused original {}. Remove it manually. {e}", path.shown());
         }
     }
 }

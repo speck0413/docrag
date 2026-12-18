@@ -2,6 +2,7 @@
 //! Markdown and figures with the Rust exporter (`crate::export`), as the Python writer does with
 //! `converter = "docmill"` and `exporter = "rust"`.
 
+use crate::writer::fs::Shown;
 use crate::export;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -114,7 +115,7 @@ fn docmill(src: &Path, binary: &str) -> Result<Value, String> {
     if !graph.is_file() {
         return Err("docmill produced no JSON. Check the installed version.".into());
     }
-    let bytes = std::fs::read(&graph).map_err(|e| format!("Cannot read {}. {e}", graph.display()))?;
+    let bytes = std::fs::read(&graph).map_err(|e| format!("Cannot read {}. {e}", graph.shown()))?;
     let mut doc: Value = serde_json::from_slice(&bytes).map_err(|e| format!("docmill wrote invalid JSON. {e}"))?;
     drop_docmill_meta(&mut doc);
     Ok(doc)

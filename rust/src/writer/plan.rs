@@ -4,6 +4,7 @@
 //! docs/STORE_FORMAT.md; Python and Rust must agree byte for byte, which `tests/test_writer_publish_rust.py`
 //! checks.
 
+use crate::writer::fs::Shown;
 use super::rows::{self, Row as Meta};
 use super::{fs as wfs, Result as WResult};
 use crate::store;
@@ -289,7 +290,7 @@ fn split_char(piece: &[u8]) -> usize {
 /// most `PIECE` bytes, and collect its title, first ten headings and SHA-256. Invalid UTF-8 is replaced, as Python
 /// decodes it. Only a heading line is held whole, as Python holds it.
 pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, compress: bool) -> Result<Staged, String> {
-    let fail = |e: io::Error| format!("Cannot write {}: {e}", dest.display());
+    let fail = |e: io::Error| format!("Cannot write {}: {e}", dest.shown());
     let read_fail = |e: io::Error| format!("Cannot read {rel_name}: {e}");
     let file = fs::File::create(dest).map_err(fail)?;
     // Never flushed before the end: a flush would close a zstd block early, and Python's frame has none.

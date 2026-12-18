@@ -1,5 +1,6 @@
 //! Replay of `md/.pending.json` (Python `recover` and `_apply_plan`), and stage cleanup.
 
+use crate::writer::fs::Shown;
 use super::fs::{self as wfs, eio, not_found, Data};
 use super::journal::{self, py_json, Plan};
 use super::lock::Lock;
@@ -224,7 +225,7 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
                 hold_all = true;
                 let affected: Vec<&str> = plans.iter().map(|p| p.row.md_path.as_str()).collect();
                 eprintln!("Warning: Cannot publish {}/manifest.tsv, so {} remain journalled. {e} Fix the folder, then \
-                           run docrag clean-stages.", folder.display(), affected.join(", "));
+                           run docrag clean-stages.", folder.shown(), affected.join(", "));
                 if archive_verified {
                     failure = Some(e);
                 }
@@ -453,7 +454,7 @@ pub fn prepare_archive(roots: &Roots, old: &Row) -> Result<Option<(PathBuf, Path
     wfs::check_names(&roots.archive, &rel)?;
     let dest = wfs::contained(&roots.archive, &rel)?;
     if wfs::plain_exists(&original)? && !original.is_file() {
-        return Err(Error::Invalid(format!("Invalid original {}. Restore the file before replacing.", original.display())));
+        return Err(Error::Invalid(format!("Invalid original {}. Restore the file before replacing.", original.shown())));
     }
     let mut source = original.clone();
     if dest.is_file() && wfs::file_hash(&dest)? == old.raw_sha256 {
@@ -464,7 +465,7 @@ pub fn prepare_archive(roots: &Roots, old: &Row) -> Result<Option<(PathBuf, Path
     } else if !original.is_file() {
         return Err(Error::Io(not_found(format!(
             "Missing original. Restore it from backup before replacing: {}",
-            original.display()
+            original.shown()
         ))));
     }
     Ok(Some((wfs::prepare_write(&dest, Data::File(&source), &old.raw_sha256)?, dest)))
@@ -488,7 +489,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
             let prior = clean(&old.md_path)?;
             let backup = wfs::contained(&roots.archive, &format!(".unmanifested/{}/{prior}", old.raw_sha256))?;
             if wfs::file_hash(&backup)? != old.raw_sha256 {
-                return Err(Error::Invalid(format!("Invalid backup {}. Restore it before retrying.", backup.display())));
+                return Err(Error::Invalid(format!("Invalid backup {}. Restore it before retrying.", backup.shown())));
             }
         }
         Some(old) if old.raw_path != row.raw_path && !archive_verified => {
@@ -510,7 +511,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
     if wfs::plain_exists(&doc)? {
         // Publish only the Markdown the plan staged: a truncated or altered stage stays journalled for the operator.
         if !row.md_sha256.is_empty() && staged_digest(&doc, is_zst(&dest))? != row.md_sha256 {
-            return Err(Error::Io(not_found(format!("Staged Markdown changed: {}", doc.display()))));
+            return Err(Error::Io(not_found(format!("Staged Markdown changed: {}", doc.shown()))));
         }
         let new = stage.join(&assets_name);
         let backup = stage.join(".old-assets");
@@ -524,7 +525,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
                 &new // nothing was staged and the old figures are untouched: the empty set
             };
             if figure_set(staged)? != plan.figure_set {
-                return Err(Error::Io(not_found(format!("Staged figures changed: {}", new.display()))));
+                return Err(Error::Io(not_found(format!("Staged figures changed: {}", new.shown()))));
             }
         }
         let installed = (|| -> io::Result<()> {
@@ -543,7 +544,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
                         other => eio(other.to_string()),
                     })?;
                     if set != plan.figure_set {
-                        return Err(eio(format!("The figures installed at {} are not the staged ones", assets.display())));
+                        return Err(eio(format!("The figures installed at {} are not the staged ones", assets.shown())));
                     }
                 }
             }
@@ -575,12 +576,12 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
         // the staged document.
         fs::metadata(&dest)?;
         if !row.md_sha256.is_empty() && staged_digest(&dest, is_zst(&dest))? != row.md_sha256 {
-            return Err(Error::Io(not_found(format!("Missing staged Markdown: {}", doc.display()))));
+            return Err(Error::Io(not_found(format!("Missing staged Markdown: {}", doc.shown()))));
         }
         // The Markdown can be identical when only figures change, so the published figures must be the staged ones
         // too; otherwise the new row would describe figures that were lost with the stage.
         if plan.figures && !plan.figure_set.is_empty() && figure_set(&assets)? != plan.figure_set {
-            return Err(Error::Io(not_found(format!("Missing staged figures: {}", stage.join(&assets_name).display()))));
+            return Err(Error::Io(not_found(format!("Missing staged figures: {}", stage.join(&assets_name).shown()))));
         }
     }
     if !is_zst(&dest) {
@@ -614,7 +615,7 @@ fn note_unused(md: &Path, rows: &[Row]) -> Result<()> {
     let mut listed: Vec<serde_json::Value> = match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::Invalid(format!(
             "Cannot read {}. Check the file and retry. {e}",
-            path.display()
+            path.shown()
         )))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             wfs::confirmed_missing(&path, e)?;
@@ -647,7 +648,7 @@ fn sweep_unused(roots: &Roots, manifests: Option<&Manifests>, waiting: &[Plan]) 
         Ok(rows) => rows,
         Err(e) => {
             eprintln!("Warning: Cannot read {}, so unused originals stay in raw/. Remove the file once checked. {e}",
-                      path.display());
+                      path.shown());
             return Ok(());
         }
     };
@@ -751,7 +752,7 @@ pub fn remove_stages(md: &Path, protected: &BTreeSet<PathBuf>) -> Result<usize> 
             }
             let invalid = || Error::Invalid(format!(
                 "Invalid stage owner in {}. Stop writers and check the stage before retrying.",
-                stage.display()
+                stage.shown()
             ));
             // Creation and transfer to the journal both require the writer lock. Probe without creating files or
             // modifying the previous owner's data.

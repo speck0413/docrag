@@ -7,6 +7,7 @@
 //! Graph is asked once per page and once per file; a failed request is reported for that file (or fails the run
 //! for the share itself) and the delta checkpoint is kept, so the next run retries everything after it.
 
+use crate::writer::fs::Shown;
 use super::graph::{graph_base, graph_download, graph_json};
 use super::{fold, locked, py_dumps, quote, IngestError, IngestFile, SyncOpts};
 use crate::writer::publish::{SyncBatch, BATCH_CHANGED};
@@ -95,11 +96,11 @@ pub fn version_label(name: &str, mtime: f64) -> String {
 }
 
 fn file_hash(path: &Path) -> Result<String, String> {
-    let mut f = fs::File::open(path).map_err(|e| format!("Cannot read {}. {e}", path.display()))?;
+    let mut f = fs::File::open(path).map_err(|e| format!("Cannot read {}. {e}", path.shown()))?;
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = std::io::Read::read(&mut f, &mut buf).map_err(|e| format!("Cannot read {}. {e}", path.display()))?;
+        let n = std::io::Read::read(&mut f, &mut buf).map_err(|e| format!("Cannot read {}. {e}", path.shown()))?;
         if n == 0 {
             break;
         }
@@ -154,7 +155,7 @@ fn check_input_folder(folder: &Path, o: &SyncOpts) -> Result<(), String> {
     for root in [&o.md, &o.raw, &o.archive] {
         let root = resolve(root);
         if root.starts_with(&source) {
-            return Err(format!("Store folder {} is inside the input tree. Move the store outside the input folder and retry.", root.display()));
+            return Err(format!("Store folder {} is inside the input tree. Move the store outside the input folder and retry.", root.shown()));
         }
     }
     Ok(())
@@ -165,7 +166,7 @@ fn walk_files(root: &Path, dir: &Path, errors: &mut Vec<String>, out: &mut Vec<(
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => {
-            errors.push(format!("Cannot scan {}. Check folder access and retry.", dir.display()));
+            errors.push(format!("Cannot scan {}. Check folder access and retry.", dir.shown()));
             return;
         }
     };
@@ -188,7 +189,7 @@ fn walk_files(root: &Path, dir: &Path, errors: &mut Vec<String>, out: &mut Vec<(
                 };
                 out.push((rel, path));
             }
-            Err(_) => errors.push(format!("Cannot scan {}. Check folder access and retry.", path.display())),
+            Err(_) => errors.push(format!("Cannot scan {}. Check folder access and retry.", path.shown())),
         }
     }
     for folder in folders {
@@ -313,7 +314,7 @@ fn finish(out: &mut Value, o: &SyncOpts, touched: &[Value]) -> Result<(), String
 /// 8a. Mark the synced library "Always keep on this device", or ingest reads placeholder files.
 pub fn sync_onedrive_folder(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_url_base: &str, now: Option<f64>) -> Result<Value, String> {
     if !sync_dir.is_dir() {
-        return Err(format!("OneDrive folder not found at {}. Check the synced folder and retry.", sync_dir.display()));
+        return Err(format!("OneDrive folder not found at {}. Check the synced folder and retry.", sync_dir.shown()));
     }
     check_input_folder(sync_dir, o)?;
     super::prepare(o)?;
@@ -368,7 +369,7 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
             let p = paths[rel].as_ref().unwrap();
             let result = (|| -> Result<Option<Value>, IngestError> {
                 let failed = IngestError::Failed;
-                let st = fs::metadata(p).map_err(|e| failed(format!("Cannot read {}. {e}", p.display())))?;
+                let st = fs::metadata(p).map_err(|e| failed(format!("Cannot read {}. {e}", p.shown())))?;
                 if st.len() == 0 {
                     push(&mut out, "placeholders", json!(rel));
                     return Ok(None);
@@ -517,7 +518,7 @@ pub fn pull_from_sharepoint(url: &str, token: &str, o: &SyncOpts, backfill: bool
 
 fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path) -> Result<Value, String> {
     let graph = graph_base();
-    let md = plain(fs::canonicalize(&o.md).map_err(|e| format!("Cannot open {}. {e}", o.md.display()))?);
+    let md = plain(fs::canonicalize(&o.md).map_err(|e| format!("Cannot open {}. {e}", o.md.shown()))?);
     let scope = py_dumps(&json!([url, md.to_string_lossy(), o.category, o.vendor, o.tool, backfill]), None, false);
     let root = graph_json(&format!("{graph}/shares/{}/driveItem", super::graph::share_id(url)), token)?;
     let drive = root["parentReference"]["driveId"]
@@ -526,10 +527,10 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
         .to_string();
     let mut state: Map<String, Value> = match fs::read(state_file) {
         Ok(data) => serde_json::from_slice(&data)
-            .map_err(|e| format!("Cannot read {}. Restore it from backup or remove it to sync everything again. {e}", state_file.display()))?,
+            .map_err(|e| format!("Cannot read {}. Restore it from backup or remove it to sync everything again. {e}", state_file.shown()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound
             && !state_file.parent().is_some_and(|d| super::listed(d, &state_file.file_name().unwrap_or_default().to_string_lossy())) => Map::new(),
-        Err(e) => return Err(format!("Cannot read {}. Check the storage and retry. {e}", state_file.display())),
+        Err(e) => return Err(format!("Cannot read {}. Check the storage and retry. {e}", state_file.shown())),
     };
 
     let mut out = json!({"ingested": [], "already_ingested": 0, "errors": [], "conflicts": [], "skipped": []});

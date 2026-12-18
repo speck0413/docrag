@@ -1,0 +1,8 @@
+{
+ "test_links_checkboxes_cells_and_lists_as_in_python": [
+  {
+   "figures": {},
+   "markdown": "[link 0](https://foo.com/)\n\n[link 1](https://foo.com/?q=bar)\n\n[link 2](http://ex.com/a/c)\n\n[link 3](https://xn--r8jz45g.jp/%C3%A4)\n\n[link 4](http://es.wikipedia.org/wiki/Fara%C3%B3n)\n\n[link 5](file:///C:/TEMP/%C3%A9kezet.docx)\n\n[link 6](#anchor)\n\n[link 7](a/b/c)\n\n[link 8](x)\n\n[link 9](//host/p/)\n\n[link 10](http:)\n\n[link 11](http:/a.com:65536)\n\n[link 12](.)\n\n[link 13](mailto:x@y.org)\n\nlink 14\n\n[link 15](https://en.wikipedia.org/wiki/W^X?a=^#^)\n\n[link 16](https://a.org/%5E^)\n\n- [x] done\n\n- [ ] spaced\n\n| head         |   thousands | bools   |   mixed | overflow   | spaced   |\n|--------------|-------------|---------|---------|------------|----------|\n| Cell heading |       1,500 | True    |    True | 1e999      | 1,500    |\n|              |    12,345.5 | False   |       2 | inf        | 2        |\n\n１. 第一行\n２. 第二行\n\n- outer\n    -   -   -   - deep\n\n- before\n\n\na picture in a list"
+  }
+ ]
+}

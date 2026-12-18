@@ -13,6 +13,7 @@
 //! A Markdown file's linked images are imported as Python imports them (`mdimages`, re-encoded by `pillow`).
 //! A PDF that keeps a figure needs pdfium (`figtext`), so the static build and a missing library refuse it.
 
+use crate::writer::fs::Shown;
 use super::journal::{self, Plan, StageRegistration};
 use super::lock::{Lock, WRITER_WAIT};
 use super::ownership::ownership;
@@ -402,7 +403,7 @@ impl Batch {
         for plan in &self.plans {
             let dest = wfs::contained(md, &plan.row.md_path)?;
             if dest.is_dir() {
-                return invalid(format!("Destination collision at {}. Rename the folder and retry.", dest.display()));
+                return invalid(format!("Destination collision at {}. Rename the folder and retry.", dest.shown()));
             }
         }
         self.lease = None;
@@ -645,12 +646,12 @@ impl Doc<'_> {
                 return invalid("Both compression forms exist. Reconcile the duplicate entries first.");
             }
             if dest.exists() && !dest.is_file() {
-                return invalid(format!("Destination collision at {}. Move the directory first.", dest.display()));
+                return invalid(format!("Destination collision at {}. Move the directory first.", dest.shown()));
             }
             if let Some(m) = matches.first() {
                 let prior = wfs::contained(md, &m.md_path)?;
                 if prior.exists() && !prior.is_file() {
-                    return invalid(format!("Destination collision at {}. Move the directory first.", prior.display()));
+                    return invalid(format!("Destination collision at {}. Move the directory first.", prior.shown()));
                 }
             }
             let figured = matches.first().is_some_and(|m| !m.docling_version.is_empty());
@@ -667,7 +668,7 @@ impl Doc<'_> {
                     Ok(false)
                 };
                 if !not_link(&assets) || !assets.is_dir() || !figured || unrelated()? {
-                    return invalid(format!("Figure folder collision at {}. Move unrelated files first.", assets.display()));
+                    return invalid(format!("Figure folder collision at {}. Move unrelated files first.", assets.shown()));
                 }
             }
             Ok(Ok(matches.into_iter().next()))
@@ -948,7 +949,7 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
     wfs::check_names(&roots.archive, &rel)?;
     let dest = wfs::contained(&roots.archive, &rel)?;
     if original.exists() && !original.is_file() {
-        return invalid(format!("Invalid original {}. Restore the file before replacing.", original.display()));
+        return invalid(format!("Invalid original {}. Restore the file before replacing.", original.shown()));
     }
     let mut source = original.clone();
     if dest.is_file() && wfs::file_hash(&dest)? == old.raw_sha256 {
@@ -958,7 +959,7 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
         source = dest.clone();
     } else if !original.is_file() {
         return Err(Error::Io(wfs::not_found(format!(
-            "Missing original. Restore it from backup before replacing.: '{}'", original.display()))));
+            "Missing original. Restore it from backup before replacing.: '{}'", original.shown()))));
     }
     let tmp = wfs::prepare_write(&dest, wfs::Data::File(&source), &old.raw_sha256)?;
     cleanup.temporaries.push(tmp.clone());
@@ -1136,7 +1137,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
     }
     let utf8 = |p: &Path| -> Result<String> {
         p.to_str().map(str::to_owned).ok_or_else(|| {
-            Error::Invalid(format!("The name {} is not valid UTF-8. Rename it and retry.", p.display()))
+            Error::Invalid(format!("The name {} is not valid UTF-8. Rename it and retry.", p.shown()))
         })
     };
     let mut out = Vec::new();
@@ -1152,7 +1153,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
             for root in [&roots.md, &roots.raw, &roots.archive] {
                 if root.starts_with(&source) {
                     return invalid(format!("Store folder {} is inside the input tree. Move the store outside the \
-                                            input folder and retry.", root.display()));
+                                            input folder and retry.", root.shown()));
                 }
             }
             let mut found = Vec::new();
@@ -1186,7 +1187,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
                 }
             }
         } else {
-            return invalid(format!("File or folder not found: {}. Check the path and retry.", p.display()));
+            return invalid(format!("File or folder not found: {}. Check the path and retry.", p.shown()));
         }
     }
     Ok(out)
@@ -1264,7 +1265,7 @@ struct Failure {
 fn describe(e: &Error, md: &Path, current: &str) -> String {
     match e {
         Error::Io(io) if io.kind() == io::ErrorKind::StorageFull => {
-            format!("The disk holding {} is full. Free space and retry.", md.display())
+            format!("The disk holding {} is full. Free space and retry.", md.shown())
         }
         Error::Io(io) if io.kind() == io::ErrorKind::PermissionDenied => {
             format!("Writers need write access to md/, raw/ and archive/. Check permissions for {current} and retry. {}",

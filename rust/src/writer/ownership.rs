@@ -1,6 +1,7 @@
 //! Store ownership: `.docrag-owner` markers in md, raw and archive (`<role> <32 hex>\n`), the first claim through
 //! `md/.claim.json`, the `.owner.lock` files of raw and archive, and `DOCRAG_EXPECTED_STORE_ID`.
 
+use crate::writer::fs::Shown;
 use super::fs::{self as wfs, Data};
 use super::journal::py_json;
 use super::lock::{Lock, WRITER_WAIT};
@@ -77,9 +78,9 @@ impl Check<'_> {
             return Err(Error::Invalid(format!(
                 "Store ownership mismatch between Markdown {}, raw {} and archive {}. Restore the original raw and \
                  archive directories with their markers, or give each new store separate raw and archive directories.",
-                md.display(),
-                raw.display(),
-                archive.display()
+                md.shown(),
+                raw.shown(),
+                archive.shown()
             )));
         }
         Ok((Vec::new(), owner))
@@ -133,10 +134,10 @@ pub fn ownership(roots: &Roots, claim: bool) -> Result<()> {
                 return Err(Error::Invalid(format!(
                     "Store ownership mismatch between Markdown {}, raw {} and archive {}. Restore {} or select the \
                      original raw directory.",
-                    roots.md.display(),
-                    roots.raw.display(),
-                    roots.archive.display(),
-                    original.display()
+                    roots.md.shown(),
+                    roots.raw.shown(),
+                    roots.archive.shown(),
+                    original.shown()
                 )));
             }
         }

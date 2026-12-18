@@ -2,6 +2,7 @@
 //! one-byte `LockFileEx` region at offset 0 on Windows (what `msvcrt.locking(LK_NBLCK, 1)` takes). The file is
 //! never deleted; the lock goes with the process.
 
+use crate::writer::fs::Shown;
 use super::{fs as wfs, Error, Result};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -88,7 +89,7 @@ impl Lock {
         if path.is_dir() {
             return Err(Error::Invalid(format!(
                 "Legacy lock {}. Stop writers on all hosts before removing the directory.",
-                path.display()
+                path.shown()
             )));
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -98,7 +99,7 @@ impl Lock {
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                 return Err(Error::Invalid(format!(
                     "Writers need write access to md/, raw/ and archive/. Check permissions for {} and retry. {}",
-                    path.display(),
+                    path.shown(),
                     wfs::py_os_error(&e, Some(path))
                 )))
             }
@@ -111,7 +112,7 @@ impl Lock {
                 let _ = file.seek(SeekFrom::Start(1)).and_then(|_| file.read_to_end(&mut owner));
                 return Err(Error::Invalid(format!(
                     "Busy lock {} {}. Check the writer and retry.",
-                    path.display(),
+                    path.shown(),
                     String::from_utf8_lossy(&owner)
                 )));
             }
@@ -151,7 +152,7 @@ mod tests {
         let rx = regex::Regex::new(r"^ host=\S* pid=\d+ time=[0-9.e+-]+$").unwrap();
         assert!(rx.is_match(&text), "{text}");
         let err = Lock::acquire(&path, Duration::from_millis(200)).unwrap_err().to_string();
-        assert!(err.starts_with(&format!("Busy lock {} host=", path.display())) && err.ends_with("Check the writer and retry."), "{err}");
+        assert!(err.starts_with(&format!("Busy lock {} host=", path.shown())) && err.ends_with("Check the writer and retry."), "{err}");
         assert!(Lock::probe(&path).unwrap().is_none());
         drop(held);
         assert!(Lock::probe(&path).unwrap().is_some());

@@ -4,6 +4,7 @@
 //! the 120 s timeouts, the two retries and their delays, and the error texts are those of the `openai` client the
 //! Python writer uses, so a store captioned by either writer reads the same.
 
+use crate::writer::fs::Shown;
 use base64::Engine as _;
 use serde_json::{json, Value as V};
 use std::path::Path;
@@ -47,7 +48,7 @@ impl Captioner<'_> {
         if source_page > 0 {
             prompt += &format!("\nSource page: p.{source_page}");
         }
-        let png = std::fs::read(img).map_err(|e| format!("Cannot read {}: {e}", img.display()))?;
+        let png = std::fs::read(img).map_err(|e| format!("Cannot read {}: {e}", img.shown()))?;
         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
         let body = json!({
             "model": self.model,
