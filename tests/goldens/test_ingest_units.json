@@ -1,0 +1,1171 @@
+{
+ "test_export_fills_placeholders_with_body_pictures": [
+  "## Figures\n\n![fig_003](<x_assets/fig_003.png>)\n\n<!-- page: 1 -->\n\n![fig_002 (p.1)](<x_assets/fig_002.png>)\n\nBody paragraph\n\n## Figures\n\n![fig_001 (p.1)](<x_assets/fig_001.png>)\n\n\n<!-- page: 2 -->\n\nSecond page\n"
+ ],
+ "test_export_ignores_placeholder_text_in_the_document": [
+  "<!-- page: 1 -->\n\n```\n<!-- image -->\n```\n\nBEFORE\n\n![fig_001 (p.1)](<x_assets/fig_001.png>)\n\nAFTER\n"
+ ],
+ "test_export_places_a_picture_spanning_pages_once": [
+  "<!-- page: 1 -->\n\nRED START\n\n![fig_001 (p.1)](<x_assets/fig_001.png>)\n\n<!-- page: 2 -->\n\nBLUE START\n\n![fig_002 (p.2)](<x_assets/fig_002.png>)\n\nBLUE END\n"
+ ],
+ "test_replay_interrupted_replacement[archive]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive af25bc00b2aa9e532d3e25dbcd6b0f41\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.65236"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md af25bc00b2aa9e532d3e25dbcd6b0f41\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.6621149"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "e7a20e2e6968a735e62e1f9942fa4090"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-cba06b5736fa/x.pdf\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\tdocs\ta\tb\tv1\tfalse\t1.0\ttest\t\t\tx\t\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw af25bc00b2aa9e532d3e25dbcd6b0f41\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.6523855"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ],
+ "test_replay_interrupted_replacement[backup]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive 237faaf187f2d3b2c45ebd4e5470efa8\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.5431798"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md 237faaf187f2d3b2c45ebd4e5470efa8\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.5542438"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "89a386b25e5daf22e5d91878bb08993a"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-cba06b5736fa/x.pdf\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\tdocs\ta\tb\tv1\tfalse\t1.0\ttest\t\t\tx\t\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw 237faaf187f2d3b2c45ebd4e5470efa8\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.5432074"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ],
+ "test_replay_interrupted_replacement[figures]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive 2d43f95b5be844645a0f79f67dd28e44\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.9788342"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md 2d43f95b5be844645a0f79f67dd28e44\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.9906607"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "fed910fd0b9a82a824e73d77eb5b749f"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-cba06b5736fa/x.pdf\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\tdocs\ta\tb\tv1\tfalse\t1.0\ttest\t\t\tx\t\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw 2d43f95b5be844645a0f79f67dd28e44\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.9788697"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ],
+ "test_replay_interrupted_replacement[manifest]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive af6e872c7c25006b85a420cc204dda8a\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.81607"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md af6e872c7c25006b85a420cc204dda8a\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.8271458"
+   ],
+   "md/.pending.json": [
+    436,
+    "text",
+    "{\"stage\": \"docs/a/b/v1/.ingest-stage.72506fee4c7f1c5a5a756f51615e45a6\", \"row\": {\"md_path\": \"docs/a/b/v1/x.md\", \"raw_path\": \"raw/docs/a/b/v1-11507a0e2f5e/x.pdf\", \"raw_sha256\": \"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437\", \"category\": \"docs\", \"vendor\": \"a\", \"tool\": \"b\", \"version\": \"v1\", \"is_latest\": true, \"priority\": 1.0, \"docling_version\": \"test\", \"source_url\": \"\", \"source_version\": \"\", \"title\": \"x\", \"headings\": \"\", \"md_sha256\": \"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437\"}, \"old\": {\"md_path\": \"docs/a/b/v1/x.md\", \"raw_path\": \"raw/docs/a/b/v1-cba06b5736fa/x.pdf\", \"raw_sha256\": \"cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\", \"category\": \"docs\", \"vendor\": \"a\", \"tool\": \"b\", \"version\": \"v1\", \"is_latest\": false, \"priority\": 1.0, \"docling_version\": \"test\", \"source_url\": \"\", \"source_version\": \"\", \"title\": \"x\", \"headings\": \"\", \"md_sha256\": \"cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\"}, \"figures\": true, \"had_assets\": true, \"figure_set\": \"8739a274d8b04af36d66bdfe00b595a0856ac1715fcbb2999868b898f6ed1e5d\"}"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "2dc64698d7735178a876af2ddd5333af"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.ingest-stage.72506fee4c7f1c5a5a756f51615e45a6": [
+    448
+   ],
+   "md/docs/a/b/v1/.ingest-stage.72506fee4c7f1c5a5a756f51615e45a6/.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.826298"
+   ],
+   "md/docs/a/b/v1/.ingest-stage.72506fee4c7f1c5a5a756f51615e45a6/.old-assets": [
+    509
+   ],
+   "md/docs/a/b/v1/.ingest-stage.72506fee4c7f1c5a5a756f51615e45a6/.old-assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-cba06b5736fa/x.pdf\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\tdocs\ta\tb\tv1\tfalse\t1.0\ttest\t\t\tx\t\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "new"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "new"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw af6e872c7c25006b85a420cc204dda8a\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.8161147"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e/x.pdf": [
+    292,
+    "text",
+    "new"
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ],
+ "test_replay_interrupted_replacement[markdown]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive cddead8f402aa39123ba5050e3dcb6cb\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.393366"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md cddead8f402aa39123ba5050e3dcb6cb\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.4049897"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "7d6d0bcb9ea9b96fc9fd273d5c124f88"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-cba06b5736fa/x.pdf\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\tdocs\ta\tb\tv1\tfalse\t1.0\ttest\t\t\tx\t\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw cddead8f402aa39123ba5050e3dcb6cb\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542143.3933945"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ],
+ "test_replay_interrupted_replacement[original]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive 3240b5d67b76124d918a33b15cdff1bc\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.0258071"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md 3240b5d67b76124d918a33b15cdff1bc\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.038527"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "5982dcf5b013be3084f06c135af3ccb4"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-cba06b5736fa/x.pdf\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\tdocs\ta\tb\tv1\tfalse\t1.0\ttest\t\t\tx\t\tcba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw 3240b5d67b76124d918a33b15cdff1bc\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542142.0258453"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ],
+ "test_replay_interrupted_replacement[supersede]": [
+  {
+   "archive": [
+    509
+   ],
+   "archive/.docrag-owner": [
+    436,
+    "text",
+    "archive 553f2437a2c067a95225ce036e14f27f\n"
+   ],
+   "archive/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.2336972"
+   ],
+   "archive/docs": [
+    509
+   ],
+   "archive/docs/a": [
+    509
+   ],
+   "archive/docs/a/b": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "archive/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "md": [
+    509
+   ],
+   "md/.docrag-format": [
+    436,
+    "text",
+    "0.4.0\n"
+   ],
+   "md/.docrag-owner": [
+    436,
+    "text",
+    "md 553f2437a2c067a95225ce036e14f27f\n"
+   ],
+   "md/.ingest.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.243898"
+   ],
+   "md/.pending.json": [
+    436,
+    "text",
+    "{\"stage\": \"docs/a/b/v1/.ingest-stage.e63c8377183072601b85ccd488b5da37\", \"row\": {\"md_path\": \"docs/a/b/v1/x.md\", \"raw_path\": \"raw/docs/a/b/v1-11507a0e2f5e/x.pdf\", \"raw_sha256\": \"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437\", \"category\": \"docs\", \"vendor\": \"a\", \"tool\": \"b\", \"version\": \"v1\", \"is_latest\": true, \"priority\": 1.0, \"docling_version\": \"test\", \"source_url\": \"\", \"source_version\": \"\", \"title\": \"x\", \"headings\": \"\", \"md_sha256\": \"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437\"}, \"old\": {\"md_path\": \"docs/a/b/v1/x.md\", \"raw_path\": \"raw/docs/a/b/v1-cba06b5736fa/x.pdf\", \"raw_sha256\": \"cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\", \"category\": \"docs\", \"vendor\": \"a\", \"tool\": \"b\", \"version\": \"v1\", \"is_latest\": false, \"priority\": 1.0, \"docling_version\": \"test\", \"source_url\": \"\", \"source_version\": \"\", \"title\": \"x\", \"headings\": \"\", \"md_sha256\": \"cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4\"}, \"figures\": true, \"had_assets\": true, \"figure_set\": \"8739a274d8b04af36d66bdfe00b595a0856ac1715fcbb2999868b898f6ed1e5d\"}"
+   ],
+   "md/.publication": [
+    436,
+    "text",
+    "a93f80abc268603e1c8671ff8fa611dd"
+   ],
+   "md/docs": [
+    509
+   ],
+   "md/docs/a": [
+    509
+   ],
+   "md/docs/a/b": [
+    509
+   ],
+   "md/docs/a/b/v1": [
+    509
+   ],
+   "md/docs/a/b/v1/.ingest-stage.e63c8377183072601b85ccd488b5da37": [
+    448
+   ],
+   "md/docs/a/b/v1/.ingest-stage.e63c8377183072601b85ccd488b5da37/.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.2431095"
+   ],
+   "md/docs/a/b/v1/.ingest-stage.e63c8377183072601b85ccd488b5da37/.old-assets": [
+    509
+   ],
+   "md/docs/a/b/v1/.ingest-stage.e63c8377183072601b85ccd488b5da37/.old-assets/fig_001.png": [
+    436,
+    "text",
+    "old"
+   ],
+   "md/docs/a/b/v1/.plain-c08068ab4f9a57c22427af37957351841643078345a75368ede83e8abbc44603.sha256": [
+    436,
+    "text",
+    "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"
+   ],
+   "md/docs/a/b/v1/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v1/x.md\traw/docs/a/b/v1-11507a0e2f5e/x.pdf\t11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437\tdocs\ta\tb\tv1\ttrue\t1.0\ttest\t\t\tx\t\t11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437\n"
+   ],
+   "md/docs/a/b/v1/x.md": [
+    436,
+    "text",
+    "new"
+   ],
+   "md/docs/a/b/v1/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v1/x_assets/fig_001.png": [
+    436,
+    "text",
+    "new"
+   ],
+   "md/docs/a/b/v2": [
+    509
+   ],
+   "md/docs/a/b/v2/.plain-6ee5cabe183ece7280cb4368b94b11aec2720e75a90fb611fc94abecc73a1470.sha256": [
+    436,
+    "text",
+    "16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"
+   ],
+   "md/docs/a/b/v2/manifest.tsv": [
+    436,
+    "text",
+    "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/a/b/v2/x.md\traw/docs/a/b/v2-16367aacb67a/x.pdf\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\tdocs\ta\tb\tv2\ttrue\t1.0\ttest\t\t\tx\t\t16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4\n"
+   ],
+   "md/docs/a/b/v2/x.md": [
+    436,
+    "text",
+    "second"
+   ],
+   "md/docs/a/b/v2/x_assets": [
+    509
+   ],
+   "md/docs/a/b/v2/x_assets/fig_001.png": [
+    436,
+    "text",
+    "second"
+   ],
+   "raw": [
+    509
+   ],
+   "raw/.docrag-owner": [
+    436,
+    "text",
+    "raw 553f2437a2c067a95225ce036e14f27f\n"
+   ],
+   "raw/.owner.lock": [
+    436,
+    "text",
+    " host=devai pid=422240 time=1797542144.2337234"
+   ],
+   "raw/docs": [
+    509
+   ],
+   "raw/docs/a": [
+    509
+   ],
+   "raw/docs/a/b": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e": [
+    509
+   ],
+   "raw/docs/a/b/v1-11507a0e2f5e/x.pdf": [
+    292,
+    "text",
+    "new"
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa": [
+    509
+   ],
+   "raw/docs/a/b/v1-cba06b5736fa/x.pdf": [
+    292,
+    "text",
+    "old"
+   ],
+   "raw/docs/a/b/v2-16367aacb67a": [
+    509
+   ],
+   "raw/docs/a/b/v2-16367aacb67a/x.pdf": [
+    292,
+    "text",
+    "second"
+   ]
+  }
+ ]
+}

@@ -6,17 +6,25 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      record_goldens:
+        description: "Only record the Windows goldens from docrag 0.4's Python writer (scripts/record_goldens.py)"
+        type: boolean
+        default: false
 
 env:
   PYTHONUTF8: "1"
+  # The docmill the glibc and Windows bundles carry, and the models export script: speck0413/docmill,
+  # branch docrag-0.5.0.
+  DOCMILL_COMMIT: ec98d55b353d3405e6ca453aeb40484c3f4c1023
 
 jobs:
   tests:
+    if: ${{ !inputs.record_goldens }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
         static: [false, true]
-        python: ["3.11", "3.12", "3.13"]
     env:
       CI_STATIC: ${{ matrix.static }}
     steps:
@@ -33,38 +41,211 @@ jobs:
           components: clippy
       - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
       - run: shellcheck -S warning install.sh
-      - run: uv sync --locked --extra dev --extra search --python ${{ matrix.python }}
+      - run: uv sync --locked --python 3.12  # the tests' own Python: docrag needs none
       - run: cargo build --locked --release ${{ matrix.static && '--no-default-features' || '' }}
       - run: cargo clippy --all-targets --locked --offline ${{ matrix.static && '--no-default-features' || '' }} -- -D warnings
       - run: cargo test --release --locked --offline ${{ matrix.static && '--no-default-features' || '' }}
       - run: cargo fetch --locked  # Both release targets for offline notice tests
       - run: uv run --frozen --offline pytest tests -q
 
-  production-pdf:
-    runs-on: ubuntu-latest
+  # docmill, the converter the glibc and Windows bundles carry: Docling's pipeline (docling feature),
+  # built from the pinned commit with docling-parse 7.29.0 linked in, plus docling-parse's resources.
+  docmill:
+    if: ${{ !inputs.record_goldens }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            container: docker.io/rockylinux/rockylinux:9@sha256:7b2eba7b6bf1c5c93f343c5f03a582e4e32ffd7c19187010c6aa2a848bce295a
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64-glibc
+            exe: docmill
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            exe: docmill.exe
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install the Rocky Linux build tools
+        if: matrix.container
+        run: |
+          dnf -y install dnf-plugins-core && dnf config-manager --set-enabled crb
+          dnf -y install git gcc-toolset-13 make cmake ninja-build zlib-devel openssl-devel pkgconf-pkg-config python3 python3-pip python-unversioned-command tar gzip findutils which diffutils
+          git config --global --add safe.directory '*'
+          # The image sets no PATH, so the runner would drop the system directories once an action adds to PATH.
+          printf '%s\n' /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin >> "$GITHUB_PATH"
+          # docling-parse wants a newer C++20 compiler than Rocky 9's GCC 11; its libstdc++ links against the system one.
+          t=/opt/rh/gcc-toolset-13/root/usr/bin
+          printf 'CC=%s/gcc\nCXX=%s/g++\nCARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=%s/gcc\n' "$t" "$t" "$t" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
-      - run: uv sync --locked --extra dev --python 3.12
+      - name: Check out docmill at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: speck0413/docmill
+          ref: ${{ env.DOCMILL_COMMIT }}
+          path: docmill-src
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: "1.93.1"
-      - run: cargo build --locked --release --no-default-features
-      - name: Download the production layout and TableFormer models
+          targets: ${{ matrix.target }}
+      - name: The MSVC developer environment and a static zlib (/MD) for docling-parse
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - name: Fetch a static zlib for docling-parse
+        if: runner.os == 'Windows'
         run: |
-          uv run --frozen python -c 'from docling.datamodel.base_models import InputFormat; from docrag_ingest.ingest import _converter; _converter(False).initialize_pipeline(InputFormat.PDF)'
-      - run: uv run --frozen --offline pytest tests/production_pdf.py -q
+          root=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")
+          "$root/vcpkg" install zlib:x64-windows-static-md
+          # zlib 1.4 names its static library zs.lib, which older CMake does not look for: one zlib.lib it finds.
+          src="$root/installed/x64-windows-static-md"
+          ls "$src/lib"
+          libs=$(find "$src/lib" -maxdepth 1 -name '*.lib')
+          [ "$(printf '%s\n' "$libs" | wc -l)" = 1 ]
+          z=$(cygpath -m "$RUNNER_TEMP")/zlib
+          mkdir -p "$z/lib"
+          cp -r "$src/include" "$z/"
+          cp "$libs" "$z/lib/zlib.lib"
+          cp "$src/share/zlib/copyright" "$z/copyright"  # zlib's license, for the notices
+          echo "ZLIB_ROOT=$z" >> "$GITHUB_ENV"
+          # qpdf, built inside docling-parse, looks for zlib with find_path/find_library.
+          echo "CMAKE_PREFIX_PATH=$z" >> "$GITHUB_ENV"
+          # docling-parse is built with the DLL runtime (/MD); docmill's config asks for the static one.
+          echo "RUSTFLAGS=-C target-feature=-crt-static" >> "$GITHUB_ENV"
+          # Git's bash puts its own link (coreutils) first on PATH; cargo must use MSVC's.
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$(cygpath -m "$(dirname "$(command -v cl)")")/link.exe" >> "$GITHUB_ENV"
+      - name: Fetch Microsoft's ONNX Runtime 1.31.0 shared library
+        if: matrix.container
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz
+          echo "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57  ort.tgz" | sha256sum -c -
+          tar -xzf ort.tgz
+          echo "ORT_LIB_LOCATION=$RUNNER_TEMP/onnxruntime-linux-x64-1.31.0/lib" >> "$GITHUB_ENV"
+          echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
+          echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
+      - name: Build docling-parse 7.29.0 (the pinned sdist)
+        run: |
+          bash docmill-src/scripts/build-docling-parse.sh "$RUNNER_TEMP/dp"
+          echo "DOCLING_PARSE_BUILD=$RUNNER_TEMP/dp" >> "$GITHUB_ENV"
+      - name: Build docmill with Docling's pipeline
+        working-directory: docmill-src
+        # docmill's .cargo/config.toml builds offline; CI fetches the locked crates.
         env:
-          HF_HUB_OFFLINE: "1"
+          CARGO_NET_OFFLINE: "false"
+        run: cargo build --locked --release -p docmill-cli --features docmill-cli/docling --target ${{ matrix.target }}
+      - name: Fetch the matching native ONNX Runtime notices
+        run: |
+          python -m pip download --only-binary=:all: --no-deps --python-version 3.12 onnxruntime==1.31.0 -d ort-notices
+      - name: Collect docmill, its resources and notices
+        run: |
+          d=docmill-build-${{ matrix.platform }}
+          mkdir -p "$d"
+          cp "docmill-src/target/${{ matrix.target }}/release/${{ matrix.exe }}" "$d/"
+          cp -r "$DOCLING_PARSE_BUILD/src/docling_parse/pdf_resources" "$d/docling-parse-resources"
+          python scripts/bundle_notices.py --docmill docmill-src "$DOCLING_PARSE_BUILD" "$d/DOCMILL_NOTICES.txt" \
+            ${{ matrix.target }} -p docmill-cli --features docmill-cli/docling
+          # ONNX Runtime comes from the bundle on Linux (beside docrag); here from the build.
+          export LD_LIBRARY_PATH="${ORT_LIB_LOCATION:-}"
+          "$d/${{ matrix.exe }}" --version | grep -q '^docmill '
+          printf '<h1>Rainfall</h1><p>Wet</p>\n' > note.html
+          "$d/${{ matrix.exe }}" convert note.html --to md -o out
+          grep -q Rainfall out/note.md
+          # The CLI's own `docling` feature runs Docling's PDF pipeline; `docmill/docling` alone leaves the CLI on
+          # docmill's reader. A build with the pipeline refuses a PDF when its models are missing.
+          mkdir no-models
+          if DOCMILL_DOCLING_MODELS=no-models "$d/${{ matrix.exe }}" convert tests/fixtures/stations.pdf --to md -o out 2> pipeline.err; then
+            echo "docmill converted a PDF without Docling's models, so it was built without Docling's pipeline."; exit 1
+          fi
+          grep -q "heron.onnx is missing" pipeline.err
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: docmill-build-${{ matrix.platform }}
+          path: docmill-build-${{ matrix.platform }}
+
+  # docmill's Docling models (heron layout, TableFormer accurate) exported to ONNX from the original Hugging Face
+  # weights by docmill's script, checked against the SHA-256 that docrag pins; published with the release.
+  docling-models:
+    if: ${{ !inputs.record_goldens }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out docmill at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: speck0413/docmill
+          ref: ${{ env.DOCMILL_COMMIT }}
+          path: docmill-src
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
+      - name: Export the models and check them against docrag's pins
+        run: |
+          docmill-src/scripts/export-docling-models.sh "$RUNNER_TEMP/models"
+          cp docmill-src/LICENSE-APACHE docmill-src/LICENSE-CDLA "$RUNNER_TEMP/models/"
+          (cd "$RUNNER_TEMP/models" && sha256sum -c "$GITHUB_WORKSPACE/docling-models.sums")
+          [ "$(cd "$RUNNER_TEMP/models" && find . -type f | sort)" = "$(sed 's/^[0-9a-f]*  /.\//' docling-models.sums | sort)" ]
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_TYPE" != tag ] || ver="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          tar -czf "dist/docrag-$ver-docling-models.tar.gz" -C "$RUNNER_TEMP/models" .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: docling-models
+          path: dist/*
+
+  # tests/goldens/windows: where docrag 0.4's Python writer (60253f9) answered differently on Windows, recorded
+  # there by scripts/record_goldens.py against this docrag. Run by hand only:
+  #   gh workflow run release.yml --ref <branch> -f record_goldens=true
+  # then commit the windows-goldens artifact as tests/goldens/windows/ (the log lists tests that did not record).
+  record-goldens-windows:
+    if: ${{ inputs.record_goldens }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0  # record_goldens.py takes the Python writer from commit 60253f9
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.93.1"
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
+      - name: Fetch pdfium from the pinned pypdfium2 wheel, as the Windows bundle does
+        run: |
+          mkdir -p pdfium-wheel
+          wheel=pdfium-wheel/pypdfium2-5.15.2-py3-none-win_amd64.whl
+          curl -sSfL -o "$wheel" https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl
+          echo "74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd  $wheel" | sha256sum -c -
+          python -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("pypdfium2_raw/pdfium.dll"))' "$wheel" pdfium-wheel/pdfium.dll
+      - run: cargo build --locked --release
+      - run: cp pdfium-wheel/pdfium.dll target/release/ && cargo fetch --locked
+      - name: Record (every test runs; the goldens of those that pass are kept)
+        run: |
+          set -o pipefail
+          uv run --no-project python scripts/record_goldens.py --python-dir "$RUNNER_TEMP/docrag-0.4" -q -rfE tests \
+            2>&1 | tee record.log || echo "Some tests did not record: see record.log"
+          ls -l tests/goldens/windows || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-goldens
+          path: |
+            tests/goldens/windows
+            record.log
 
   bundle:
-    needs: [tests, production-pdf]
+    needs: [tests, docmill, docling-models]
     strategy:
       matrix:
         include:
           # Static MUSL build: runs on any Linux. No ONNX Runtime exists for musl, so local `search` is left out
-          # (search through a docrag server still works).
-          - os: ubuntu-24.04  # pinned: the install smoke step uses its python3.12-venv
+          # (search through a docrag server still works), and it carries no docmill: pass one to install.sh.
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-musl
             features: --no-default-features
             bin: docrag
@@ -74,6 +255,11 @@ jobs:
             features: ""
             bin: docrag.exe
             platform: windows-x86_64
+            # pdfium for the text inside PDF figures: the library of the pypdfium2 wheel uv.lock pins.
+            pdfium: https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl
+            pdfium_sha256: 74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd
+            pdfium_lib: pdfium.dll
+            docmill: docmill.exe
           # glibc 2.34 or later (RHEL, Rocky and Alma 9, Ubuntu 22.04, Debian 12) with local search. Built on Rocky Linux 9
           # against Microsoft's ONNX Runtime shared library, which ships beside the binary: the static library that
           # ort-sys downloads needs glibc 2.38.
@@ -83,6 +269,10 @@ jobs:
             features: ""
             bin: docrag
             platform: linux-x86_64-glibc
+            pdfium: https://files.pythonhosted.org/packages/c8/e5/2e668bc1bc6fe22f9006694b5571a2dd2c9b874d6a21d16ee839c8f7f6ea/pypdfium2-5.15.2-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+            pdfium_sha256: dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37
+            pdfium_lib: libpdfium.so
+            docmill: docmill
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
@@ -90,6 +280,9 @@ jobs:
         if: matrix.container
         run: |
           dnf -y install git gcc gcc-c++ make pkgconf-pkg-config openssl-devel python3.12 python3.12-pip tar zstd findutils which binutils diffutils procps-ng xz
+          # docmill renders PDF pages for the layout model with docling-parse, which draws non-embedded fonts with a
+          # system font. A minimal image has none, so text would be missing from the page image (docs/DEPLOYMENT.md).
+          dnf -y install dejavu-sans-fonts
           ln -sf /usr/bin/python3.12 /usr/local/bin/python
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           # The image sets no PATH, so the runner would drop the system directories once an action adds to PATH.
@@ -114,6 +307,17 @@ jobs:
           echo "ORT_LIB_LOCATION=$RUNNER_TEMP/onnxruntime-linux-x64-1.31.0/lib" >> "$GITHUB_ENV"
           echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
           echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
+      - name: Fetch pdfium from the pinned pypdfium2 wheel (the static MUSL build cannot load it)
+        if: matrix.pdfium
+        shell: bash
+        run: |
+          mkdir -p pdfium-wheel
+          wheel="pdfium-wheel/$(basename "${{ matrix.pdfium }}")"
+          curl -sSfL -o "$wheel" "${{ matrix.pdfium }}"
+          echo "${{ matrix.pdfium_sha256 }}  $wheel" | sha256sum -c -
+          python -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("pypdfium2_raw/" + sys.argv[3]))' \
+            "$wheel" "pdfium-wheel/${{ matrix.pdfium_lib }}" "${{ matrix.pdfium_lib }}"
+          echo "PDFIUM_LIB=$PWD/pdfium-wheel/${{ matrix.pdfium_lib }}" >> "$GITHUB_ENV"
       - run: cargo build --locked --release --target ${{ matrix.target }} ${{ matrix.features }}
       - name: Run integration tests against the target binary
         shell: bash
@@ -123,27 +327,37 @@ jobs:
           mkdir -p target/release
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" target/release/
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" target/release/; fi
-          uv sync --locked --extra dev --extra search --python 3.12
+          if [ -n "${PDFIUM_LIB:-}" ]; then cp "$PDFIUM_LIB" target/release/; fi
+          uv sync --locked --python 3.12
           cargo fetch --locked
           uv run --frozen --offline pytest tests -q
-      - run: uv build --wheel --out-dir wheel
       - name: Fetch the matching native ONNX Runtime notices
         if: runner.os == 'Windows' || matrix.container
         run: |
           python -m pip download --only-binary=:all: --no-deps --python-version 3.12 onnxruntime==1.31.0 -d ort-notices
+      - name: Fetch the docmill build for this platform (the glibc one for the static bundle's smoke test)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: docmill-build-${{ matrix.docmill && matrix.platform || 'linux-x86_64-glibc' }}
+          path: docmill-build
+      - name: Fetch docmill's models
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: docling-models
+          path: docling-models-dl
       - name: Assemble one folder with everything
         shell: bash
         run: |
           ver="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || ver="dev"
           d="docrag-$ver-${{ matrix.platform }}"
           echo "BUNDLE=$d" >> "$GITHUB_ENV"
-          mkdir -p "$d/python"
+          mkdir -p "$d"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$d/"
           if [ -n "${ORT_LIB_LOCATION:-}" ]; then cp -L "$ORT_LIB_LOCATION/libonnxruntime.so.1" "$d/"; fi
-          cp wheel/*.whl "$d/python/"
+          if [ -n "${PDFIUM_LIB:-}" ]; then cp "$PDFIUM_LIB" "$d/"; fi
           python scripts/bundle_notices.py "$d/THIRD_PARTY_NOTICES.txt" "${{ matrix.target }}" ${{ matrix.features }}
           cp -r docs plugin .claude-plugin templates "$d/"
-          cp CHANGELOG.md constraints.txt AGENTS.md LICENSE docrag.toml "$d/"
+          cp CHANGELOG.md AGENTS.md LICENSE docrag.toml "$d/"
           if [ "${{ runner.os }}" != Windows ]; then cp install.sh "$d/"; fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag_date=$(git for-each-ref --format='%(creatordate:short)' "$GITHUB_REF")
@@ -154,6 +368,13 @@ jobs:
             printf '> The question suites and benchmark scripts are in the source tree: see [eval/](%s/eval) and [scripts/](%s/scripts). Result files are kept outside it; see scripts/bench_data.py.\n\n' "$source_url" "$source_url" > "$d/$doc"
             cat "$doc" >> "$d/$doc"
           done
+          # The glibc and Windows bundles carry docmill with docling-parse's resources, the models' pins (install.sh
+          # downloads the models) and docmill's notices.
+          if [ -n "${{ matrix.docmill }}" ]; then
+            cp docmill-build/${{ matrix.docmill }} docmill-build/DOCMILL_NOTICES.txt docling-models.sums "$d/"
+            chmod 0755 "$d/${{ matrix.docmill }}"  # artifacts drop the executable bit
+            cp -r docmill-build/docling-parse-resources "$d/"
+          fi
       - name: Compress (Linux tar.zst and tar.gz; Windows zip so Explorer can open it)
         shell: bash
         run: |
@@ -164,34 +385,45 @@ jobs:
             tar -cf - "$BUNDLE" | zstd -19 -T0 -o "dist/$BUNDLE.tar.zst"
             tar -czf "dist/$BUNDLE.tar.gz" "$BUNDLE"
           fi
-      - name: Test the documented pip install from each extracted bundle
+      - name: Test each extracted bundle (a PDF, a Word document and Markdown with an image; search where it has it)
         shell: bash
         run: |
-          for archive in dist/*; do
-            mkdir -p "smoke-$(basename "$archive")"
+          # A Word document, and a PDF that prints text inside its figures with what a stand-in docmill returns for
+          # it (the tests' fake), made with the tests' Python; the bundle runs no Python of its own.
+          uv run --frozen --offline python -c 'import docx, sys; d = docx.Document(); d.add_heading("Pump", 1); d.add_paragraph("Flow 12 m3/h"); d.save(sys.argv[1])' pump.docx
+          uv run --frozen --offline python -c 'import subprocess, sys; sys.path.insert(0, "tests"); from pathlib import Path; from test_figtext_rust import figure_pdf; from test_writer_publish_rust import FAKE; Path("figures").mkdir(); Path("figures/board.pdf").write_bytes(figure_pdf()); Path("figures/fake.py").write_text(FAKE); subprocess.run([sys.executable, "figures/fake.py", "convert", "figures/board.pdf", "--to", "json", "--image-export-mode", "embedded", "-o", "figures"], check=True)'
+          models=$(ls docling-models-dl/*-docling-models.tar.gz)
+          if [ -z "${{ matrix.docmill }}" ]; then
+            # The static bundle has no docmill: convert with the glibc build, its ONNX Runtime and the models.
+            dm="$PWD/docmill-glibc"
+            mkdir -p "$dm/docling-models"
+            cp docmill-build/docmill "$dm/" && chmod 0755 "$dm/docmill"
+            cp -r docmill-build/docling-parse-resources "$dm/"
+            (cd "$RUNNER_TEMP" && curl -sSfL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz \
+              && echo "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57  ort.tgz" | sha256sum -c - && tar -xzf ort.tgz)
+            cp -L "$RUNNER_TEMP/onnxruntime-linux-x64-1.31.0/lib/libonnxruntime.so.1" "$dm/"
+            tar -xzf "$models" -C "$dm/docling-models"
+            (cd "$dm/docling-models" && sha256sum -c --quiet "$GITHUB_WORKSPACE/docling-models.sums")
+          fi
+          for archive in dist/"$BUNDLE".*; do
             dest="smoke-$(basename "$archive")"
+            mkdir -p "$dest"
             case "$archive" in
               *.zip) 7z x "$archive" "-o$dest" > /dev/null ;;
               *) tar -xf "$archive" -C "$dest" ;;
             esac
-            (
-              cd "$dest/$BUNDLE"
-              uv venv --seed --python 3.12 .smoke
-              if [ "${{ runner.os }}" = Windows ]; then
-                source .smoke/Scripts/activate
-              else
-                source .smoke/bin/activate
-                python -m pip install -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision
-                python -c 'import torch; assert torch.version.cuda is None'
-              fi
-              python -m pip install -c constraints.txt python/*.whl
-              wheel=(python/*.whl)
-              python -m pip install -c constraints.txt "${wheel[0]}[search]"
-              python -m pip check
-              python ../../scripts/smoke_bundle.py
-            )
+            b="$dest/$BUNDLE"
+            docmill=../../docmill-glibc/docmill  # relative to the bundle folder, which the smoke test runs in
+            if [ -n "${{ matrix.docmill }}" ]; then  # the bundle's own docmill, with the release's models
+              docmill=${{ matrix.docmill }}
+              mkdir -p "$b/docling-models"
+              tar -xzf "$models" -C "$b/docling-models"
+              (cd "$b/docling-models" && sha256sum -c --quiet ../docling-models.sums)
+            fi
+            (cd "$b" && python ../../scripts/smoke_bundle.py --docmill "$docmill" --docx ../../pump.docx --figures ../../figures)
+            rm -rf "$b/docling-models"
           done
-      - name: Install a server with install.sh from the extracted Linux bundle, as an ordinary user
+      - name: Install a server with install.sh from the extracted Linux bundle, with no Python
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -202,56 +434,68 @@ jobs:
             useradd -m docrag-ci; as=(runuser -u docrag-ci --); home=/home/docrag-ci
             chmod -R a+rX "$PWD"
           fi
-          f="$home/docrag-server"
-          # The glibc bundle installs the full writer; the static bundle installs the docmill writer,
-          # without Docling or torch, with a stand-in docmill that returns a fixed DoclingDocument.
-          extra=()
-          if [ ! -f libonnxruntime.so.1 ]; then
-            .smoke/bin/python -c 'from docling_core.types.doc import DoclingDocument as D; d = D(name="n"); d.add_text(label="text", text="UVLO_THRESHOLD 2.7 V"); print(d.model_dump_json())' > "$RUNNER_TEMP/doc.json"
-            printf '#!/bin/sh\nfor a; do out=$a; done\ncp "%s" "$out/note.json"\n' "$RUNNER_TEMP/doc.json" > "$RUNNER_TEMP/docmill"
-            chmod +x "$RUNNER_TEMP/docmill"
-            extra=(--docmill "$RUNNER_TEMP/docmill")
-            # On a real machine this is one of the root steps install.sh lists for IT.
-            sudo apt-get update -q > /dev/null && sudo apt-get install -y python3.12-venv > /dev/null
+          f="$home/docrag-server" url=http://127.0.0.1:18321
+          # Every Python, pip or uv on PATH fails and logs that it ran: the install and docrag must need none.
+          traps="$home/python-traps" ran="$home/python-ran.log"
+          mkdir -p "$traps"
+          for name in python python3 python3.11 python3.12 python3.13 pip pip3 uv uvx; do
+            printf '#!/bin/sh\necho "$0 $*" >> "%s"\nexit 97\n' "$ran" > "$traps/$name"
+          done
+          chmod -R a+rX "$traps"; chmod a+rx "$traps"/*
+          nopy=(env "PATH=$traps:$PATH")
+          if [ -x ./docmill ]; then  # the bundle's docmill, with the release's models from this run
+            cp "$GITHUB_WORKSPACE"/docling-models-dl/*-docling-models.tar.gz "$home/docling-models.tar.gz"
+            chmod a+r "$home/docling-models.tar.gz"
+            nopy+=("DOCRAG_DOCLING_MODELS_URL=file://$home/docling-models.tar.gz")
+            dm=()
+          else  # the static bundle: the glibc docmill from the smoke step, with its models
+            cp -r "$GITHUB_WORKSPACE/docmill-glibc" "$home/docmill-glibc"; chmod -R a+rX "$home/docmill-glibc"
+            dm=(--docmill "$home/docmill-glibc/docmill")
           fi
           # --check exits 1 while IT still has steps (here, adding the system unit); nothing else may be missing.
-          check=$("${as[@]}" ./install.sh --check "${extra[@]}" --service system --port 18321 "$f") && exit 1
+          check=$("${as[@]}" "${nopy[@]}" ./install.sh --check "${dm[@]}" --service system --port 18321 "$f") && exit 1
           grep -q "Nothing is missing" <<< "$check"
           grep -q "sudo tee /etc/systemd/system/docrag.service" <<< "$check"
-          "${as[@]}" ./install.sh "${extra[@]}" --service system --port 18321 "$f"
+          "${as[@]}" "${nopy[@]}" ./install.sh "${dm[@]}" --service system --port 18321 "$f"
           grep -q "ExecStart=.*bash $f/start.sh" "$f/docrag.service"
           grep -q "^User=$("${as[@]}" id -un)$" "$f/docrag.service"
-          if [ ${#extra[@]} -gt 0 ]; then "$f/venv/bin/python" -c 'import importlib.util as u; assert not u.find_spec("docling") and not u.find_spec("torch")'; fi
+          if [ -x ./docmill ]; then (cd "$f/bin/docling-models" && sha256sum -c --quiet "$OLDPWD/docling-models.sums"); fi
+          [ ! -e "$f/venv" ] && [ ! -e "$f/bin/docrag-ingest" ] && [ -f "$f/store/md/.docrag-owner" ]
+          if [ -f libpdfium.so ]; then cmp libpdfium.so "$f/bin/libpdfium.so"; fi  # pdfium for text inside PDF figures
+          grep -q '^docmill_binary = ' "$f/docrag.toml"
+          # Search where the bundle has it: docrag indexes each add.
+          if [ -f libonnxruntime.so.1 ]; then "${as[@]}" sed -i 's/^search = false/search = true/' "$f/docrag.toml"; fi
+          health() {
+            for _ in $(seq 150); do curl -fsS "$url/v1/health" && break; sleep 0.2; done
+            curl -fsS "$url/v1/health" | grep -q '"ok":true'
+          }
+          stop() {
+            kill "$pid"; wait "$pid" || true
+            pkill -f "^$f/bin/docrag serve" || true
+            for _ in $(seq 50); do pgrep -f "^$f/bin/docrag serve" > /dev/null || break; sleep 0.2; done
+            if pgrep -f "^$f/bin/docrag serve"; then echo "the server did not stop"; exit 1; fi
+          }
           # The install created the store, so the service starts before the first document.
           "${as[@]}" bash "$f/start.sh" & pid=$!
-          for _ in $(seq 100); do curl -fsS http://127.0.0.1:18321/v1/health && break; sleep 0.2; done
-          curl -fsS http://127.0.0.1:18321/v1/health | grep -q '"ok":true'
-          # Stop the server itself, not just the runuser wrapper, so the upgrade below finds nothing running.
-          kill "$pid"; wait "$pid" || true
-          pkill -f "^$f/bin/docrag serve" || true
-          for _ in $(seq 50); do pgrep -f "^$f/bin/docrag serve" > /dev/null || break; sleep 0.2; done
-          ! pgrep -f "^$f/bin/docrag serve"
-          note="$home/note.md"; [ ${#extra[@]} -eq 0 ] || note="$home/note.html"  # HTML goes through docmill
-          printf '# Note\nUVLO_THRESHOLD 2.7 V\n' | "${as[@]}" tee "$note" > /dev/null
-          "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1
-          # An upgrade with real packages: re-run the installer, then the writer must still work.
-          "${as[@]}" ./install.sh "$f"
-          [ ! -e "$f/.upgrade" ]  # the upgrade committed and cleaned up
-          [ ! -e "$f/.upgrade.done" ]
-          "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 1.1
-          # Without env.sh the writer must refuse, not fall back to some other docrag.toml.
-          "${as[@]}" mv "$f/env.sh" "$f/env.sh.away"
-          if "${as[@]}" "$f/bin/docrag-ingest" add "$note" --vendor acme --tool widget --version 2; then
-            echo "docrag-ingest ran without env.sh"; exit 1
-          fi
-          "${as[@]}" mv "$f/env.sh.away" "$f/env.sh"
+          health; stop
+          cp "$GITHUB_WORKSPACE/tests/fixtures/stations.pdf" "$home/stations.pdf"; chmod a+r "$home/stations.pdf"
+          add() { "${as[@]}" "${nopy[@]}" bash -c ". '$f/env.sh' && docrag add '$home/stations.pdf' --vendor acme --tool widget --version $1"; }
+          add 1
+          "${as[@]}" bash -c ". '$f/env.sh'; docrag grep 'Elm Ridge'" | grep -q 'stations.md'
+          # An upgrade: re-run the installer, then the writer must still work.
+          "${as[@]}" "${nopy[@]}" ./install.sh "$f"
+          [ ! -e "$f/.upgrade" ] && [ ! -e "$f/.upgrade.done" ]
+          if [ -f libpdfium.so ]; then cmp libpdfium.so "$f/bin/libpdfium.so"; fi
+          add 1.1
           "${as[@]}" bash "$f/start.sh" & pid=$!
-          for _ in $(seq 100); do curl -fsS http://127.0.0.1:18321/v1/health && break; sleep 0.2; done
-          curl -fsS http://127.0.0.1:18321/v1/health | grep -q '"ok":true'
-          curl -fsS -X POST -H 'Content-Type: application/json' -d '{"pattern":"UVLO_THRESHOLD"}' \
-            http://127.0.0.1:18321/v1/grep | grep -q 'note.md'
-          "${as[@]}" bash -c ". '$f/env.sh'; docrag grep UVLO_THRESHOLD" | grep -q 'note.md'
-          kill "$pid"
+          health
+          curl -fsS -X POST -H 'Content-Type: application/json' -d '{"pattern":"Elm Ridge"}' "$url/v1/grep" | grep -q 'stations.md'
+          if [ -f libonnxruntime.so.1 ]; then
+            curl -fsS -X POST -H 'Content-Type: application/json' -d '{"query":"Elm Ridge rainfall"}' "$url/v1/search" | grep -q 'stations.md'
+          fi
+          "${as[@]}" bash -c ". '$f/env.sh'; docrag grep 'Elm Ridge'" | grep -q 'stations.md'
+          stop
+          if [ -e "$ran" ]; then cat "$ran"; echo "install.sh or docrag ran Python, pip or uv"; exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.platform }}
@@ -259,7 +503,7 @@ jobs:
 
   # Every run assembles and verifies SHA256SUMS and the release notes; only a tag publishes them.
   release:
-    needs: bundle
+    needs: [bundle, docling-models]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -269,8 +513,18 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: linux-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: windows-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: docling-models
+          path: dist
       - name: Assemble and verify SHA256SUMS and the release notes
         run: |
           (cd dist && sha256sum *.tar.zst *.tar.gz *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)

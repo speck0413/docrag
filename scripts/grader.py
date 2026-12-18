@@ -32,7 +32,25 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from docrag_ingest.store import read_text_maybe_zst, split_lines
+
+def split_lines(text: str) -> list[str]:
+    """Split as docrag numbers lines for citations (Rust's `str::lines`): only \\n, one trailing \\r dropped, no
+    final empty line."""
+    parts = text.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return [p[:-1] if p.endswith("\r") else p for p in parts]
+
+
+def read_text_maybe_zst(path: Path) -> str:
+    """A file's text, decompressed when it ends in .zst."""
+    data = path.read_bytes()
+    if path.suffix.lower() == ".zst":
+        import zstandard
+
+        data = zstandard.ZstdDecompressor().decompressobj().decompress(data)
+    return data.decode("utf-8", errors="replace")
+
 
 JSON_BLOCK_RX = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 CITE_RX = re.compile(r"^(?P<path>(?:[A-Za-z]:(?=[\\/]))?[^:]+?)(?::(?P<a>\d+)(?:-(?P<b>\d+))?)?$")  # a Windows drive is part of the path

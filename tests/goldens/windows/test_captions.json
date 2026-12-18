@@ -1,0 +1,179 @@
+{
+ "test_writers_build_the_same_captioned_store": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-368b23b7ef12/guide.html\",\n      \"raw_sha256\": \"368b23b7ef1214d947b2336a45cb359e7a4b1bb08fecb6123f50a51300e347c7\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/notes.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-365d0b84ae63/notes.md\",\n      \"raw_sha256\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/panel.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-b1b788dd199c/panel.html\",\n      \"raw_sha256\": \"b1b788dd199c9b654b6596d2afcbee8f96859d5329eef99b5dd26359453bac54\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    511
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    438
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    438
+   ],
+   "md": [
+    "dir",
+    511
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    438
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    438
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    438
+   ],
+   "md/.publication": [
+    "varies",
+    438
+   ],
+   "md/docs": [
+    "dir",
+    511
+   ],
+   "md/docs/acme": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYrQMAkscZHHBpdXArpJXNSEBWHtlfu88XQ3AeqBM+w0H/F1hMI/Kjzxm/J1/wlAxPdLHzyDEinix1q9gfb0PlfLmCAkp7cECQrVKq5gBgCik1bdlyIKRxtmVXX/Qyro8PtRUI6drZ7pxq+RJHkAMAVQ2kM7m5VkEBV6Jy7Q=="
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/guide_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/guide_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "d1722a94eed7eda84d05fa22d557a6eae64960e4f3bbe9c65087325d1f2a15b3",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/guide.md.zst\traw/docs/acme/widget/v1-368b23b7ef12/guide.html\t368b23b7ef1214d947b2336a45cb359e7a4b1bb08fecb6123f50a51300e347c7\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tInstall guide\tInstall guide\t45dfff1f72bee281bf0657a9cdd6d3c85e94d02d035c5835b47d717caea0da4b\ndocs/acme/widget/v1/notes.md.zst\traw/docs/acme/widget/v1-365d0b84ae63/notes.md\t365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tNotes\tNotes\t365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\ndocs/acme/widget/v1/panel.md.zst\traw/docs/acme/widget/v1-b1b788dd199c/panel.html\tb1b788dd199c9b654b6596d2afcbee8f96859d5329eef99b5dd26359453bac54\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFront panel\tFront panel\t50d9ce2c2f85b6a64e2ff07c37be154d572a3da184e51c7cc33dff25cb9bd130\n"
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/notes.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBOb3Rlcwr7agrq"
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/panel.md.zst": [
+    {
+     "base64": "KLUv/QRYtQMAdAYjIyBGcm9udCBwYW5lbAoKSXRzIGZpZ3VyZQoKIVtmaWdfMDAxXSg8X2Fzc2V0cy8ucG5nPikKPiBbIGNhcHRpb24g4oCUIHZpc2lvbi03YiwgdW52ZXJpZmllZF0KPiBkcmF3aW5nBACVA39VDaQzOUSryui/oWI="
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/panel_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/panel_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "a7b2715168483f46c39c24b0981c17c01ad2aff91dba9a419f286da8fd2c87b4",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "raw": [
+    "dir",
+    511
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    438
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    438
+   ],
+   "raw/docs": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-365d0b84ae63": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-365d0b84ae63/notes.md": [
+    {
+     "text": "# Notes\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-368b23b7ef12": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-368b23b7ef12/guide.html": [
+    {
+     "text": "Install guide\nStep one with a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-b1b788dd199c": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-b1b788dd199c/panel.html": [
+    {
+     "text": "Front panel\nIts figure\n"
+    },
+    292
+   ]
+  }
+ ]
+}

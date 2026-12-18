@@ -1,6 +1,6 @@
 [package]
 name = "docrag"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 description = "Documentation store for AI agents: grep, read, figures, citations and semantic search over local folders and docrag servers"
@@ -11,34 +11,45 @@ path = "rust/src/main.rs"
 
 [dependencies]
 base64 = "0.22"
+bzip2 = "0.6"
 hayro = "0.10"
 clap = { version = "4.5", features = ["derive"] }
+crc32fast = "1"
 fastembed = { version = "7.8", optional = true }
+flate2 = "1"
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "optimization"] }
 memmap2 = "0.9"
 memchr = "2"
 png = "0.18"
 rayon = "1.10"
 regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 ring = "0.17"
 tar = "0.4"
 tempfile = "3"
 hyper = { version = "1", features = ["http1", "server"] }
+httpdate = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 toml = "0.8"
 ureq = { version = "~3.5", default-features = false, features = ["json", "rustls"] }
 unicase = "2.10"
+url = "2.5"
 walkdir = "2.5"
 zstd = "0.13"
+# Figures linked from Markdown, converted as Pillow converts them: WebP pixels, and the zlib streams of its PNGs
+# (classic zlib, built in, and zlib-rs for the zlib-ng that Pillow's Windows and macOS wheels use).
+image-webp = "0.2"
+libz-sys = { version = "1.1", features = ["static"] }
+zlib-rs = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry", "Win32_System_LibraryLoader"] }
 
 [features]
 # The ONNX search model. Off in the static MUSL build (no ONNX Runtime for musl); `search` then needs a docrag server.

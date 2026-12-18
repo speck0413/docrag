@@ -145,8 +145,8 @@ for whole-store timings, memory and disk planning.
   before relying on latest status.
 
 ## Adding documents
-Your config needs `allow_upload = true`. In standalone mode `docrag-ingest` must also be installed; in server mode
-the server does the conversion.
+Your config needs `allow_upload = true`. In standalone mode `docrag` converts with docmill on your machine (in the
+glibc and Windows bundles); in server mode the server does the conversion.
 
 ```bash
 docrag ingest datasheet.pdf --vendor ti --tool tmp102 --version A
@@ -174,8 +174,8 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
 - **Remote size limit:** 1 GB per file or archive by default (`max_upload_mb`).
 - **On a server:** up to 4 conversions run at once, and up to 16 requests wait. Retry a full queue later.
 - **Same file again:** verifies the original, rebuilds damaged Markdown or missing converted figure PNGs and repairs a stale index when enabled.
-  Use `--reconvert` with `docrag ingest` or `docrag-ingest add` to regenerate intact output, for example
-  after changing OCR options. A different source name or format counts as a change even with identical bytes.
+  Use `--reconvert` with `docrag ingest` or `docrag add` to regenerate intact output, for example
+  after a docmill upgrade. A different source name or format counts as a change even with identical bytes.
 - **Repair one document.** For Markdown with imported images, reimport the original folder or archive
   with its images and the same relative paths. The stored Markdown alone cannot rebuild the figures.
   The writer refuses that repair and leaves surviving figures in place. A deleted imported figure PNG
@@ -186,46 +186,34 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
   It includes absolute paths for the original and for `--md`, `--raw` and `--archive`.
   Check that the paths match the mounted store. For custom categories, pass `--config` with the store configuration.
   `--name` sets the original path relative to the ingested folder or archive. For example, use
-  `docrag-ingest add /backup/guide.pdf --name manuals/guide.pdf --vendor acme --tool widget --version 1`.
-  Preserve the category and conversion options. Unchanged originals need no `--replace`.
+  `docrag add /backup/guide.pdf --name manuals/guide.pdf --vendor acme --tool widget --version 1`.
+  Preserve the category and caption options. Unchanged originals need no `--replace`.
 - **Changed file under the same version:** exit code 3. `--replace` swaps it, and the old original is kept in `archive/`.
   For archives and packed folder uploads, confirming a replacement covers every conflict in that archive.
   To replace only selected members, ingest those files separately.
 - **New version:** becomes the latest for that document. `--not-latest` adds an older one.
-- **Conversion time:** PDFs take about 2 s a page on CPU, so a 1,000-page datasheet takes about half an hour.
+- **Conversion time:** PDFs go through layout and table models on CPU. Time a representative datasheet before a
+  large import.
 
 - All categories require `--vendor` and `--tool`. Reserve `_assets` folders for figures.
-- For OCR, captions or plain Markdown, run the Python writer on the store host, for example
-  `docrag-ingest add scan.pdf --vendor acme --tool widget --version 1 --ocr --no-compress`.
-  Supply `--caption-url` and `--caption-model` together. Both sync commands also accept these conversion flags.
-- The server gives the writer one hour per upload by default (`conversion_timeout_secs = 3600`).
+- For plain Markdown instead of `.md.zst`, run `docrag add` on the store host, for example
+  `docrag add notes.pdf --vendor acme --tool widget --version 1 --no-compress`.
+  Supply `--caption-url` and `--caption-model` together. Both sync commands also accept these flags.
+- The server gives each upload one hour by default (`conversion_timeout_secs = 3600`).
   A packed folder or archive shares one deadline. Split large batches or ask the operator to raise it.
   Local ingestion has no deadline. On timeout, conflict or conversion failure, check the JSON `results`
   for completed documents. A file being published at interruption may need verification.
   After a timeout or lost reply use `docrag find`
   and `docrag stat` to compare the version and original SHA-256 before retrying. Check each archive member.
 
-### Try docmill (experimental)
+### Conversion with docmill
 
-Docling is the default. docmill is a separate project and docrag does not ship it.
-Operators must build or obtain the **full** binary from the docmill project.
-The docmill converter is experimental and not yet supported for production.
-The full build supports drawings and embedded DoclingDocument JSON output. The geometry-only build can miss drawings.
-Set `DOCRAG_DOCMILL` to its executable or configure `docmill_binary` on the
-writer. To make it the writer default, put `converter = "docmill"` above the tables in
-`docrag.toml`. Override the choice for a single run with either command below.
-
-```sh
-docrag-ingest add manual.pdf --vendor acme --tool widget --version 1 --converter docmill
-docrag ingest manual.pdf --vendor acme --tool widget --version 1 --converter docling --reconvert
-```
-
-Use `--reconvert` to regenerate an unchanged file. For remote uploads omit the converter
-flag because the server chooses. Markdown, text and CSV bypass both converters.
-Docmill can misread some tables. Its own OCR (from docmill 0.3.0 rc2; the default build
-needs `DOCMILL_MODELS`) reads pages without a text layer, so `--ocr` is for Docling only.
-Check important values against the original. Docling with `--ocr` is the tested path for
-scanned PDFs.
+docrag converts PDF, Office and HTML files with docmill, which runs Docling's layout and table models. The glibc
+and Windows bundles carry it; the operator installs its models ([deployment](DEPLOYMENT.md#docmill-and-its-models)).
+On remote uploads the server converts. Markdown, text and CSV are stored without docmill.
+docmill runs no OCR, so text on a scanned page, or in a figure with no text layer, does not reach the Markdown.
+Check such pages in the figure PNGs or the original ([below](#reading-original-files)). docmill can misread some
+tables, so check important values against the original.
 
 ## Reading original files
 
@@ -266,7 +254,7 @@ left as text, with a warning.
 On the writer host run, for example,
 
 ```sh
-docrag-ingest add --from-github acme/widgets --ref release-2 --path docs --path guides --vendor acme --tool widget --category docs
+docrag add --from-github acme/widgets --ref release-2 --path docs --path guides --vendor acme --tool widget --category docs
 ```
 
 The same flags work with `docrag ingest` on a local writer. Omit --ref for

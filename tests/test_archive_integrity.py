@@ -7,7 +7,7 @@ import zipfile
 import pytest
 import zstandard
 
-from conftest import add
+from conftest import add, write_cfg
 
 
 @pytest.mark.parametrize("kind", ["zip", "zip-skipped", "gzip-bit", "gzip-cut", "zstd-cut", "zstd-bit",
@@ -117,107 +117,25 @@ def test_zip_case_collision_with_existing_file_is_preflighted(tmp_path, env):
     assert not list((tmp_path / "md").rglob("before.md*"))
 
 
-def test_zip_directories_count_toward_member_limit(tmp_path, monkeypatch):
-    from docrag_ingest import cli
-
-    monkeypatch.setattr(cli, "MAX_MEMBERS", 2)
-    archive = tmp_path / "dirs.zip"
-    with zipfile.ZipFile(archive, "w") as z:
-        z.writestr("a/", b"")
-        z.writestr("b/", b"")
-    assert cli._unpack(archive, "", tmp_path / "out") == []
-    with zipfile.ZipFile(archive, "a") as z:
-        z.writestr("c/", b"")
-    with pytest.raises(ValueError, match="too large"):
-        cli._unpack(archive, "", tmp_path / "out")
-
-
 def test_large_zip_default_and_configured_limits(tmp_path, env):
-    from conftest import write_cfg
-    from docrag_ingest import cli
-
+    """20,001 entries fit the default limit (skipped entries count too); max_archive_files = 20000 refuses them.
+    The unpacker's other limits (folders counted, ratio, declared size, free space and inodes) are covered by
+    test_unpack_rust.py."""
     archive = tmp_path / "many.zip"
     with zipfile.ZipFile(archive, "w") as z:
         # Count skipped entries too, without creating 20,001 files on disk.
         for i in range(20_000):
             z.writestr(f"{i}.bin", b"x")
         z.writestr("last.md", b"x")
-    assert cli._unpack(archive, "", tmp_path / "out") == [("last.md", tmp_path / "out/last.md")]
+    default = tmp_path / "default"
+    default.mkdir()
+    result = add(default, [archive], default, env)
+    assert result.returncode == 0, result.stderr
+    assert [r["path"] for r in json.loads(result.stdout)["results"]] == ["docs/acme/widget/v1.0/last.md.zst"]
     write_cfg(tmp_path, md=tmp_path / "md", extra="max_archive_files = 20000")
     result = add(tmp_path, [archive], tmp_path, env)
     assert result.returncode == 1 and "20,000 entries" in result.stderr and "Split" in result.stderr
     assert not (tmp_path / "md").exists()
-
-
-def test_compression_ratio_and_byte_limits(tmp_path, env):
-    from docrag_ingest import cli
-
-    archive = tmp_path / "dense.zip"
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.writestr("dense.md", bytes(2**21))
-    with pytest.raises(ValueError, match="compression ratio"):
-        cli._unpack(archive, "", tmp_path / "out")
-    with pytest.raises(ValueError, match="1 GB"):
-        cli._check_limits(archive, 1, 1024**3 + 1, (5, 1))
-
-
-@pytest.mark.parametrize("suffix", ["zip", "tar.gz"])
-def test_space_checked_before_first_member(tmp_path, monkeypatch, suffix):
-    from types import SimpleNamespace
-    from docrag_ingest import cli
-    archive = tmp_path / ("test." + suffix)
-    if suffix == "zip":
-        with zipfile.ZipFile(archive, "w") as z:
-            for name in ("a.md", "b.md"):
-                z.writestr(name, b"0123456789")
-    else:
-        with tarfile.open(archive, "w:gz") as t:
-            for name in ("a.md", "b.md"):
-                entry = tarfile.TarInfo(name)
-                entry.size = 10
-                t.addfile(entry, io.BytesIO(b"0123456789"))
-    staging = tmp_path / "staging"
-    staging.mkdir()
-    free = (64 << 20) + 19
-
-    def usage(path):
-        assert path == staging
-        return SimpleNamespace(free=free)
-
-    monkeypatch.setattr(cli.shutil, "disk_usage", usage)
-    with pytest.raises(ValueError, match="free space"):
-        cli._unpack(archive, "", staging / "out")
-    assert not list(staging.iterdir())
-    free += 1
-    assert len(cli._unpack(archive, "", staging / "out")) == 2
-
-
-@pytest.mark.parametrize("low", ["staging", "md", "raw", "shared"])
-def test_empty_members_need_free_inodes(tmp_path, env, monkeypatch, low):
-    from types import SimpleNamespace
-    from conftest import write_cfg
-    from docrag_ingest import cli
-
-    archive = tmp_path / "empty.zip"
-    with zipfile.ZipFile(archive, "w") as z:
-        for i in range(36):
-            z.writestr(f"{i}.md", b"")
-    write_cfg(tmp_path, md=tmp_path / "md", extra="max_archive_files=40")
-    for name in ("staging", "md", "raw"):
-        (tmp_path / name).mkdir()
-    monkeypatch.setattr(cli.shutil, "disk_usage", lambda path: SimpleNamespace(free=1 << 30))
-
-    def capacity(path):
-        # Shared device has room for either store alone, but not both plus staging.
-        available = 200 if low == "shared" else (90 if path.name == low else 1000)
-        return SimpleNamespace(f_files=1000, f_favail=available)
-
-    monkeypatch.setattr(cli.os, "statvfs", capacity, raising=False)
-    limits = cli._load_config(tmp_path / "docrag.toml")["max_archive_files"], 1
-    with pytest.raises(ValueError, match="free inodes.*split the archive"):
-        cli._collect([archive], None, tmp_path / "staging", [], limits, (tmp_path / "md", tmp_path / "raw"))
-    for name in ("staging", "md", "raw"):
-        assert not list((tmp_path / name).iterdir())
 
 
 @pytest.mark.parametrize("reverse", [False, True])

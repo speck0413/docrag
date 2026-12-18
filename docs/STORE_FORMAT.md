@@ -1,7 +1,15 @@
 # docrag store format
 
-The Python `docrag-ingest` is the only writer. Rust reads the store and may remove only a timed-out job’s registered, unpublished stage.
-This file is the contract between them; `tests/test_contract.py` checks it.
+The writer is `docrag add` (with `docrag init`, `clean-stages`, `index` and the syncs), and this file is the
+contract it and the reader follow. `docrag ingest` and server uploads run `docrag add` as a child; beyond that
+child's own writes, they may only remove a timed-out child's registered, unpublished stage.
+
+The format is unchanged from docrag 0.4, whose Python writer (`docrag-ingest`) wrote it: docrag 0.5 reads and
+continues 0.4 stores, replays their journals (`md/.pending.json`, `md/.claim.json`) and stages, and writes the
+store 0.4 would have written, byte for byte, for the same converted documents. The persistent OS lock files
+(`md/.ingest.lock`, stage `.lock`, `.owner.lock`, `<folder>/.docrag-index.lock`) keep the same names and lock kind
+(`flock` on Unix, `LockFileEx` on Windows). `tests/test_contract*.py` checks this contract, and `tests/goldens`
+holds docrag 0.4's answers.
 
 ## Before upgrading to 0.4.0
 
@@ -24,7 +32,7 @@ Each store owns its Markdown, originals and archive roots exclusively. Before up
 stop writers and split any shared originals and archives into independent copies, one
 pair per store. Configure separate raw_dir and archive_dir paths for each store. Verify each manifest against its copy before resuming.
 
-The first publication, or `docrag-ingest init` on empty folders, assigns an unmarked store a random 32-digit lowercase hex ID.
+The first publication, or `docrag init` on empty folders, assigns an unmarked store a random 32-digit lowercase hex ID.
 Each root has a hidden `.docrag-owner` file containing its role (`md`, `raw` or
 `archive`), a space, the ID and a newline. Initial claims use persistent `.owner.lock`
 files in raw and archive under the Markdown writer lock. A mismatch blocks publication,
@@ -180,29 +188,32 @@ conversions on the next ingest to establish their checksums.
 
 ## Writing safely
 
-- `docrag-ingest` converts into a dot-named staging folder, then takes the lock `md/.ingest.lock` (an OS file lock)
+- `docrag add` converts into a dot-named staging folder, then takes the lock `md/.ingest.lock` (an OS file lock)
   for the quick bookkeeping: original, Markdown, figures, manifest and superseding.
 - Files are replaced by rename, so a reader sees the old or the new file, never a partial one.
 
 ## Search index (`.docrag-index/`)
 
-Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
+Built by `docrag index`, and refreshed by `docrag add` when `search = true`.
 
-- `meta.json`: `{"format": 2, "dim": N, "model": "<name>", "signature": "<sha256>"}`.
+- `meta.json`: `{"format": 2, "dim": N, "model": "<name>", "signature": "<sha256>", "indexer": "rust"}`.
+  - `indexer` names the builder: `rust` for docrag 0.5, `python` (or absent) for docrag 0.4's writer. docrag treats
+    an index it did not build as stale and rebuilds it, so one index never mixes the two builders' vectors.
+    Readers ignore it.
   - The signature is the SHA-256 of the manifest rows as `md_path\traw_sha256\ttitle\tmd_sha256\n`, sorted by `md_path`.
   - For legacy rows without `md_sha256`, `meta.json` includes `legacy_digests`, a map from
     `md_path` to decoded Markdown SHA-256. This lets readers verify the full signature
     when a document is missing. Readers exclude missing documents and report gaps in the requested scope.
-  - Hash the decoded Markdown as UTF-8. Rebuild older indexes with `docrag-ingest index` before searching.
+  - Hash the decoded Markdown as UTF-8. Rebuild older indexes with `docrag index` before searching.
 - `chunks.tsv`: a header row, then `md_path\tstart\tend` (1-based, inclusive line range).
   - A chunk starts at every Markdown heading (1 to 6 `#` and a space, leading spaces allowed) and after 40 lines.
-  - Format 2 drops chunks containing only whitespace or `<!-- page: N -->` markers. Rebuild earlier indexes with `docrag-ingest index`.
+  - Format 2 drops chunks containing only whitespace or `<!-- page: N -->` markers. Rebuild earlier indexes with `docrag index`.
 - `vectors.f32`: little-endian float32, one L2-normalised row of `dim` values per chunk.
   - Writers may stream consecutive batches in chunk order. File hashes cover the complete byte streams.
   - The embedded text is the document title, a newline, then the chunk's lines.
-- `model`: `bge-small-en-v1.5`, the ONNX files `Qdrant/bge-small-en-v1.5-onnx-Q/model_optimized.onnx` in both
-  languages; `hash` is a 256-dimension test embedder.
-  - Search reports incompatible, stale or incomplete indexes. Run `docrag-ingest index` to rebuild.
+- `model`: `bge-small-en-v1.5`, the ONNX files `Qdrant/bge-small-en-v1.5-onnx-Q/model_optimized.onnx` for both
+  building and queries; `hash` is a 256-dimension test embedder.
+  - Search reports incompatible, stale or incomplete indexes. Run `docrag index` to rebuild.
 
 ## Upgrade from 0.3.0 and recovery
 
@@ -213,7 +224,8 @@ Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
 - Figure destinations use percent-encoded UTF-8 (slashes preserved), with an angle-bracket Markdown destination.
   Escape backslashes and square brackets in captions. Readers also accept plain 0.3.0 destinations.
   A PDF link may be followed by `> [text in figure, from the PDF: label · label]`. A figure without a text layer
-  may instead be followed by `> [text in figure, read by OCR: word · word]` when the converter's OCR read words in it.
+  may instead be followed by `> [text in figure, read by OCR: word · word]` when the converter's OCR read words in it
+  (docmill conversions before docrag 0.5.0 only; from 0.5.0 docmill documents are exported as Docling's, without it).
   Use labels for discovery only. Inspect the PNG to verify associations, connections and values.
 - Existing manifest paths remain authoritative. Legacy `raw/vendor/tool/version-hash/name` originals may be
   shared, so replacement archives a copy and leaves the shared file in place. No bulk migration is required.
@@ -247,7 +259,7 @@ Built by `docrag-ingest index`, and refreshed by ingest when `search = true`.
   The journal uses store-relative paths. Replay checks the published original against the recorded
   SHA-256 so hosts can mount the same share at different paths.
   Fix reported storage errors and retry. Do not delete pending stages. After stopping all writers on all hosts,
-  run `docrag-ingest clean-stages` to replay pending work and remove abandoned
+  run `docrag clean-stages` to replay pending work and remove abandoned
   `.ingest-stage.*` conversion directories and `.stage-<32 hex digits>` temporary files.
   Cleanup also prunes empty raw and Markdown version folders and their empty tool, vendor and category folders under the publication lock.
   The next add replays pending work under the writer lock and removes abandoned conversion

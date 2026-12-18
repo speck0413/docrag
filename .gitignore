@@ -16,7 +16,7 @@ council/
 council-context/
 wheel/
 ort-notices/
-smoke-*/
+smoke-*
 *.partial.jsonl
 .claude/worktrees/
 council-*.log

@@ -1,9 +1,9 @@
-//! Semantic search over the index `docrag-ingest` builds (on only with `search = true` in docrag.toml).
+//! Semantic search over the index the writer builds (`indexer.rs`; on only with `search = true` in docrag.toml).
 //! One index per manifest folder, in `<folder>/.docrag-index/`:
 //!   meta.json    {"format", "dim", "model", "signature"}
 //!   chunks.tsv   md_path, start, end (1-based line range)
 //!   vectors.f32  little-endian f32, one L2-normalised row per chunk
-//! Queries are embedded here with the same model files the Python side used for the documents.
+//! Queries are embedded here with the same model files the indexer uses for the documents.
 
 use crate::filters::Filters;
 use crate::manifest;
@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 pub const INDEX_DIR: &str = ".docrag-index";
 pub const DEFAULT_MODEL: &str = "bge-small-en-v1.5";
-const HASH_DIM: usize = 256;
+pub const HASH_DIM: usize = 256;
 
 pub fn model_name() -> String {
     std::env::var("DOCRAG_EMBED_MODEL")
@@ -108,7 +108,7 @@ fn hash_embed(text: &str) -> Vec<f32> {
     v
 }
 
-const REBUILD: &str = "Missing, stale or incomplete search index. Run docrag-ingest index.";
+const REBUILD: &str = "Missing, stale or incomplete search index. Run docrag index.";
 
 #[derive(PartialEq)]
 struct Stamp {
@@ -678,7 +678,7 @@ fn search_snapshot(md_root: &Path, originals: &store::Originals, query_vec: &[f3
                 .filter_entry(|e| e.depth() == 0 || !store::is_hidden(&e.file_name().to_string_lossy()))
                 .all(|e| e.is_ok_and(|e| !e.file_type().is_file()));
         return Err(if new_store {
-            "The store has no documents yet, so there is nothing to search. Add one with docrag-ingest add, then run docrag-ingest index.".into()
+            "The store has no documents yet, so there is nothing to search. Add one with docrag add, then run docrag index.".into()
         } else {
             REBUILD.into()
         });

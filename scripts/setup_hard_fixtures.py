@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build the documents behind eval/hard_suite.json and ingest them into a store with docrag's own writer.
 
-    uv run python scripts/setup_hard_fixtures.py <store> [--keep <folder>]
+    uv run python scripts/setup_hard_fixtures.py <store> [--keep <folder>] [--docrag <program>]
 
 <store> holds md/, raw/ and archive/ (for example a copy of corpus_v4). The script writes a fictional Acme project,
-the "Heron" field logger, as real Office, PDF, Markdown and CSV files, then runs `docrag-ingest add` once per
-folder. Pass --keep to also leave the generated originals in <folder>. Conversion is offline (HF_HUB_OFFLINE=1).
+the "Heron" field logger, as real Office, PDF, Markdown and CSV files, then runs `docrag add` once per
+folder. Pass --keep to also leave the generated originals in <folder>. The docrag program is --docrag (default:
+DOCRAG_BIN or this checkout's target/release/docrag). docmill converts the Office files and the PDF: set
+DOCRAG_DOCMILL if it is not found otherwise.
 
 The documents disagree with each other and with the real TI datasheets in the store on purpose; the answer key is
 eval/hard_suite.json. Office files are written with fixed timestamps; the PDF comes from LibreOffice
@@ -443,14 +445,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("store", type=Path, help="store root holding md/, raw/ and archive/")
     ap.add_argument("--keep", type=Path, help="also leave the generated originals in this folder")
+    ap.add_argument("--docrag", type=Path, help="docrag program (default: DOCRAG_BIN or target/release/docrag)")
     args = ap.parse_args()
     store = args.store.resolve()
     if not (store / "md").is_dir():
         sys.exit(f"{store}/md not found: pass a store root that holds md/, raw/ and archive/.")
-    ingest = Path(sys.executable).parent / "docrag-ingest"
-    if not ingest.exists():
-        sys.exit("docrag-ingest not found next to this Python: run the script with `uv run python`.")
-    env = dict(os.environ, HF_HUB_OFFLINE="1")
+    repo = Path(__file__).resolve().parents[1]
+    ingest = (args.docrag or Path(os.environ.get("DOCRAG_BIN") or repo / "target" / "release" /
+                                  ("docrag.exe" if os.name == "nt" else "docrag"))).resolve()
+    if not ingest.is_file():
+        sys.exit(f"{ingest} not found. Build it (cargo build --release) or pass --docrag, then retry.")
+    env = dict(os.environ)
     with tempfile.TemporaryDirectory() as tmp:
         out = args.keep.resolve() if args.keep else Path(tmp) / "originals"
         groups = build(out)
@@ -464,7 +469,7 @@ def main() -> None:
             r = subprocess.run(cmd, env=env, cwd=tmp, capture_output=True, text=True)
             print(r.stdout.strip())
             if r.returncode != 0:
-                sys.exit(f"docrag-ingest failed ({r.returncode}): {r.stderr.strip()}")
+                sys.exit(f"docrag add failed ({r.returncode}): {r.stderr.strip()}")
 
 
 if __name__ == "__main__":

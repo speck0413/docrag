@@ -16,10 +16,11 @@ use std::time::Duration;
 pub struct Config {
     #[serde(default)]
     pub allow_originals: Vec<String>,
-    #[serde(default, rename = "github_base_url")]
-    _github_base_url: String,
-    #[serde(default, rename = "github_token_env")]
-    _github_token_env: String,
+    /// Read by the GitHub import (`rust/src/sync/github.rs`).
+    #[serde(default)]
+    pub github_base_url: String,
+    #[serde(default)]
+    pub github_token_env: String,
     #[serde(default = "default_categories")]
     pub categories: Vec<String>,
     #[serde(default = "default_warning")]
@@ -28,10 +29,10 @@ pub struct Config {
     pub mode: String,
     #[serde(default)]
     pub server_url: String,
-    /// Offer `ingest` (standalone: runs `docrag-ingest` here; server: accept uploads).
+    /// Offer `ingest` (standalone: runs `docrag add` here; server: accept uploads).
     #[serde(default)]
     pub allow_upload: bool,
-    /// Semantic search over the index `docrag-ingest` builds. Off unless set.
+    /// Semantic search over the index the writer builds. Off unless set.
     #[serde(default)]
     pub search: bool,
     /// Largest file `docrag ingest` uploads, and the server accepts, in MB (default 1024 = 1 GB).
@@ -46,10 +47,6 @@ pub struct Config {
     pub max_conversions: usize,
     #[serde(default = "default_conversion_timeout")]
     pub conversion_timeout_secs: u64,
-    /// How to run the Python ingestion pipeline (default `["docrag-ingest"]`).
-    #[serde(default)]
-    pub ingest_command: Vec<String>,
-    pub converter: Option<String>,
     pub docmill_binary: Option<String>,
     #[serde(default)]
     pub paths: PathsConfig,
@@ -60,6 +57,10 @@ pub struct Config {
     #[serde(skip)]
     pub config_path: Option<PathBuf>,
 }
+
+/// Keys of docrag 0.4 that chose its Python writer, its converter, exporter and indexer. docrag now converts with
+/// docmill and writes and indexes the store itself, so a configuration that still names one is refused.
+const REMOVED_KEYS: [&str; 5] = ["writer", "ingest_command", "converter", "exporter", "indexer"];
 
 fn default_categories() -> Vec<String> {
     store::CATEGORIES.map(String::from).to_vec()
@@ -186,7 +187,6 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
                 "max_unpacked_gb",
                 "max_conversions",
                 "conversion_timeout_secs",
-                "ingest_command",
             ] {
                 if let Some(value) = table
                     .get_mut("paths")
@@ -221,7 +221,27 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
                     }
                 }
             }
+            // `writer` stays in [paths] (local writes beside other sources); above [paths] it chose the 0.4 writer.
+            for key in REMOVED_KEYS {
+                let under_paths = key != "writer"
+                    && table.get("paths").and_then(|v| v.as_table()).is_some_and(|t| t.contains_key(key));
+                if table.contains_key(key) || under_paths {
+                    let hint = if key == "writer" {
+                        " To allow local writes beside other sources, put writer = true in [paths] beside md_dir."
+                    } else {
+                        ""
+                    };
+                    return Err(format!(
+                        "Remove {key} from {}. docrag converts with docmill and writes and indexes the store itself \
+                         since 0.5.0, so {key} no longer applies.{hint}",
+                        p.display()
+                    ));
+                }
+            }
             if let Some(paths) = table.get("paths").and_then(|v| v.as_table()) {
+                if paths.get("writer").is_some_and(|v| !v.is_bool()) {
+                    return Err("Set writer in [paths] to true or false.".into());
+                }
                 if paths.contains_key("writer") && paths.get("md_dir").and_then(|v| v.as_str()).unwrap_or("").is_empty()
                 {
                     return Err("Set writer alongside md_dir in [paths].".into());
@@ -294,9 +314,6 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, String> {
             }
             if cfg.docmill_binary.as_ref().is_some_and(|s| s.trim().is_empty()) {
                 return Err("Set docmill_binary to a nonempty executable path.".into());
-            }
-            if !matches!(cfg.converter.as_deref(), None | Some("docling" | "docmill")) {
-                return Err("Set converter to docling or docmill.".into());
             }
             if !matches!(cfg.mode.as_str(), "" | "standalone" | "remote") {
                 return Err("Set mode to standalone or remote.".into());
@@ -382,7 +399,7 @@ pub fn destination(
     let resolve = |key: &str, flag: Option<&str>, configured: &str| {
         let path = flag.unwrap_or(configured);
         if path.trim().is_empty() {
-            return Err(format!("Set {key}_dir to a non-empty path in docrag.toml or pass --{key} with a non-empty path."));
+            return Err(format!("Set {key}_dir to a non-empty path in docrag.toml (--config or DOCRAG_CONFIG) or pass --{key} with a non-empty path."));
         }
         Ok(PathBuf::from(path))
     };
@@ -509,7 +526,9 @@ pub enum RemoteErr {
     Rejected(u16, String, Vec<Value>),
 }
 
-pub const SEARCH_OFF: &str = "Search is disabled. Enable search on the server.";
+/// The server's answer while `search = false`. It reads its config only at start, so it must be restarted.
+pub const SEARCH_OFF: &str =
+    "Search is off on this server. Set search = true in its docrag.toml, run docrag index, then restart the server.";
 
 fn remote_json(req: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, RemoteErr> {
     let mut response = req.map_err(|e| RemoteErr::Unreachable(e.to_string()))?;
@@ -1025,7 +1044,7 @@ impl Engine {
     fn filtered(&self, filters: &Filters, versions: &[String], all: bool) -> Result<Plan<'_>, String> {
         if let [Source::Local { md_dir, .. }] = self.sources.as_slice() {
             if matches!(md_dir.try_exists(), Ok(false)) {
-                return Err(format!("No store at md_dir {}. Check the path and mount. For a new store, run docrag-ingest init on the machine that writes it.", md_dir.display()));
+                return Err(format!("No store at md_dir {}. Check the path and mount. For a new store, run docrag init on the machine that writes it.", md_dir.display()));
             }
         }
         let mut items = Vec::new();
@@ -1901,7 +1920,10 @@ impl Engine {
         let mut plan = self.filtered(filters, versions, all_versions)?;
         let mut counts = Counts::new();
         if !self.search && self.sources.iter().all(|s| matches!(s, Source::Local { .. })) {
-            return Err(format!("Enable search in {} with search = true and run docrag-ingest index.", self.config_path.display()));
+            return Err(format!(
+                "Enable search in {} with search = true and run docrag index, then restart docrag mcp if it is running.",
+                self.config_path.display()
+            ));
         }
 
         let mut qvec: Option<Vec<f32>> = None;
@@ -1953,12 +1975,18 @@ impl Engine {
                 }
                 Err(e) if e == SEARCH_OFF => {
                     plan.failed = true;
-                    let (name, target) = match src {
-                        Source::Local { .. } => (src.name(), format!("in {}", self.config_path.display())),
-                        Source::Remote { name, url } if name == "server_url" => (url.as_str(), "on that server".into()),
-                        Source::Remote { name, .. } => (name.as_str(), format!("on the {name} server")),
+                    let (name, target, restart) = match src {
+                        Source::Local { .. } => {
+                            (src.name(), format!("in {}", self.config_path.display()), "docrag mcp if it is running")
+                        }
+                        Source::Remote { name, url } if name == "server_url" => {
+                            (url.as_str(), "on that server".into(), "that server")
+                        }
+                        Source::Remote { name, .. } => (name.as_str(), format!("on the {name} server"), "that server"),
                     };
-                    errors.push(format!("search is off on {name}. Set search = true {target} and run docrag-ingest index."));
+                    errors.push(format!(
+                        "search is off on {name}. Set search = true {target}, run docrag index, then restart {restart}."
+                    ));
                 }
                 Err(e) if self.sources.len() == 1 && matches!(src, Source::Local { .. }) => return Err(e),
                 Err(e) => {

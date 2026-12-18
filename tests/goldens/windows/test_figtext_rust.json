@@ -1,0 +1,1048 @@
+{
+ "test_captions_and_figure_text_together_match_python": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/board.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-d094cf806ddf/board.pdf\",\n      \"raw_sha256\": \"d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    511
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    438
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    438
+   ],
+   "md": [
+    "dir",
+    511
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    438
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    438
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    438
+   ],
+   "md/.publication": [
+    "varies",
+    438
+   ],
+   "md/docs": [
+    "dir",
+    511
+   ],
+   "md/docs/acme": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board.md.zst": [
+    {
+     "sha256": "7910fce2cb1bc6561b1f3efaee416688bd2d1432bdc5e8c28aff1db39a28d989",
+     "size": 298
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/board.md.zst\traw/docs/acme/widget/v1-d094cf806ddf/board.pdf\td094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t5f20379a72103c5f5403690160c9fd8e6630ed1b7e07ac4608c589f434a6c2ea\n"
+    },
+    438
+   ],
+   "raw": [
+    "dir",
+    511
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    438
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    438
+   ],
+   "raw/docs": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf/board.pdf": [
+    {
+     "sha256": "d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e",
+     "size": 25920
+    },
+    292
+   ]
+  }
+ ],
+ "test_figure_text_matches_python": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/board.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-d094cf806ddf/board.pdf\",\n      \"raw_sha256\": \"d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/sub/second.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-a4684fe1ba17/sub/second.pdf\",\n      \"raw_sha256\": \"a4684fe1ba172e427bba974c5fedbfe9441873c68a51d2a5364bbdbd85120588\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    511
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    438
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    438
+   ],
+   "md": [
+    "dir",
+    511
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    438
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    438
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    438
+   ],
+   "md/.publication": [
+    "varies",
+    438
+   ],
+   "md/docs": [
+    "dir",
+    511
+   ],
+   "md/docs/acme": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board.md.zst": [
+    {
+     "base64": "KLUv/QRYNQYAkgonKWBJXQywAlYuSZIkasU+13qiiB23OtqmUaIrQBkrmkRrs1xnhAlxLIYBD6l3w1GhCrWYBeVTGtDp4MylaJpzzkepNRCxT/Cwv8wDfDnEfmL/kQqe2KdOI70UUW+gZ7pV0GfguuwB2Tft2sHq6vUh9W44CmRtc8auhA7jEJzDQmTEx2WSXFfLquK9bLuGq0E3jPcqhJdv7MXwISycEQCgBLAHMtPDRQgkZ8YCroA6YDyEZ4BZ0RgB2QFjlsfuRGi2gav2PMd6Dw=="
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/board.md.zst\traw/docs/acme/widget/v1-d094cf806ddf/board.pdf\td094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t2202cf8b62c457039e74920c3e866cd93ccd57d8c7977720c144784a8e1a454f\ndocs/acme/widget/v1/sub/second.md.zst\traw/docs/acme/widget/v1-a4684fe1ba17/sub/second.pdf\ta4684fe1ba172e427bba974c5fedbfe9441873c68a51d2a5364bbdbd85120588\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t91ae85ea3ccf9076268973e0bf6c55a6ee9c690ecb90eea4f0f568a4be4a99a7\n"
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/sub": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/sub/second.md.zst": [
+    {
+     "base64": "KLUv/QRYdQYAUsspLGBpmwOwCyuXJEkStWIbL6pJBzE5G7UOaloyGEjtCXl0bCJicK4TzSCCky0Y7EQ5aXvgAwci7gke7hXvAFcc4v66d0AFv+4jhw0egkTee49ZspoytQGE0mLh+XMHv+5hhPDFIUh0xsMRvRXsGSoW9QDqs7p1aCt5ZCfKSZtAtV3rNKHMSkLXRiM5rtHmLpGYyIqSLMy1rQZZPc4wzJGxuzNaTvSMLY0PAAAErAcyK8PIJCgFwMHiNjwDzL7GkEEpcG/TgG8RRPCQqT28ibmo"
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "raw": [
+    "dir",
+    511
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    438
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    438
+   ],
+   "raw/docs": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-a4684fe1ba17": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-a4684fe1ba17/sub": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-a4684fe1ba17/sub/second.pdf": [
+    {
+     "sha256": "a4684fe1ba172e427bba974c5fedbfe9441873c68a51d2a5364bbdbd85120588",
+     "size": 25920
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf/board.pdf": [
+    {
+     "sha256": "d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e",
+     "size": 25920
+    },
+    292
+   ]
+  }
+ ],
+ "test_one_add_of_several_documents_captions_and_reads_figure_text_in_its_group": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/board.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-d094cf806ddf/board.pdf\",\n      \"raw_sha256\": \"d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/notes.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-ed8f7d8cecd8/notes.txt\",\n      \"raw_sha256\": \"ed8f7d8cecd885a87c6863926af2f61e2ba33581fd623d5fed8ae0a3f17acafb\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/sub/second.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-a4684fe1ba17/sub/second.pdf\",\n      \"raw_sha256\": \"a4684fe1ba172e427bba974c5fedbfe9441873c68a51d2a5364bbdbd85120588\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/third.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-d094cf806ddf/third.pdf\",\n      \"raw_sha256\": \"d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    511
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    438
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    438
+   ],
+   "md": [
+    "dir",
+    511
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    438
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    438
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    438
+   ],
+   "md/.publication": [
+    "varies",
+    438
+   ],
+   "md/docs": [
+    "dir",
+    511
+   ],
+   "md/docs/acme": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board.md.zst": [
+    {
+     "sha256": "7910fce2cb1bc6561b1f3efaee416688bd2d1432bdc5e8c28aff1db39a28d989",
+     "size": 298
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/board.md.zst\traw/docs/acme/widget/v1-d094cf806ddf/board.pdf\td094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t5f20379a72103c5f5403690160c9fd8e6630ed1b7e07ac4608c589f434a6c2ea\ndocs/acme/widget/v1/notes.txt.zst\traw/docs/acme/widget/v1-ed8f7d8cecd8/notes.txt\ted8f7d8cecd885a87c6863926af2f61e2ba33581fd623d5fed8ae0a3f17acafb\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tnotes\t\ted8f7d8cecd885a87c6863926af2f61e2ba33581fd623d5fed8ae0a3f17acafb\ndocs/acme/widget/v1/sub/second.md.zst\traw/docs/acme/widget/v1-a4684fe1ba17/sub/second.pdf\ta4684fe1ba172e427bba974c5fedbfe9441873c68a51d2a5364bbdbd85120588\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t0011183fe25e7b0d775ff1119f369b2ecb82e1184fb3559b2ffe9b3edaf9ef92\ndocs/acme/widget/v1/third.md.zst\traw/docs/acme/widget/v1-d094cf806ddf/third.pdf\td094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t79cee4dba343423bc7100876859a38a70c9ce5e9fc2b7b3693192e67b59f857c\n"
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/notes.txt.zst": [
+    {
+     "base64": "KLUv/QRYYQAAcGxhaW4gbm90ZXMKgtU0Fw=="
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/sub": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/sub/second.md.zst": [
+    {
+     "sha256": "697ea75abb274f67e7e89afe08964dd683b0b84e7aa8ac679997d45b1b143fd1",
+     "size": 299
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/sub/second_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/third.md.zst": [
+    {
+     "sha256": "0db1fa50e5ac3e42f0de3cdb65a293cc75107f76f477fda826fb37b8aa9201cf",
+     "size": 298
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/third_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/third_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/third_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/third_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/third_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "raw": [
+    "dir",
+    511
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    438
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    438
+   ],
+   "raw/docs": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-a4684fe1ba17": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-a4684fe1ba17/sub": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-a4684fe1ba17/sub/second.pdf": [
+    {
+     "sha256": "a4684fe1ba172e427bba974c5fedbfe9441873c68a51d2a5364bbdbd85120588",
+     "size": 25920
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf/board.pdf": [
+    {
+     "sha256": "d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e",
+     "size": 25920
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf/third.pdf": [
+    {
+     "sha256": "d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e",
+     "size": 25920
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-ed8f7d8cecd8": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-ed8f7d8cecd8/notes.txt": [
+    {
+     "text": "plain notes\n"
+    },
+    292
+   ]
+  }
+ ],
+ "test_pdfium_beside_the_program": [
+  {
+   "archive": [
+    "dir",
+    511
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    438
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    438
+   ],
+   "md": [
+    "dir",
+    511
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    438
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    438
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    438
+   ],
+   "md/.publication": [
+    "varies",
+    438
+   ],
+   "md/docs": [
+    "dir",
+    511
+   ],
+   "md/docs/acme": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board.md.zst": [
+    {
+     "base64": "KLUv/QRYNQYAkgonKWBJXQywAlYuSZIkasU+13qiiB23OtqmUaIrQBkrmkRrs1xnhAlxLIYBD6l3w1GhCrWYBeVTGtDp4MylaJpzzkepNRCxT/Cwv8wDfDnEfmL/kQqe2KdOI70UUW+gZ7pV0GfguuwB2Tft2sHq6vUh9W44CmRtc8auhA7jEJzDQmTEx2WSXFfLquK9bLuGq0E3jPcqhJdv7MXwISycEQCgBLAHMtPDRQgkZ8YCroA6YDyEZ4BZ0RgB2QFjlsfuRGi2gav2PMd6Dw=="
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "cae8bf995088c8169246bf317b7896ce7ace64e0595f4ab0b8d6d59671857edc",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_002.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "9702674b8c05d3e85859883baa953aa3fddadde1c1ff0f21b88039f9110060bd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_003.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "49fde1a34204227aa959a5b5fbcaffe628a28c6471b199f8cdd2533441cff4cd",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/board_assets/fig_004.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "7b7984e1a4032ed8030964ab9189f62161880a2c1bfdf7604abc42293a13f6e6",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/board.md.zst\traw/docs/acme/widget/v1-d094cf806ddf/board.pdf\td094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures\t2202cf8b62c457039e74920c3e866cd93ccd57d8c7977720c144784a8e1a454f\n"
+    },
+    438
+   ],
+   "raw": [
+    "dir",
+    511
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    438
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    438
+   ],
+   "raw/docs": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-d094cf806ddf/board.pdf": [
+    {
+     "sha256": "d094cf806ddf8ac44ad28953968816ff795acdb70005760afb553594889a242e",
+     "size": 25920
+    },
+    292
+   ]
+  }
+ ],
+ "test_unreadable_pdfs_give_no_words_as_in_python": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/f.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-9c059d34f1a7/f.pdf\",\n      \"raw_sha256\": \"9c059d34f1a77d515a31d9d26bc51e8d55cea5672505637faf63d4000857ac57\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    511
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    438
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    438
+   ],
+   "md": [
+    "dir",
+    511
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    438
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    438
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    438
+   ],
+   "md/.publication": [
+    "varies",
+    438
+   ],
+   "md/docs": [
+    "dir",
+    511
+   ],
+   "md/docs/acme": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/f.md.zst": [
+    {
+     "base64": "KLUv/QRYuQIAIyMgRmlndXJlcwoKIVtmaWdfMDAxXSg8Zl9hc3NldHMvZmlnXzAwMS5wbmc+KQoKPCEtLSBwYWdlOiAxIC0tPgoKIyMgUERGIHdpdGggYSBmaWd1cmUKlaatfg=="
+    },
+    438
+   ],
+   "md/docs/acme/widget/v1/f_assets": [
+    "dir",
+    511
+   ],
+   "md/docs/acme/widget/v1/f_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "5f8de6c7bccea40cef0a522971615e95b122ce59b830e8d9eb8b8860de2c633f",
+      "size": 48000
+     }
+    ],
+    438
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/f.md.zst\traw/docs/acme/widget/v1-9c059d34f1a7/f.pdf\t9c059d34f1a77d515a31d9d26bc51e8d55cea5672505637faf63d4000857ac57\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFigures\tFigures | PDF with a figure\t30628e0f47cb9726fd873a5632c1071b99942f21f1678ebb02541ee1bcb5151a\n"
+    },
+    438
+   ],
+   "raw": [
+    "dir",
+    511
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    438
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    438
+   ],
+   "raw/docs": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-9c059d34f1a7": [
+    "dir",
+    511
+   ],
+   "raw/docs/acme/widget/v1-9c059d34f1a7/f.pdf": [
+    {
+     "text": "PDF with a figure\n"
+    },
+    292
+   ]
+  }
+ ]
+}

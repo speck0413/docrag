@@ -1,0 +1,1730 @@
+{
+ "test_docrag_asks_the_python_question": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> Seen: Source page: p.1\n> PIN 1 VIN\n> \n> PIN 2 GND\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> Seen: Source page: p.1\n> PIN 1 VIN\n> \n> PIN 2 GND\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[broken_json]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: Expecting value: line 2 column 15 (char 28)]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: Expecting value: line 2 column 15 (char 28)]\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[busy]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: Error code: 503 - model loading]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: Error code: 503 - model loading]\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[flat_error]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: Error code: 404]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: Error code: 404]\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[no_choices]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: list index out of range]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: list index out of range]\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[no_image]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: Error code: 400 - image input not supported]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: Error code: 400 - image input not supported]\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[not_utf8]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: 'utf-8' codec can't decode byte 0xe4 in position 13: invalid continuation byte]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: 'utf-8' codec can't decode byte 0xe4 in position 13: invalid continuation byte]\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[null]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> \n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> \n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[rate_then_ok]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> after a retry\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> after a retry\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[refused]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: Connection error.]\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: Connection error.]\n",
+   "requests": []
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[text_answer]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> labelled text\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption — vision-7b, unverified, p.1]\n> labelled text\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_failures_are_written_as_python_writes_them[wrong_shape]": [
+  {
+   "figures": {
+    "a_assets/fig_001.png": [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "267360baab66d6c1f376407a4cbe61fdf6b0c55741324945d53ab765a85d585e",
+      "size": 48000
+     }
+    ],
+    "a_assets/fig_003.png": [
+     [
+      200,
+      130
+     ],
+     {
+      "sha256": "094ed8d2ba769d860abce834bdd8677b066a784577e1c3d220c3b741ae3a1a94",
+      "size": 104000
+     }
+    ]
+   },
+   "markdown": "<!-- page: 1 -->\n\n## Pinout\n\nFigure 1 [top] view\n\n![fig_001 (p.1): Figure 1 \\[top\\] view](<a_assets/fig_001.png>)\n> [figure caption failed: 'str' object has no attribute 'content']\n\n\n\n![fig_003 (p.1)](<a_assets/fig_003.png>)\n> [figure caption failed: 'str' object has no attribute 'content']\n",
+   "requests": [
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nOriginal document caption: Figure 1 [top] view\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        120,
+        100
+       ],
+       {
+        "sha256": "2878a72233b39cc3ef23b5bbabdcdda14d4b4eae3fdf95f3c4b2f2eb3c673dab",
+        "size": 36000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    },
+    {
+     "body": {
+      "max_tokens": 2048,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "You are captioning a technical figure, package outline, bump map, pinout, schematic, timing diagram, or chart extracted from engineering documentation so that it can be found with text search.\n\nProvide:\n1. A concise one-sentence description of what the figure shows.\n2. A structured transcription of ALL visible text labels, pin/ball names and numbers, signal names, register/bus names, dimension callouts, tolerances, min/nom/max tables, axes, units, and connections.\n\nBe exact and concise. Do not speculate or invent values that are not clearly legible.\nSource page: p.1",
+          "type": "text"
+         },
+         {
+          "image_url": {
+           "url": "IMAGE"
+          },
+          "type": "image_url"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "vision-7b",
+      "temperature": 0.0
+     },
+     "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer none",
+      "content-type": "application/json"
+     },
+     "image": [
+      "data:image/png;base64,",
+      [
+       [
+        200,
+        130
+       ],
+       {
+        "sha256": "195a68fd9bcfffc6114f5a3f9d699adeb8a005d4ca7845fe1d6eb3bb6eea2069",
+        "size": 78000
+       }
+      ]
+     ],
+     "path": "/v1/chat/completions"
+    }
+   ]
+  }
+ ],
+ "test_writers_build_the_same_captioned_store": [
+  {
+   "code": 0,
+   "errors": [],
+   "stdout": "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/guide.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-368b23b7ef12/guide.html\",\n      \"raw_sha256\": \"368b23b7ef1214d947b2336a45cb359e7a4b1bb08fecb6123f50a51300e347c7\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/notes.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-365d0b84ae63/notes.md\",\n      \"raw_sha256\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/widget/v1/panel.md.zst\",\n      \"raw_path\": \"raw/docs/acme/widget/v1-b1b788dd199c/panel.html\",\n      \"raw_sha256\": \"b1b788dd199c9b654b6596d2afcbee8f96859d5329eef99b5dd26359453bac54\",\n      \"status\": \"ingested\",\n      \"version\": \"v1\"\n    }\n  ]\n}\n"
+  },
+  {
+   "archive": [
+    "dir",
+    509
+   ],
+   "archive/.docrag-owner": [
+    {
+     "text": "archive ID\n"
+    },
+    436
+   ],
+   "archive/.owner.lock": [
+    "varies",
+    436
+   ],
+   "md": [
+    "dir",
+    509
+   ],
+   "md/.docrag-format": [
+    {
+     "text": "0.4.0\n"
+    },
+    436
+   ],
+   "md/.docrag-owner": [
+    {
+     "text": "md ID\n"
+    },
+    436
+   ],
+   "md/.ingest.lock": [
+    "varies",
+    436
+   ],
+   "md/.publication": [
+    "varies",
+    436
+   ],
+   "md/docs": [
+    "dir",
+    509
+   ],
+   "md/docs/acme": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/guide.md.zst": [
+    {
+     "base64": "KLUv/QRYrQMAkscZHHBpdXArpJXNSEBWHtlfu88XQ3AeqBM+w0H/F1hMI/Kjzxm/J1/wlAxPdLHzyDEinix1q9gfb0PlfLmCAkp7cECQrVKq5gBgCik1bdlyIKRxtmVXX/Qyro8PtRUI6drZ7pxq+RJHkAMAVQ2kM7m5VkEBV6Jy7Q=="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/guide_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/guide_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "d1722a94eed7eda84d05fa22d557a6eae64960e4f3bbe9c65087325d1f2a15b3",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "md/docs/acme/widget/v1/manifest.tsv": [
+    {
+     "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/widget/v1/guide.md.zst\traw/docs/acme/widget/v1-368b23b7ef12/guide.html\t368b23b7ef1214d947b2336a45cb359e7a4b1bb08fecb6123f50a51300e347c7\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tInstall guide\tInstall guide\t45dfff1f72bee281bf0657a9cdd6d3c85e94d02d035c5835b47d717caea0da4b\ndocs/acme/widget/v1/notes.md.zst\traw/docs/acme/widget/v1-365d0b84ae63/notes.md\t365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\tdocs\tacme\twidget\tv1\ttrue\t1.0\t\t\t\tNotes\tNotes\t365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\ndocs/acme/widget/v1/panel.md.zst\traw/docs/acme/widget/v1-b1b788dd199c/panel.html\tb1b788dd199c9b654b6596d2afcbee8f96859d5329eef99b5dd26359453bac54\tdocs\tacme\twidget\tv1\ttrue\t1.0\tdocmill/schema-1.13.0\t\t\tFront panel\tFront panel\t50d9ce2c2f85b6a64e2ff07c37be154d572a3da184e51c7cc33dff25cb9bd130\n"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/notes.md.zst": [
+    {
+     "base64": "KLUv/QRYQQAAIyBOb3Rlcwr7agrq"
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/panel.md.zst": [
+    {
+     "base64": "KLUv/QRYtQMAdAYjIyBGcm9udCBwYW5lbAoKSXRzIGZpZ3VyZQoKIVtmaWdfMDAxXSg8X2Fzc2V0cy8ucG5nPikKPiBbIGNhcHRpb24g4oCUIHZpc2lvbi03YiwgdW52ZXJpZmllZF0KPiBkcmF3aW5nBACVA39VDaQzOUSryui/oWI="
+    },
+    436
+   ],
+   "md/docs/acme/widget/v1/panel_assets": [
+    "dir",
+    509
+   ],
+   "md/docs/acme/widget/v1/panel_assets/fig_001.png": [
+    [
+     [
+      120,
+      100
+     ],
+     {
+      "sha256": "a7b2715168483f46c39c24b0981c17c01ad2aff91dba9a419f286da8fd2c87b4",
+      "size": 48000
+     }
+    ],
+    436
+   ],
+   "raw": [
+    "dir",
+    509
+   ],
+   "raw/.docrag-owner": [
+    {
+     "text": "raw ID\n"
+    },
+    436
+   ],
+   "raw/.owner.lock": [
+    "varies",
+    436
+   ],
+   "raw/docs": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-365d0b84ae63": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-365d0b84ae63/notes.md": [
+    {
+     "text": "# Notes\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-368b23b7ef12": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-368b23b7ef12/guide.html": [
+    {
+     "text": "Install guide\nStep one with a figure\n"
+    },
+    292
+   ],
+   "raw/docs/acme/widget/v1-b1b788dd199c": [
+    "dir",
+    509
+   ],
+   "raw/docs/acme/widget/v1-b1b788dd199c/panel.html": [
+    {
+     "text": "Front panel\nIts figure\n"
+    },
+    292
+   ]
+  }
+ ]
+}

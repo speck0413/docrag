@@ -1,10 +1,12 @@
-"""Build a fresh synthetic store with the installed writer and offline hash model."""
+"""Build a fresh synthetic store with docrag add and the offline hash model.
+
+The docrag program is --docrag (default: DOCRAG_BIN or this checkout's target/release/docrag).
+"""
 
 import argparse
 import os
 import random
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -33,9 +35,14 @@ def main():
     parser.add_argument("--categories", type=int, default=1)
     parser.add_argument("--vendors", type=int, default=0, help="optional vendor subdirectories")
     parser.add_argument("--tools", type=int, default=20)
+    parser.add_argument("--docrag", type=Path, help="docrag program (default: DOCRAG_BIN or target/release/docrag)")
     args = parser.parse_args()
     if min(args.documents, args.categories, args.tools) < 1 or args.vendors < 0:
         parser.error("Choose positive counts or zero vendors for flat inputs.")
+    docrag = (args.docrag or Path(os.environ.get("DOCRAG_BIN") or Path(__file__).resolve().parents[1] / "target" /
+                                  "release" / ("docrag.exe" if os.name == "nt" else "docrag"))).resolve()
+    if not docrag.is_file():
+        parser.error(f"{docrag} not found. Build it (cargo build --release) or pass --docrag.")
     args.out.mkdir(parents=True)
     names = [f"cat{i:02d}" for i in range(args.categories)]
     (args.out / "docrag.toml").write_text(
@@ -44,7 +51,7 @@ def main():
 
     def run(*cmd):
         start = time.monotonic()
-        subprocess.run([sys.executable, "-m", "docrag_ingest.cli", "--config", "docrag.toml", *cmd],
+        subprocess.run([str(docrag), *cmd, "--config", "docrag.toml"],
                        cwd=args.out, stdout=subprocess.DEVNULL, check=True,
                        env=dict(os.environ, DOCRAG_EMBED_MODEL="hash"))
         print(*cmd, f"{time.monotonic() - start:.2f} s", flush=True)

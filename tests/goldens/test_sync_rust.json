@@ -1,0 +1,464 @@
+{
+ "test_sharepoint_refuses_only_the_item_whose_name_is_not_unicode": [
+  {
+   "code": 1,
+   "output": "{\n  \"already_ingested\": 0,\n  \"conflicts\": [],\n  \"errors\": [\n    \"Cannot resolve the parent or identity of bad\\udcff.md (i1). Check Graph access and retry. The checkpoint was not advanced. The name 'bad\\\\udcff.md' is not valid UTF-8. Rename it and retry.\"\n  ],\n  \"ingested\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/board/v1.0/ok.md.zst\",\n      \"raw_path\": \"raw/docs/acme/board/v1.0-afbaee032580/ok.md\",\n      \"raw_sha256\": \"afbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+   "store": {
+    "archive": [
+     "dir",
+     509
+    ],
+    "archive/.docrag-owner": [
+     {
+      "text": "archive ID\n"
+     },
+     436
+    ],
+    "archive/.owner.lock": [
+     "lock owner",
+     436
+    ],
+    "md": [
+     "dir",
+     509
+    ],
+    "md/.docrag-format": [
+     {
+      "text": "0.4.0\n"
+     },
+     436
+    ],
+    "md/.docrag-owner": [
+     {
+      "text": "md ID\n"
+     },
+     436
+    ],
+    "md/.ingest.lock": [
+     "lock owner",
+     436
+    ],
+    "md/.publication": [
+     "varies",
+     436
+    ],
+    "md/.sharepoint_delta.lock": [
+     "lock owner",
+     436
+    ],
+    "md/.sharepoint_items.json": [
+     {
+      "text": "{\"docs\\tacme\\tboard\\tok.md\": [\"d\", \"i2\"]}"
+     },
+     436
+    ],
+    "md/docs": [
+     "dir",
+     509
+    ],
+    "md/docs/acme": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/board/v1.0/ok.md.zst\traw/docs/acme/board/v1.0-afbaee032580/ok.md\tafbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\tdocs\tacme\tboard\tv1.0\ttrue\t1.0\t\thttps://sp/ok.md\t1.0\ti2 1.0\ti2 1.0\tafbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\n"
+     },
+     436
+    ],
+    "md/docs/acme/board/v1.0/ok.md.zst": [
+     {
+      "base64": "KLUv/QRYSQAAIyBpMiAxLjAK1CCIpg=="
+     },
+     436
+    ],
+    "raw": [
+     "dir",
+     509
+    ],
+    "raw/.docrag-owner": [
+     {
+      "text": "raw ID\n"
+     },
+     436
+    ],
+    "raw/.owner.lock": [
+     "lock owner",
+     436
+    ],
+    "raw/docs": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580/ok.md": [
+     {
+      "text": "# i2 1.0\n"
+     },
+     292
+    ]
+   }
+  }
+ ],
+ "test_syncs_match_the_python_writer": [
+  {
+   "outputs": [
+    "{\n  \"conflicts\": [],\n  \"errors\": [],\n  \"ingested\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/pmic/v20231114-2213/plain doc.txt.zst\",\n      \"raw_path\": \"raw/docs/acme/pmic/v20231114-2213-dacf36547c77/plain doc.txt\",\n      \"raw_sha256\": \"dacf36547c7774a0a170806363b5d412991fbc0d6260b2c00b1d3a80a816c23f\",\n      \"status\": \"ingested\",\n      \"version\": \"v20231114-2213\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst\",\n      \"raw_path\": \"raw/docs/acme/pmic/v2.1-46eb500fe242/specs/pmic_v2.1.md\",\n      \"raw_sha256\": \"46eb500fe24203e5cb608b308f8464d195317872a57a24a6f75ad5ee0932dc64\",\n      \"status\": \"ingested\",\n      \"version\": \"v2.1\"\n    }\n  ],\n  \"placeholders\": [],\n  \"unchanged\": 0,\n  \"waiting\": []\n}\n",
+    "{\n  \"already_ingested\": 0,\n  \"conflicts\": [],\n  \"errors\": [],\n  \"ingested\": [\n    {\n      \"is_latest\": false,\n      \"path\": \"docs/acme/board/v1.0/a.md.zst\",\n      \"raw_path\": \"raw/docs/acme/board/v1.0-23fc18c8895e/a.md\",\n      \"raw_sha256\": \"23fc18c8895ea9840943869ab140ee848c8ba49f7109e7315615f84bcd4eff6c\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/board/v2.0/a.md.zst\",\n      \"raw_path\": \"raw/docs/acme/board/v2.0-f2aa5c7820ab/a.md\",\n      \"raw_sha256\": \"f2aa5c7820ab6d5297b748e2eb2622861ba3d798e0cabb8c3035b8d61cd033d2\",\n      \"status\": \"ingested\",\n      \"version\": \"v2.0\"\n    },\n    {\n      \"is_latest\": false,\n      \"path\": \"docs/acme/board/v1.0/sub/b.md.zst\",\n      \"raw_path\": \"raw/docs/acme/board/v1.0-afbaee032580/sub/b.md\",\n      \"raw_sha256\": \"afbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\",\n      \"status\": \"ingested\",\n      \"version\": \"v1.0\"\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/acme/board/v2.0/sub/b.md.zst\",\n      \"raw_path\": \"raw/docs/acme/board/v2.0-5403dfa3260d/sub/b.md\",\n      \"raw_sha256\": \"5403dfa3260dc8f9e370aa5f1cc6f11bcb883ee3fb9f709474b6caf1aaebfd7a\",\n      \"status\": \"ingested\",\n      \"version\": \"v2.0\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "{\n  \"results\": [\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/v/t/v2.0/docs/Guide.md.zst\",\n      \"raw_path\": \"raw/docs/v/t/v2.0-e83189db3855/docs/Guide.md\",\n      \"raw_sha256\": \"e83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492\",\n      \"status\": \"ingested\",\n      \"version\": \"v2.0\",\n      \"warnings\": [\n        \"Skipped 2 unsupported, hidden or non-portable GitHub entries.\",\n        \"Skipped GitHub entry docs/guide.md because its name clashes with docs/Guide.md.\"\n      ]\n    },\n    {\n      \"is_latest\": true,\n      \"path\": \"docs/v/t/v2.0/docs/a.md.zst\",\n      \"raw_path\": \"raw/docs/v/t/v2.0-2cf24dba5fb0/docs/a.md\",\n      \"raw_sha256\": \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\",\n      \"status\": \"ingested\",\n      \"version\": \"v2.0\"\n    }\n  ]\n}\n",
+    "{\n  \"results\": [\n    {\n      \"path\": \"docs/v/t/v2.0/docs/Guide.md.zst\",\n      \"raw_path\": \"raw/docs/v/t/v2.0-e83189db3855/docs/Guide.md\",\n      \"raw_sha256\": \"e83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v2.0\",\n      \"warnings\": [\n        \"Skipped 2 unsupported, hidden or non-portable GitHub entries.\",\n        \"Skipped GitHub entry docs/guide.md because its name clashes with docs/Guide.md.\"\n      ]\n    },\n    {\n      \"path\": \"docs/v/t/v2.0/docs/a.md.zst\",\n      \"raw_path\": \"raw/docs/v/t/v2.0-2cf24dba5fb0/docs/a.md\",\n      \"raw_sha256\": \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\",\n      \"status\": \"already_ingested\",\n      \"version\": \"v2.0\"\n    }\n  ]\n}\n"
+   ],
+   "store": {
+    "archive": [
+     "dir",
+     509
+    ],
+    "archive/.docrag-owner": [
+     {
+      "text": "archive ID\n"
+     },
+     436
+    ],
+    "archive/.owner.lock": [
+     "lock owner",
+     436
+    ],
+    "md": [
+     "dir",
+     509
+    ],
+    "md/.docrag-format": [
+     {
+      "text": "0.4.0\n"
+     },
+     436
+    ],
+    "md/.docrag-owner": [
+     {
+      "text": "md ID\n"
+     },
+     436
+    ],
+    "md/.ingest.lock": [
+     "lock owner",
+     436
+    ],
+    "md/.publication": [
+     "varies",
+     436
+    ],
+    "md/.sharepoint_delta.json": [
+     {
+      "text": "{\n  \"[\\\"https://sp/Specs\\\", \\\"STORE/md\\\", \\\"docs\\\", \\\"acme\\\", \\\"board\\\", true]\": \"GRAPH/graph/drives/d/items/root/delta?token=NEXT\"\n}"
+     },
+     436
+    ],
+    "md/.sharepoint_delta.lock": [
+     "lock owner",
+     436
+    ],
+    "md/.sharepoint_items.json": [
+     {
+      "text": "{\"docs\\tacme\\tboard\\ta.md\": [\"d\", \"i1\"], \"docs\\tacme\\tboard\\tsub/b.md\": [\"d\", \"i2\"]}"
+     },
+     436
+    ],
+    "md/docs": [
+     "dir",
+     509
+    ],
+    "md/docs/acme": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0/a.md.zst": [
+     {
+      "base64": "KLUv/QRYSQAAIyBpMSAxLjAKTieW0w=="
+     },
+     436
+    ],
+    "md/docs/acme/board/v1.0/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/board/v1.0/a.md.zst\traw/docs/acme/board/v1.0-23fc18c8895e/a.md\t23fc18c8895ea9840943869ab140ee848c8ba49f7109e7315615f84bcd4eff6c\tdocs\tacme\tboard\tv1.0\tfalse\t1.0\t\thttps://sp/a.md\t1.0\ti1 1.0\ti1 1.0\t23fc18c8895ea9840943869ab140ee848c8ba49f7109e7315615f84bcd4eff6c\ndocs/acme/board/v1.0/sub/b.md.zst\traw/docs/acme/board/v1.0-afbaee032580/sub/b.md\tafbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\tdocs\tacme\tboard\tv1.0\tfalse\t1.0\t\thttps://sp/b.md\t1.0\ti2 1.0\ti2 1.0\tafbaee03258093ac737afac1860d7f35165387a6d53a5aa7c1f934071d4fd646\n"
+     },
+     436
+    ],
+    "md/docs/acme/board/v1.0/sub": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v1.0/sub/b.md.zst": [
+     {
+      "base64": "KLUv/QRYSQAAIyBpMiAxLjAK1CCIpg=="
+     },
+     436
+    ],
+    "md/docs/acme/board/v2.0": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v2.0/a.md.zst": [
+     {
+      "base64": "KLUv/QRYSQAAIyBpMSAyLjAK2bC32A=="
+     },
+     436
+    ],
+    "md/docs/acme/board/v2.0/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/board/v2.0/a.md.zst\traw/docs/acme/board/v2.0-f2aa5c7820ab/a.md\tf2aa5c7820ab6d5297b748e2eb2622861ba3d798e0cabb8c3035b8d61cd033d2\tdocs\tacme\tboard\tv2.0\ttrue\t1.0\t\thttps://sp/a.md\t2.0\ti1 2.0\ti1 2.0\tf2aa5c7820ab6d5297b748e2eb2622861ba3d798e0cabb8c3035b8d61cd033d2\ndocs/acme/board/v2.0/sub/b.md.zst\traw/docs/acme/board/v2.0-5403dfa3260d/sub/b.md\t5403dfa3260dc8f9e370aa5f1cc6f11bcb883ee3fb9f709474b6caf1aaebfd7a\tdocs\tacme\tboard\tv2.0\ttrue\t1.0\t\thttps://sp/b.md\t2.0\ti2 2.0\ti2 2.0\t5403dfa3260dc8f9e370aa5f1cc6f11bcb883ee3fb9f709474b6caf1aaebfd7a\n"
+     },
+     436
+    ],
+    "md/docs/acme/board/v2.0/sub": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/board/v2.0/sub/b.md.zst": [
+     {
+      "base64": "KLUv/QRYSQAAIyBpMiAyLjAK5xGU5A=="
+     },
+     436
+    ],
+    "md/docs/acme/pmic": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/pmic/v2.1": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/pmic/v2.1/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst\traw/docs/acme/pmic/v2.1-46eb500fe242/specs/pmic_v2.1.md\t46eb500fe24203e5cb608b308f8464d195317872a57a24a6f75ad5ee0932dc64\tdocs\tacme\tpmic\tv2.1\ttrue\t1.0\t\tONEDRIVE/specs/pmic_v2.1.md\tv2.1\tPMIC\tPMIC\t46eb500fe24203e5cb608b308f8464d195317872a57a24a6f75ad5ee0932dc64\n"
+     },
+     436
+    ],
+    "md/docs/acme/pmic/v2.1/specs": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/pmic/v2.1/specs/pmic_v2.1.md.zst": [
+     {
+      "base64": "KLUv/QRYiQAAIyBQTUlDCmZzdyAyIE1IegqlW2gA"
+     },
+     436
+    ],
+    "md/docs/acme/pmic/v20231114-2213": [
+     "dir",
+     509
+    ],
+    "md/docs/acme/pmic/v20231114-2213/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/acme/pmic/v20231114-2213/plain doc.txt.zst\traw/docs/acme/pmic/v20231114-2213-dacf36547c77/plain doc.txt\tdacf36547c7774a0a170806363b5d412991fbc0d6260b2c00b1d3a80a816c23f\tdocs\tacme\tpmic\tv20231114-2213\ttrue\t1.0\t\tONEDRIVE/plain%20doc.txt\tv20231114-2213\tplain doc\t\tdacf36547c7774a0a170806363b5d412991fbc0d6260b2c00b1d3a80a816c23f\n"
+     },
+     436
+    ],
+    "md/docs/acme/pmic/v20231114-2213/plain doc.txt.zst": [
+     {
+      "base64": "KLUv/QRYMQAAcGxhaW4KTqRMzQ=="
+     },
+     436
+    ],
+    "md/docs/v": [
+     "dir",
+     509
+    ],
+    "md/docs/v/t": [
+     "dir",
+     509
+    ],
+    "md/docs/v/t/v2.0": [
+     "dir",
+     509
+    ],
+    "md/docs/v/t/v2.0/docs": [
+     "dir",
+     509
+    ],
+    "md/docs/v/t/v2.0/docs/Guide.md.zst": [
+     {
+      "base64": "KLUv/QRYMQAAdXBwZXIKeSBfFw=="
+     },
+     436
+    ],
+    "md/docs/v/t/v2.0/docs/a.md.zst": [
+     {
+      "base64": "KLUv/QRYKQAAaGVsbG+jbZ+I"
+     },
+     436
+    ],
+    "md/docs/v/t/v2.0/manifest.tsv": [
+     {
+      "text": "md_path\traw_path\traw_sha256\tcategory\tvendor\ttool\tversion\tis_latest\tpriority\tdocling_version\tsource_url\tsource_version\ttitle\theadings\tmd_sha256\ndocs/v/t/v2.0/docs/Guide.md.zst\traw/docs/v/t/v2.0-e83189db3855/docs/Guide.md\te83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492\tdocs\tv\tt\tv2.0\ttrue\t1.0\t\tGITHUB/org/manual/blob/6b9170a5aea013fdbc22038f9080611a8f2d9cc9/docs/Guide.md\t6b9170a5aea013fdbc22038f9080611a8f2d9cc9\tGuide\t\te83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492\ndocs/v/t/v2.0/docs/a.md.zst\traw/docs/v/t/v2.0-2cf24dba5fb0/docs/a.md\t2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\tdocs\tv\tt\tv2.0\ttrue\t1.0\t\tGITHUB/org/manual/blob/6b9170a5aea013fdbc22038f9080611a8f2d9cc9/docs/a.md\t6b9170a5aea013fdbc22038f9080611a8f2d9cc9\ta\t\t2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\n"
+     },
+     436
+    ],
+    "raw": [
+     "dir",
+     509
+    ],
+    "raw/.docrag-owner": [
+     {
+      "text": "raw ID\n"
+     },
+     436
+    ],
+    "raw/.owner.lock": [
+     "lock owner",
+     436
+    ],
+    "raw/docs": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-23fc18c8895e": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-23fc18c8895e/a.md": [
+     {
+      "text": "# i1 1.0\n"
+     },
+     292
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580/sub": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v1.0-afbaee032580/sub/b.md": [
+     {
+      "text": "# i2 1.0\n"
+     },
+     292
+    ],
+    "raw/docs/acme/board/v2.0-5403dfa3260d": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v2.0-5403dfa3260d/sub": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v2.0-5403dfa3260d/sub/b.md": [
+     {
+      "text": "# i2 2.0\n"
+     },
+     292
+    ],
+    "raw/docs/acme/board/v2.0-f2aa5c7820ab": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/board/v2.0-f2aa5c7820ab/a.md": [
+     {
+      "text": "# i1 2.0\n"
+     },
+     292
+    ],
+    "raw/docs/acme/pmic": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/pmic/v2.1-46eb500fe242": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/pmic/v2.1-46eb500fe242/specs": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/pmic/v2.1-46eb500fe242/specs/pmic_v2.1.md": [
+     {
+      "text": "# PMIC\nfsw 2 MHz\n"
+     },
+     292
+    ],
+    "raw/docs/acme/pmic/v20231114-2213-dacf36547c77": [
+     "dir",
+     509
+    ],
+    "raw/docs/acme/pmic/v20231114-2213-dacf36547c77/plain doc.txt": [
+     {
+      "text": "plain\n"
+     },
+     292
+    ],
+    "raw/docs/v": [
+     "dir",
+     509
+    ],
+    "raw/docs/v/t": [
+     "dir",
+     509
+    ],
+    "raw/docs/v/t/v2.0-2cf24dba5fb0": [
+     "dir",
+     509
+    ],
+    "raw/docs/v/t/v2.0-2cf24dba5fb0/docs": [
+     "dir",
+     509
+    ],
+    "raw/docs/v/t/v2.0-2cf24dba5fb0/docs/a.md": [
+     {
+      "text": "hello"
+     },
+     292
+    ],
+    "raw/docs/v/t/v2.0-e83189db3855": [
+     "dir",
+     509
+    ],
+    "raw/docs/v/t/v2.0-e83189db3855/docs": [
+     "dir",
+     509
+    ],
+    "raw/docs/v/t/v2.0-e83189db3855/docs/Guide.md": [
+     {
+      "text": "upper\n"
+     },
+     292
+    ]
+   }
+  }
+ ]
+}

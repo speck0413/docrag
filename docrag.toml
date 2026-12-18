@@ -1,26 +1,23 @@
-# docrag.toml: read by `docrag` (Rust client/server) and `docrag-ingest` (Python pipeline).
+# docrag.toml: read by `docrag` for reading, writing and serving.
 # No logins: who can read or write is decided by folder permissions, or by who can reach the server.
 # Global keys (such as allow_upload and search) go above [paths]; move them there in a 0.3.0 config.
 
 # Global write allowlist, shown with an extra owner-defined category.
 # categories = ["docs", "src", "internal", "feedback", "firmware"]
 # warn_unscoped_docs = 50000  # 0 disables the large-search note
-# converter = "docling"       # or "docmill" (experimental)
-# Supply docmill yourself. The full build supports drawings and embedded DoclingDocument JSON.
-# docrag does not ship the executable.
-# docmill_binary = "bin/docmill"  # relative to this file, overridden by DOCRAG_DOCMILL
+# docrag converts with docmill. The glibc and Windows bundles carry it; the static linux-x86_64 one does not.
+# docmill_binary = "bin/docmill"  # relative to this file, overridden by DOCRAG_DOCMILL; default: docmill on PATH
 # allow_originals = ["docs/acme/widget"]  # exact category/vendor/tool grants, default []
 # github_base_url = "https://github.com"  # or an Enterprise HTTPS base
 # github_token_env = "GITHUB_TOKEN"       # environment variable name only
-allow_upload = false          # true: offer `docrag ingest` (runs docrag-ingest on this machine)
-search = false                # true: semantic search (`docrag-ingest index` builds the index)
+allow_upload = false          # true: offer `docrag ingest` (runs `docrag add` on this machine)
+search = false                # true: semantic search (`docrag index` builds the index)
 # Streaming uploads get 60 seconds plus one second per MiB (1 MiB/s).
 # max_upload_mb = 1024        # largest file or archive `docrag ingest` sends / the server accepts
 # max_archive_files = 1000000 # entries per archive or packed folder
 # max_unpacked_gb = 64        # expanded file data per archive or packed folder, in GiB
 # max_conversions = 4          # server: conversions at once; further uploads wait in a queue
 # conversion_timeout_secs = 3600  # server: positive deadline per upload, including all archive members
-# ingest_command = ["docrag-ingest"]   # how to run the Python pipeline, if not on PATH
 
 # Relative md_dir, raw_dir and archive_dir paths are based on the folder containing this config.
 # --- Standalone: everything on this computer, store on a local disk or network share ---

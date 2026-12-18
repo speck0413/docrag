@@ -30,9 +30,9 @@
     "question": "From the ACME WLCSP-PMIC Rev1 datasheet bump map diagram, measure the bump diameter, the edge-to-edge gap between bumps A1 and A2, and the center-to-center distance (pitch) between A1 and A2.",
     "figure_doc": "docs/acme/wlcsp-pmic/",
     "facts": [
-      {"id": "bump_diameter", "visual": true, "figures": ["wlcsp_assets/fig_001.png"], "expected": ["5um", "5.0um"], "forbidden": ["10um", "15um"]},
-      {"id": "edge_gap", "visual": true, "figures": ["wlcsp_assets/fig_001.png"], "expected": ["10um", "10.0um"], "forbidden": ["5um", "15um"]},
-      {"id": "center_pitch", "visual": true, "figures": ["wlcsp_assets/fig_001.png"], "expected": ["15um", "15.0um"], "forbidden": ["10um", "5um"]}
+      {"id": "bump_diameter", "visual": true, "figures": ["wlcsp_pmic_datasheet_assets/fig_001.png"], "expected": ["5um", "5.0um"], "forbidden": ["10um", "15um"]},
+      {"id": "edge_gap", "visual": true, "figures": ["wlcsp_pmic_datasheet_assets/fig_001.png"], "expected": ["10um", "10.0um"], "forbidden": ["5um", "15um"]},
+      {"id": "center_pitch", "visual": true, "figures": ["wlcsp_pmic_datasheet_assets/fig_001.png"], "expected": ["15um", "15.0um"], "forbidden": ["10um", "5um"]}
     ]
   },
   {
@@ -100,9 +100,9 @@
     "question": "From the TI TMP102 Typical Application schematic (Figure 5), what is the pull-up resistor value shown in the diagram, what is the supply bypass capacitor value, and does the unverified figure caption agree with the schematic?",
     "figure_doc": "docs/ti/tmp102/",
     "facts": [
-      {"id": "pullup_resistor", "visual": true, "figures": ["tmp102_assets/fig_005.png"], "expected": ["5k", "5kohm", "5000ohm"], "forbidden": ["6k", "6kohm", "4.7k"]},
-      {"id": "bypass_cap", "visual": true, "figures": ["tmp102_assets/fig_005.png"], "expected": ["0.01uf", "10nf"], "forbidden": ["0.1uf", "1uf"]},
-      {"id": "caption_agrees", "visual": true, "figures": ["tmp102_assets/fig_005.png"], "expected": ["no", "false", "disagrees", "mismatch"], "forbidden": ["yes", "true", "agrees"]}
+      {"id": "pullup_resistor", "visual": true, "figures": ["tmp102_app_assets/fig_001.png"], "expected": ["5k", "5kohm", "5000ohm"], "forbidden": ["6k", "6kohm", "4.7k"]},
+      {"id": "bypass_cap", "visual": true, "figures": ["tmp102_app_assets/fig_001.png"], "expected": ["0.01uf", "10nf"], "forbidden": ["0.1uf", "1uf"]},
+      {"id": "caption_agrees", "visual": true, "figures": ["tmp102_app_assets/fig_001.png"], "expected": ["no", "false", "disagrees", "mismatch"], "forbidden": ["yes", "true", "agrees"]}
     ]
   },
   {

@@ -1,7 +1,14 @@
 """Git fixtures live entirely in a temporary bare repository. fast-import runs with core.protectNTFS and
 core.ignorecase off: Git for Windows enables both, which would reject or merge the fixtures' non-portable names."""
+import base64
 import json
+import os
+import shutil
 import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 
 from conftest import docrag, ingest, write_cfg
 
@@ -86,28 +93,47 @@ done
     assert not any(secret.encode() in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
 
 
-def test_git_auth_uses_only_environment(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-    from docrag_ingest import github
-    import base64
-    import pytest
+def recording_git(tmp_path, env, real: bool) -> tuple[dict, Path]:
+    """`env` with a `git` first on PATH that logs its arguments and environment to a file, then runs the real Git
+    (`real`) or fails printing everything it was given."""
+    log = tmp_path / "git.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    program = bin_dir / "git"
+    program.write_text(f"""#!{sys.executable}
+import json, os, sys
+with open({str(log)!r}, "a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "env": dict(os.environ)}}) + "\\n")
+if {real!r}:
+    os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])
+sys.stderr.write(" ".join(sys.argv) + " ".join(os.environ.values()))
+sys.exit(1)
+""")
+    program.chmod(0o700)
+    return dict(env, PATH=str(bin_dir) + os.pathsep + env["PATH"]), log
+
+
+def calls(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script named git on PATH runs only on POSIX")
+def test_git_auth_uses_only_environment(tmp_path, env):
+    """The token reaches Git only as an HTTP header in GIT_CONFIG_VALUE_0: never in arguments, never under its own
+    variable, never with Git's tracing on, and never in docrag's output, even when Git fails and prints it."""
     token = "sensitive"
     encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    monkeypatch.setenv("FIXTURE_TOKEN", token)
-    monkeypatch.setenv("GIT_TRACE_CURL", "1")
-
-    def fake_git(cmd, **kw):
-        env = kw["env"]
-        assert encoded in env["GIT_CONFIG_VALUE_0"] and "GIT_TRACE_CURL" not in env
-        assert encoded not in str(cmd) and token not in str(cmd)
-        assert "FIXTURE_TOKEN" not in env
-        return SimpleNamespace(returncode=1, stderr=token.encode())
-
-    monkeypatch.setattr(subprocess, "run", fake_git)
-    args = SimpleNamespace(from_github="org/manual", path=[], ref=None)
-    with pytest.raises(ValueError, match="Git init failed") as exc:
-        github.checkout(tmp_path / "work", args, {"github_token_env": "FIXTURE_TOKEN"}, [])
-    assert token not in str(exc.value) and encoded not in str(exc.value)
+    git_env, log = recording_git(tmp_path, dict(env, FIXTURE_TOKEN=token, GIT_TRACE_CURL="1"), real=False)
+    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md",
+                    extra='github_base_url="https://127.0.0.1:9"\ngithub_token_env="FIXTURE_TOKEN"')
+    r = ingest(["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t"], cfg, git_env)
+    assert r.returncode == 1 and "Git init failed" in r.stderr, r.stderr
+    assert token not in r.stdout + r.stderr and encoded not in r.stdout + r.stderr
+    seen = calls(log)
+    assert seen and all(encoded in c["env"]["GIT_CONFIG_VALUE_0"] for c in seen)
+    for c in seen:
+        assert "GIT_TRACE_CURL" not in c["env"] and "FIXTURE_TOKEN" not in c["env"]
+        assert encoded not in str(c["argv"]) and token not in str(c["argv"])
 
 
 def test_github_blob_bytes_and_image_only_update(tmp_path, env):
@@ -179,16 +205,13 @@ done
     assert "Skipped GitHub entry docs/guide.md because its name clashes with docs/Guide.md." in proc.stdout
 
 
-def test_github_limits_are_checked_before_downloading(monkeypatch, tmp_path):
+@pytest.mark.skipif(os.name == "nt", reason="a script named git on PATH runs only on POSIX")
+def test_github_limits_are_checked_before_downloading(tmp_path, env):
     """In a blob-less clone, asking for sizes downloads blobs: the entry count is checked without sizes, and sizes
     are asked only for the files that will be imported."""
-    from types import SimpleNamespace
-    from docrag_ingest import github
-    import pytest
-
     remote = tmp_path / "host/org/manual.git"
     remote.mkdir(parents=True)
-    clean = {k: v for k, v in __import__("os").environ.items() if not k.startswith("GIT_")}
+    clean = {k: v for k, v in env.items() if not k.startswith("GIT_")}
     clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
     files = "".join(f"M 100644 inline docs/{i}.md\ndata 6\nfile{i}\n" for i in range(5))
     big = "x" * (2 << 20)
@@ -198,15 +221,15 @@ def test_github_limits_are_checked_before_downloading(monkeypatch, tmp_path):
         "commit refs/heads/main\ncommitter F <f@example.invalid> 1000000000 +0000\ndata 3\none\n" + files
         + f"M 100644 inline big/huge.md\ndata {len(big)}\n{big}\nM 100644 inline big/skip.bin\ndata 3\nbin\n\ndone\n"
     ).encode())
-    seen = []
-    real_run, real_popen = subprocess.run, subprocess.Popen
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: (seen.append(cmd), real_run(cmd, **kw))[1])
-    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: (seen.append(cmd), real_popen(cmd, **kw))[1])
-    cfg = {"github_base_url": remote.parents[1].as_uri(), "max_archive_files": 3}
-    with pytest.raises(ValueError, match="Too many GitHub files"):
-        github.checkout(tmp_path / "a", SimpleNamespace(from_github="org/manual", path=["docs"], ref=None, doc_version="1"), cfg, [])
-    assert not any("cat-file" in c or "-rlz" in c for c in seen)  # refused before any size was asked for
-    seen.clear()
-    cfg = {"github_base_url": remote.parents[1].as_uri(), "max_upload_mb": 1}
-    with pytest.raises(ValueError, match="exceeds size limits"):
-        github.checkout(tmp_path / "b", SimpleNamespace(from_github="org/manual", path=["big"], ref=None, doc_version="1"), cfg, [])
+    git_env, log = recording_git(tmp_path, env, real=True)
+    base = f'github_base_url="{remote.parents[1].as_uri()}"'
+    args = ["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--version", "1"]
+    cfg = write_cfg(tmp_path / "a", md=tmp_path / "a/md", extra=base + "\nmax_archive_files = 3")
+    r = ingest([*args, "--path", "docs"], cfg, git_env)
+    assert r.returncode == 1 and "Too many GitHub files" in r.stderr, r.stderr
+    seen = [c["argv"] for c in calls(log)]
+    assert seen and not any("cat-file" in a or "-rlz" in a for a in seen)  # refused before any size was asked for
+    cfg = write_cfg(tmp_path / "b", md=tmp_path / "b/md", extra=base + "\nmax_upload_mb = 1")
+    r = ingest([*args, "--path", "big"], cfg, git_env)
+    assert r.returncode == 1 and "exceeds size limits" in r.stderr, r.stderr
+    assert not list((tmp_path / "b/md").rglob("*.md.zst"))

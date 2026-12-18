@@ -2,12 +2,16 @@ mod filters;
 mod manifest;
 use filters::Filters;
 mod engine;
+mod export;
+mod indexer;
 mod handoff;
 mod mcp;
 mod search;
 mod server;
 mod store;
 mod original;
+mod sync;
+mod writer;
 
 use base64::Engine as _;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -140,12 +144,9 @@ enum Cmd {
         #[arg(short = 'o', long)]
         out_dir: Option<PathBuf>,
     },
-    /// Add documents (PDF, Office, HTML, CSV, Markdown, text) via docrag-ingest, here or on the server
+    /// Add documents (PDF, Office, HTML, CSV, Markdown, text) here or on the server (allow_upload = true)
     #[command(hide = true)]
     Ingest {
-        /// Override the converter locally. Remote servers choose their own.
-        #[arg(long, value_parser = ["docling", "docmill"])]
-        converter: Option<String>,
         #[arg(required_unless_present = "from_github")]
         paths: Vec<PathBuf>,
         #[arg(long, conflicts_with_all = ["paths", "name"])]
@@ -217,6 +218,35 @@ enum Cmd {
         #[arg(long, help = "Use this local Markdown store directory instead of configured sources")]
         md: Option<PathBuf>,
     },
+    /// Check DoclingDocument JSON files as the writer checks docmill's output, one JSON line per file (tests)
+    #[command(hide = true, name = "check-docling")]
+    CheckDocling { files: Vec<PathBuf> },
+    /// Unpack one .zip, .tar.gz or .tar.zst with the writer's limits and print its members as JSON (tests)
+    #[command(hide = true, name = "writer-unpack")]
+    WriterUnpack {
+        archive: PathBuf,
+        /// Staging folder that receives the members
+        dest: PathBuf,
+        /// Store folder of the archive ("" or ending in "/")
+        #[arg(long, default_value = "")]
+        prefix: String,
+        #[arg(long, default_value_t = writer::unpack::MAX_MEMBERS)]
+        max_archive_files: u64,
+        #[arg(long, default_value_t = writer::unpack::MAX_GB)]
+        max_unpacked_gb: u64,
+        /// Store folders (md/, raw/) whose free inodes must also cover the members
+        #[arg(long)]
+        root: Vec<PathBuf>,
+        /// Tests: free bytes to assume instead of asking the file system
+        #[arg(long, hide = true)]
+        test_free_bytes: Option<u64>,
+        /// Tests: free inodes to assume instead of asking the file system
+        #[arg(long, hide = true)]
+        test_free_inodes: Option<i64>,
+    },
+    /// The writer: add, init, clean-stages, index, onedrive, sharepoint
+    #[command(flatten)]
+    Writer(writer::cli::WriterCmd),
 }
 
 struct McpClient {
@@ -354,7 +384,7 @@ fn emit_results(rows: &[Value]) {
     emit(&serde_json::to_string_pretty(&json!({"results": rows})).unwrap());
 }
 
-/// Ingest each file: through `docrag-ingest` on this machine (local store) or the server (remote store).
+/// Ingest each file: through `docrag add` on this machine (local store) or the server (remote store).
 fn run_ingest(
     target: &Source,
     ingester: &Ingester,
@@ -466,23 +496,17 @@ fn config_arg(args: &[String]) -> Option<PathBuf> {
 }
 
 fn main() {
-    // ONNX Runtime sends usage telemetry to Microsoft unless this is set (the glibc bundle's library and the
-    // writer's Python package both do). Set before any thread starts; the writer inherits it.
+    // ONNX Runtime sends usage telemetry to Microsoft unless this is set (the glibc bundle's library does). Set
+    // before any thread starts; the writer and docmill inherit it.
     if std::env::var_os("ORT_DISABLE_TELEMETRY").is_none() {
         std::env::set_var("ORT_DISABLE_TELEMETRY", "1");
     }
-    let args: Vec<String> = std::env::args().collect();
+    // Lossy: a path that is not UTF-8 reaches clap intact, and the writer refuses it with a sentence.
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let config = engine::load_config(config_arg(&args).as_deref());
     let pre_cfg = config.clone().unwrap_or_default();
-    let destination = engine::destination(&pre_cfg, None, None, None);
-    let pre_ingester = Ingester::new(&pre_cfg.ingest_command);
     let mut cmd = Cli::command();
-    let can_ingest = pre_cfg.allow_upload
-        && match destination {
-            Ok(Source::Remote { .. }) => true,
-            _ => pre_ingester.available(),
-        };
-    if can_ingest {
+    if pre_cfg.allow_upload {
         cmd = cmd.mut_subcommand("ingest", |s| s.hide(false));
     }
     let wants_search = args.iter().any(|a| matches!(a.as_str(), "--help" | "-h" | "help")) || args.len() == 1;
@@ -504,6 +528,23 @@ fn main() {
         Ok(c) => c,
         Err(e) => e.exit(),
     };
+    if let Cmd::Writer(cmd) = cli.cmd {
+        std::process::exit(writer::cli::run(cmd, cli.config.as_deref()));
+    }
+    if let Cmd::CheckDocling { files } = &cli.cmd {
+        print!("{}", export::schema::check_files(files));
+        return;
+    }
+    if let Cmd::WriterUnpack { archive, dest, prefix, max_archive_files, max_unpacked_gb, root, test_free_bytes, test_free_inodes } = &cli.cmd {
+        match writer::unpack::run_cli(archive, dest, prefix, *max_archive_files, *max_unpacked_gb, root, *test_free_bytes, *test_free_inodes) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("docrag error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     match &mut cli.cmd {
         Cmd::Grep { filters, .. } | Cmd::Find { filters, .. } | Cmd::Ls { filters, .. }
         | Cmd::Sources { filters, .. } | Cmd::Search { filters, .. } => filters.paths.retain(|p| !p.is_empty()),
@@ -554,7 +595,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut ingester = Ingester::new(&cfg.ingest_command);
+    let mut ingester = Ingester::new();
     // The writer gets the configuration this run loaded, also one found in the working folder, so its limits
     // hold even when the writer's own environment names another (an installed writer's env.sh, for example).
     ingester.config = cli.config.clone().or_else(|| cfg.config_path.as_deref().and_then(|p| std::path::absolute(p).ok()));
@@ -681,7 +722,6 @@ fn main() {
                 print(format!("{} ({} bytes)", file.name, file.bytes.len()));
             }
             Cmd::Ingest {
-                converter,
                 from_github, git_ref, folders,
                 paths,
                 name,
@@ -702,16 +742,6 @@ fn main() {
                 if let Some(v) = &version { store::check_version(v)?; }
                 let version = version.unwrap_or_default();
                 let target = engine::destination(&cfg, md.as_deref(), raw.as_deref(), archive.as_deref())?;
-                if converter.is_some() && matches!(target, Source::Remote { .. }) {
-                    return Err(Fail::Msg("Set converter on the remote server instead.".into()));
-                }
-                ingester.converter = converter;
-                if matches!(target, Source::Local { .. }) && !ingester.available() {
-                    return Err(Fail::Msg(format!(
-                        "{} is not installed (install the wheel in python/)",
-                        ingester.cmd[0]
-                    )));
-                }
                 if matches!(target, Source::Local { .. }) {
                     engine::check_category(&cfg.categories, &category, false)?;
                 }
@@ -825,6 +855,7 @@ fn main() {
                 };
                 server::run(cfg_server, &host, port)?;
             }
+            Cmd::CheckDocling { .. } | Cmd::WriterUnpack { .. } | Cmd::Writer(_) => unreachable!("handled before configuration"),
             Cmd::Mcp { md } => {
                 let engine = Engine::new(&cfg, md.as_deref());
 

@@ -1,0 +1,30 @@
+{
+ "test_index_matches_python": [
+  [
+   0,
+   "{\n  \"indexed\": [\n    \"docs/acme/widget/v1.0\"\n  ],\n  \"up_to_date\": 0\n}\n",
+   {
+    "chunks.tsv": {
+     "text": "md_path\tstart\tend\ndocs/acme/widget/v1.0/notes ü.txt.zst\t1\t5\ndocs/acme/widget/v1.0/pages.md.zst\t3\t11\ndocs/acme/widget/v1.0/pump.md.zst\t1\t4\ndocs/acme/widget/v1.0/pump.md.zst\t5\t44\ndocs/acme/widget/v1.0/pump.md.zst\t45\t66\n"
+    },
+    "meta.json": {
+     "chunks_sha256": "2014b3ca6f87ff77b4621019ea8abd297b8cf74e44dd9f0cf332309d2fb217a1",
+     "dim": 256,
+     "format": 2,
+     "model": "hash",
+     "signature": "837267fc67fdc7fa5d9493027483a3b3880ffeede9125fa5bbd7ed0db402a3cb",
+     "vectors_sha256": "5f5ec895a162e5fd07b43159a0013a031e5ac3bdbb3b20af67e3abdc6ca3216d"
+    },
+    "vectors.f32": {
+     "sha256": "5f5ec895a162e5fd07b43159a0013a031e5ac3bdbb3b20af67e3abdc6ca3216d",
+     "size": 5120
+    }
+   }
+  ]
+ ],
+ "test_index_writes_a_missing_format_marker_as_python_did": [
+  {
+   "text": "0.4.0\n"
+  }
+ ]
+}
