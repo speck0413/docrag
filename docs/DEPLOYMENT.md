@@ -79,6 +79,13 @@ in `docling_version`. Measured against Docling on the 0.5.0 corpus, the bundled 
 DOCX, PPTX and XLSX file and on 299 of 301 PDFs (the RP2040 and RP2350 datasheets differ). Markdown, text and CSV
 are stored without docmill.
 
+**Fonts.** docmill draws each PDF page for the layout model with docling-parse, which draws text in fonts the PDF
+does not embed (often Helvetica, Arial or Times) with a font installed on the host. With none installed, as in
+minimal server or container images, that text is missing from the page image, and headings and other layout can
+come out differently. Docling renders its page images with pdfium, which has these fonts built in, so its output does not
+depend on the host. Install a sans font such as DejaVu Sans on writer hosts: `sudo dnf install -y dejavu-sans-fonts` on RHEL, Rocky and Alma Linux, `sudo apt install fonts-dejavu-core` on Debian and Ubuntu.
+Windows has fonts installed already.
+
 ### A server in your own folder, with the fewest root steps (Linux)
 
 The Linux bundles hold `install.sh`, which installs the server into a folder you own. Everything lives there
@@ -101,6 +108,7 @@ At most, IT runs these, all in one request:
 | needed for | command |
 |---|---|
 | curl, to download docmill's models, if it is missing | `sudo dnf install -y curl` |
+| a font for PDFs that do not embed theirs (see [docmill and its models](#docmill-and-its-models)), if missing | `sudo dnf install -y dejavu-sans-fonts` |
 | the folder, if you can't create it | `sudo install -d -o you -g yourgroup -m 0750 /data/docrag` |
 | starting at boot, with the default `--service user` | `sudo loginctl enable-linger you` |
 | or instead, with `--service system` | writing the unit from the text in `IT-REQUEST.txt` (it runs as you, never root; IT can read exactly what it installs), then `sudo systemctl daemon-reload && sudo systemctl enable docrag.service` |

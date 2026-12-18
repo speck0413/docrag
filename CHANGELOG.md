@@ -180,6 +180,9 @@ keys and hidden commands they name are gone.
   message saying where the library goes.
 - An index docrag 0.4 built is rebuilt by docrag at the next full `docrag index` (an `add` rebuilds only the
   version folders it touches).
+- PDF text in fonts the file does not embed is drawn with a font installed on the host when docmill renders pages
+  for the layout model. Without one (minimal server images), that text is missing from the page image and layout
+  can differ from Docling's. Install DejaVu Sans on writer hosts (docs/DEPLOYMENT.md).
 - The syncs have no per-file timeout.
 - Tested with the docmill the bundles carry (commit ec98d55, `docling` feature).
 

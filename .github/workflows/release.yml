@@ -280,6 +280,9 @@ jobs:
         if: matrix.container
         run: |
           dnf -y install git gcc gcc-c++ make pkgconf-pkg-config openssl-devel python3.12 python3.12-pip tar zstd findutils which binutils diffutils procps-ng xz
+          # docmill renders PDF pages for the layout model with docling-parse, which draws non-embedded fonts with a
+          # system font. A minimal image has none, so text would be missing from the page image (docs/DEPLOYMENT.md).
+          dnf -y install dejavu-sans-fonts
           ln -sf /usr/bin/python3.12 /usr/local/bin/python
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           # The image sets no PATH, so the runner would drop the system directories once an action adds to PATH.
