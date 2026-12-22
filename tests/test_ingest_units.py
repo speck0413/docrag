@@ -479,6 +479,235 @@ def test_graph_rename_move_and_ambiguous_destination(tmp_path, env, graph, backf
     assert checkpoint.read_bytes() == saved and manifests(md) == rows
 
 
+def rows_by_version(md: Path) -> dict:
+    return {(m["version"], source_name(m)): m for m in manifests(md).values()}
+
+
+def downloads(graph) -> list[str]:
+    """The content requests since the last call, below the drive's items."""
+    got = [p.split("/items/")[1] for p in graph.requests if p.endswith("/content")]
+    graph.requests.clear()
+    return got
+
+
+def test_graph_takes_the_current_version_from_the_item(tmp_path, env, graph):
+    """docrag 0.4 asked for every version at /versions/{id}/content, which Microsoft documents as unsupported for the
+    current one: no newest version was ever stored."""
+    graph.files = {"i1": ("a.md", "Shared Documents/Specs")}
+    r = sharepoint(tmp_path, env, graph)
+    assert r.returncode == 0, r.stdout
+    assert downloads(graph) == ["i1/versions/1.0/content", "i1/content"]
+    rows = rows_by_version(tmp_path / "md")
+    assert rows["v2.0", "a.md"]["is_latest"] and not rows["v1.0", "a.md"]["is_latest"]
+    assert text(tmp_path / "md" / rows["v2.0", "a.md"]["md_path"]) == "# i1 2.0\n"
+
+
+def test_graph_item_changing_during_its_download(tmp_path, env, graph):
+    """A version published between the listing and the download: the bytes are the new version's, so they are never
+    stored under the old one's label, and both versions are stored."""
+    graph.files = {"i1": ("a.md", "Shared Documents/Specs")}
+
+    def publish(handler):
+        if handler.path.endswith("/items/i1/content") and graph.versions[0] == "2.0":
+            graph.versions = ["3.0", "2.0", "1.0"]
+        return False
+
+    graph.intercept = publish
+    r = sharepoint(tmp_path, env, graph)
+    assert r.returncode == 0, r.stdout
+    rows = rows_by_version(tmp_path / "md")
+    assert {v: text(tmp_path / "md" / m["md_path"]) for (v, _), m in rows.items()} == {
+        "v1.0": "# i1 1.0\n", "v2.0": "# i1 2.0\n", "v3.0": "# i1 3.0\n"}
+    assert [v for (v, _), m in rows.items() if m["is_latest"]] == ["v3.0"]
+
+    # An item that never settles is an error for that item, and nothing is stored under a wrong label.
+    def always(handler):
+        if handler.path.endswith("/items/i1/content"):
+            graph.versions = [f"{int(graph.versions[0][:-2]) + 1}.0", *graph.versions]
+        return False
+
+    graph.intercept, graph.versions = always, ["1.0"]
+    (tmp_path / "other").mkdir()
+    r = sharepoint(tmp_path, env, graph, store=tmp_path / "other")
+    report = out(r)
+    assert r.returncode == 1 and "keeps changing" in report["errors"][0], report
+    assert not (tmp_path / "other/md/.sharepoint_delta.json").exists()
+    for (version, _), row in rows_by_version(tmp_path / "other/md").items():
+        assert text(tmp_path / "other/md" / row["md_path"]) == f"# i1 {version[1:]}\n"
+
+
+def test_graph_expired_delta_link_lists_again(tmp_path, env, graph):
+    """Graph answers 410 for a delta link it no longer knows: docrag drops it and lists everything again, from the
+    Location Graph gives if that is Graph's own server, else from the start. docrag 0.4 failed on every later run."""
+    state = tmp_path / "md/.sharepoint_delta.json"
+    assert sharepoint(tmp_path, env, graph).returncode == 0
+    elsewhere = FakeGraph()
+    try:
+        for location, asked in ((graph.link("/drives/d/items/root/delta?fresh=1"), "delta?fresh=1"),
+                                (elsewhere.link("/drives/d/items/root/delta?fresh=2"), "items/root/delta"),
+                                (None, "items/root/delta")):
+            old, graph.checkpoint = graph.checkpoint, graph.checkpoint + "x"
+            graph.requests.clear()
+
+            def expired(handler):
+                if not handler.path.endswith(f"delta?token={old}"):
+                    return False
+                handler.send_response(410)
+                if location:
+                    handler.send_header("Location", location)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+                return True
+
+            graph.intercept = expired
+            r = sharepoint(tmp_path, env, graph)
+            assert r.returncode == 0 and out(r)["already_ingested"] == 4, r.stdout + r.stderr
+            deltas = [p for p in graph.requests if "/delta" in p]
+            assert len(deltas) == 2 and deltas[1].endswith(asked), deltas
+            assert json.loads(state.read_text()).popitem()[1].endswith("token=" + graph.checkpoint)
+        assert not elsewhere.requests  # the token never leaves Graph's server
+    finally:
+        elsewhere.close()
+    # Two expired answers in a row end the run with an error, not a loop; the dead link is gone from the checkpoint.
+    graph.intercept = lambda handler: "/delta" in handler.path and (handler.reply(410, {}), True)[1]
+    r = sharepoint(tmp_path, env, graph)
+    assert r.returncode == 1 and "HTTP 410" in r.stderr and json.loads(state.read_text()) == {}
+
+
+def test_graph_access_token_renewed_during_a_sync(tmp_path, env, graph):
+    """An access token lasts about an hour. When it expires mid-run docrag renews it and goes on; when it can't, the
+    next run still gets further, because it does not download again what the store holds."""
+    graph.files = {f"i{k}": (f"f{k}.md", "Shared Documents/Specs") for k in range(6)}
+    used: dict[str, int] = {}
+
+    def expires(handler):
+        token = handler.headers["Authorization"]
+        used[token] = used.get(token, 0) + 1
+        return used[token] > 12 and (handler.reply(401, {}), True)[1]
+
+    graph.intercept = expires
+    r = sharepoint(tmp_path, env, graph)
+    assert r.returncode == 0 and len(out(r)["ingested"]) == 12, r.stdout + r.stderr
+    assert len(used) > 2 and graph.grants[1:] == ["refresh_token"] * (len(used) - 1)
+
+    other = tmp_path / "other"
+    other.mkdir()
+    graph.grants.clear()
+    ingested = []
+    for run in range(4):
+        def dies(handler):  # the first token of a run serves 12 requests, and renewing it fails
+            token = handler.headers["Authorization"]
+            used[token] = used.get(token, 0) + 1
+            graph.revoked = used[token] > 12
+            return graph.revoked and (handler.reply(401, {}), True)[1]
+
+        graph.intercept, graph.revoked = dies, False
+        for cache in (other / "md").glob(".sharepoint_tokens-*"):
+            cache.unlink()  # sign in again
+        used.clear()
+        r = sharepoint(tmp_path, env, graph, store=other)
+        assert r.stderr.count("sign in again") <= 1, r.stderr  # not once per file
+        ingested.append(len(out(r)["ingested"]))
+    assert r.returncode == 0 and sum(ingested) == 12 and ingested[0] and ingested[1], ingested
+
+
+def test_graph_does_not_download_what_the_store_holds(tmp_path, env, graph):
+    """A run over a library the store already holds downloads nothing. What identifies a revision: the drive and item
+    ID the store reserved, with the version ID and size of an older version, or Graph's hash of the current content."""
+    md = tmp_path / "md"
+    checkpoint = md / ".sharepoint_delta.json"
+    assert sharepoint(tmp_path, env, graph).returncode == 0
+    assert len(downloads(graph)) == 4
+
+    def again(expected, **answer):
+        """A run from the start; `expected` are its downloads."""
+        checkpoint.unlink(missing_ok=True)
+        r = sharepoint(tmp_path, env, graph)
+        assert downloads(graph) == expected, r.stdout
+        report = out(r)
+        assert {k: len(report[k]) if k != "already_ingested" else report[k] for k in answer} == answer, report
+        return report
+
+    again([], already_ingested=4, ingested=0)
+    # One file that never converts holds back the checkpoint; the others are still not downloaded again.
+    graph.files["i3"] = ("bad.pdf", "Shared Documents/Specs")
+    graph.versions_page = lambda item, query: {"value": [{"id": v} for v in (["1.0"] if item == "i3" else ["2.0", "1.0"])]}
+    for _ in range(2):
+        again(["i3/content"], errors=1, already_ingested=4)
+        assert not checkpoint.exists()
+    del graph.files["i3"]
+    # A damaged or missing stored file is downloaded and repaired.
+    rows = rows_by_version(md)
+    (md / rows["v1.0", "a.md"]["md_path"]).write_bytes(b"broken")
+    again(["i1/versions/1.0/content"], ingested=1, already_ingested=3)
+    original = tmp_path / rows["v2.0", "sub/b.md"]["raw_path"]
+    original.unlink()
+    again(["i2/content"], already_ingested=4)
+    assert original.read_bytes() == b"# i2 2.0\n"
+    # Content that changed under a known version is never hidden: it is downloaded and conflicts, as before.
+    real = graph.content
+    graph.content = lambda item, version: b"# i1 2.X\n" if (item, version) == ("i1", "2.0") else real(item, version)
+    assert "a.md 2.0" in again(["i1/content"], conflicts=1, already_ingested=3)["conflicts"][0]
+    graph.content = lambda item, version: b"longer" * 9 if (item, version) == ("i1", "1.0") else real(item, version)
+    again(["i1/versions/1.0/content"], conflicts=1, already_ingested=3)
+    # Without sizes and hashes nothing identifies the content: everything is downloaded and compared.
+    graph.content, graph.facts = real, False
+    again(["i1/versions/1.0/content", "i1/content", "i2/versions/1.0/content", "i2/content"], already_ingested=4)
+    graph.facts = True
+    r = sharepoint(tmp_path, env, graph, "--no-backfill")
+    assert downloads(graph) == [] and out(r)["already_ingested"] == 2, r.stdout
+
+
+def test_graph_throttling_is_waited_for(tmp_path, env, graph):
+    """429, 503 and 504 answers are repeated after the pause Graph asks for. A pause over two minutes ends the
+    requests of that run instead: Graph is not asked again for every file left."""
+    graph.files = {"i1": ("a.md", "Shared Documents/Specs")}
+    left = [429, 503, 504]
+    times = []
+
+    def busy(handler):
+        if not handler.path.endswith("/items/i1/content"):
+            return False
+        times.append(time.monotonic())
+        if not left:
+            return False
+        handler.send_response(left.pop(0))
+        handler.send_header("Retry-After", "1")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return True
+
+    graph.intercept = busy
+    r = sharepoint(tmp_path, env, graph)
+    assert r.returncode == 0 and len(out(r)["ingested"]) == 2, r.stdout
+    assert len(times) == 4 and all(b - a >= 1 for a, b in zip(times, times[1:]))
+
+    graph.files = {f"i{k}": (f"f{k}.md", "Shared Documents/Specs") for k in range(9)}
+    graph.requests.clear()
+
+    def closed(handler):
+        if "/items/i" not in handler.path:
+            return False
+        handler.send_response(429)
+        handler.send_header("Retry-After", "3600")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return True
+
+    graph.intercept = closed
+    r = sharepoint(tmp_path, env, graph, tool="other")
+    errors = out(r)["errors"]
+    assert r.returncode == 1 and len(errors) == 9 and all("limiting requests. Retry the sync in 3" in e for e in errors), errors
+    assert sum("/items/i" in p for p in graph.requests) == 1
+
+    # A Graph that stays down costs one file the retries, not each of them.
+    graph.requests.clear()
+    graph.intercept = lambda handler: "/items/i" in handler.path and (handler.reply(503, {}), True)[1]
+    r = sharepoint(tmp_path, env, graph, tool="other")
+    assert r.returncode == 1 and len(out(r)["errors"]) == 9, r.stdout
+    assert sum("/items/i" in p for p in graph.requests) == 5 + 8
+
+
 # ---------- both syncs ----------
 
 

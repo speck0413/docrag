@@ -302,6 +302,13 @@ path across moves and renames, including spelling changes. New revisions record 
 original name and source URL. Existing revisions keep their original names. Conflicting
 destinations or multiple paths for one identity require reconciliation before checkpointing.
 
+`source_version` is Graph's version ID. A sync does not download a revision again when the
+key was reserved for that drive and item ID before the run, the row names the same version ID,
+the original on disk still matches `raw_sha256` and the Markdown is complete. An older version
+must also have the size Graph lists. The current version (also with `--no-backfill`, which has no
+version ID) must be the latest row, and its original must match the hash Graph gives of the
+item's current content; without that hash it is downloaded and compared.
+
 ## Original access and linked figures
 
 Readers resolve an original only from a manifested document in an explicitly

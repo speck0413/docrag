@@ -516,3 +516,51 @@ def test_inodes_for_staging_and_store(tmp_path, monkeypatch, available, golden):
     got = same(golden, tmp_path, monkeypatch, archive, roots=roots, free=1 << 30, inodes=available)
     # 40 entries (each file and its folder): staging 40 + md 80 + raw 80 on one device, each plus 10% (64 at least).
     assert ("error" in got) == (available < 264), got
+
+
+# Below, docrag departs from 0.4 on purpose: 0.4 had these faults too, so there is no golden to compare with.
+
+
+def unpacked(tmp_path, archive, limits=(MAX_MEMBERS, MAX_GB)) -> dict:
+    return rust(archive, tmp_path / "out", "", limits, (), None, None)
+
+
+def test_tar_padding_counts_towards_the_limits(tmp_path):
+    """Zeros after the end marker are unpacked data: 0.4 read any amount of them (32 GiB from a 1 MB archive)."""
+    raw = tar_bytes([("a.md", b"text")])
+    zeros = bytes(1 << 26)
+    packer = zstandard.ZstdCompressor(level=1).compressobj()
+    data = packer.compress(raw) + b"".join(packer.compress(zeros) for _ in range(20)) + packer.flush()
+    (tmp_path / "pad.tar.zst").write_bytes(data)  # 1.25 GiB of padding in about 40 KB
+    got = unpacked(tmp_path, tmp_path / "pad.tar.zst")
+    assert got.get("error", "").startswith("Unsafe compression ratio in pad.tar.zst"), got
+    assert files(tmp_path / "out") == []  # found before the first file is written
+    # The padding `tar` writes (to its record size) is fine.
+    fine = write_tar(tmp_path / "fine.tar.gz", raw + bytes(1 << 19))
+    assert unpacked(tmp_path, fine)["members"] == [["a.md", "a.md"]]
+
+
+def test_tar_many_global_pax_keywords_take_no_time(tmp_path):
+    """Each global header was merged keyword by keyword against all before it, and copied for every member: 775 KB of
+    archive took 40 s."""
+    import time
+
+    keywords = b"".join(pax_record(f"k{i:06}", "") for i in range(70_000))
+    member = tar_bytes([("a.md", b"text")], tarfile.USTAR_FORMAT)[:1024]
+    raw = raw_header(b"g", keywords) * 8 + member + bytes(1024)
+    start = time.monotonic()
+    assert unpacked(tmp_path, write_tar(tmp_path / "keys.tar.gz", raw))["members"] == [["a.md", "a.md"]]
+    assert time.monotonic() - start < 20
+    # One global path would name every member after it.
+    long = raw_header(b"g", pax_record("path", "x" * 70_000)) + member + bytes(1024)
+    assert "global PAX header names every member" in unpacked(tmp_path, write_tar(tmp_path / "path.tar.gz", long))["error"]
+
+
+def test_a_member_name_too_long_for_the_disk_is_named(tmp_path):
+    """0.4 gave the system's error alone; docrag 0.5.0 not even the path."""
+    long = "n" * 300 + ".md"
+    for archive in (make_zip(tmp_path / "long.zip", [("sub/" + long, "x")]),
+                    write_tar(tmp_path / "long.tar.gz", tar_bytes([("sub/" + long, b"x")]))):
+        error = unpacked(tmp_path, archive)["error"]
+        assert error.startswith("The name of archive member sub/nnnn") and "too long to store" in error, error
+        assert archive.name in error and "Shorten it, repack the archive and retry." in error and len(error) < 400

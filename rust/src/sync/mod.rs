@@ -229,6 +229,23 @@ pub fn refresh_index(o: &SyncOpts, touched: &mut [Value]) -> Result<Vec<String>,
 }
 
 impl SyncOpts {
+    /// Settings for a store in `folder`.
+    #[cfg(test)]
+    pub fn for_test(folder: &Path) -> SyncOpts {
+        SyncOpts {
+            md: folder.join("md"),
+            raw: folder.join("raw"),
+            archive: folder.join("archive"),
+            category: "docs".into(),
+            vendor: "acme".into(),
+            tool: "board".into(),
+            compress: true,
+            index: false,
+            docmill: String::new(),
+            caption: None,
+        }
+    }
+
     fn roots(&self) -> Result<writer::Roots, String> {
         writer::Roots::resolve(&self.md, &self.raw, &self.archive).map_err(|e| e.to_string())
     }
@@ -319,8 +336,9 @@ fn execute(cmd: SyncCmd, config: Option<&Path>) -> Result<i32, IngestError> {
         }
         SyncCmd::Sharepoint { url, tenant_id, client_id, no_backfill, .. } => {
             prepare(&o).map_err(fail)?;
-            let token = graph::device_code_login(&tenant_id, &client_id, &o.md).map_err(fail)?;
-            sharepoint::pull_from_sharepoint(&url, &token, &o, !no_backfill, None).map_err(fail)?
+            let login = |interactive| graph::device_code_login(&tenant_id, &client_id, &o.md, interactive);
+            let session = graph::Session::new(login(true).map_err(fail)?, || login(false));
+            sharepoint::pull_from_sharepoint(&url, &session, &o, !no_backfill, None).map_err(fail)?
         }
     };
     println!("{}", py_dumps(&report, Some(2), true));

@@ -120,9 +120,50 @@ fn docmill(src: &Path, binary: &str) -> Result<Value, String> {
     Ok(doc)
 }
 
+thread_local! {
+    /// Set while this thread works on one document inside [`guarded`]; holds the panic's text and place.
+    static GUARDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run the conversion, export or image import of one document. A panic in it (a bug in docrag met by one odd
+/// document) becomes that document's error, so the add reports it like any other failure instead of dying with a
+/// Rust trace and no results.
+pub fn guarded<T>(work: impl FnOnce() -> T) -> Result<T, String> {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let usual = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let kept = GUARDED.with_borrow_mut(|slot| {
+                let Some(text) = slot else { return false };
+                let payload = info.payload();
+                let what = payload.downcast_ref::<String>().map(String::as_str).or(payload.downcast_ref::<&str>().copied());
+                *text = what.unwrap_or("unknown error").to_owned();
+                if let Some(at) = info.location() {
+                    let file = at.file().rsplit(['/', '\\']).next().unwrap_or_default();
+                    *text += &format!(", {file}:{}", at.line());
+                }
+                true
+            });
+            if !kept {
+                usual(info);
+            }
+        }));
+    });
+    let outer = GUARDED.replace(Some(String::new()));
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    let text = GUARDED.replace(outer).unwrap_or_default();
+    done.map_err(|_| format!("docrag met an internal error on this document ({text}). Report this document and this \
+                              message to the docrag maintainers."))
+}
+
 /// `ingest.convert_document` with `converter = "docmill"`: Markdown text and the manifest's `docling_version`.
 /// Figures go to `stage/<stem>_assets/`, captioned by `caption` when given.
 pub fn convert(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str, caption: Option<&export::caption::Captioner>)
+    -> Result<(String, String), String> {
+    guarded(|| convert_document(src, stage, md_name, docmill_binary, caption))?
+}
+
+fn convert_document(src: &Path, stage: &Path, md_name: &str, docmill_binary: &str, caption: Option<&export::caption::Captioner>)
     -> Result<(String, String), String> {
     let mut doc = docmill(src, docmill_binary)?;
     let version = schema_version(&doc)?;
@@ -170,6 +211,17 @@ mod tests {
         let kept = tail(&mut &long[..]);
         assert_eq!(kept, long.split_off(long.len() - STDERR_TAIL));
         assert_eq!(tail(&mut &b"short"[..]), b"short");
+    }
+
+    #[test]
+    fn a_panic_becomes_the_documents_error() {
+        let short: &[u8] = &[];
+        let e = guarded(|| short[..std::hint::black_box(3)].len()).unwrap_err();
+        assert!(e.starts_with("docrag met an internal error on this document (range end index 3 out of range"), "{e}");
+        assert!(e.contains(", convert.rs:") && e.ends_with("to the docrag maintainers."), "{e}");
+        assert_eq!(guarded(|| 7), Ok(7));
+        assert_eq!(guarded(|| guarded(|| -> u8 { panic!("inner") }).is_err()), Ok(true)); // the guard nests
+        assert!(guarded(|| -> u8 { panic!("after") }).unwrap_err().contains("(after, convert.rs:"));
     }
 
     #[test]

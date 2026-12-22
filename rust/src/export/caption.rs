@@ -20,7 +20,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_RETRIES: u32 = 2;
 const INITIAL_RETRY_DELAY: f64 = 0.5;
 const MAX_RETRY_DELAY: f64 = 8.0;
-const MAX_RETRY_AFTER_DELAY: f64 = 120.0;
+pub(crate) const MAX_RETRY_AFTER_DELAY: f64 = 120.0;
 const MAX_TOKENS: u32 = 2048;
 
 /// Where captions come from (`--caption-url`, `--caption-model`).
@@ -156,7 +156,7 @@ enum Attempt {
 }
 
 /// `_parse_retry_after_header`: `retry-after-ms`, then `retry-after` in seconds or as an HTTP date.
-fn retry_after(headers: &ureq::http::HeaderMap) -> Option<f64> {
+pub(crate) fn retry_after(headers: &ureq::http::HeaderMap) -> Option<f64> {
     let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     for (name, divisor) in [("retry-after-ms", 1000.0), ("retry-after", 1.0)] {
         if let Some(delay) = get(name).and_then(|v| v.trim().parse::<f64>().ok()) {
@@ -224,7 +224,7 @@ fn attempt(url: &str, body: &V, timeout: Duration) -> Attempt {
 
 /// `_calculate_retry_timeout`: a server-directed delay up to two minutes, else 0.5 s doubling per retry up to 8 s,
 /// less up to 25 %.
-fn retry_delay(retries_taken: u32, server: Option<f64>) -> Duration {
+pub(crate) fn retry_delay(retries_taken: u32, server: Option<f64>) -> Duration {
     if let Some(d) = server.filter(|d| d.is_finite() && *d > 0.0 && *d <= MAX_RETRY_AFTER_DELAY) {
         return Duration::from_secs_f64(d);
     }
@@ -251,7 +251,7 @@ fn unless_stopped<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 }
 
 /// Sleep `d`, or stop early when the writer is told to stop.
-fn sleep_unless_stopped(d: Duration) -> Result<(), String> {
+pub(crate) fn sleep_unless_stopped(d: Duration) -> Result<(), String> {
     let until = std::time::Instant::now() + d;
     while let Some(left) = until.checked_duration_since(std::time::Instant::now()).filter(|l| !l.is_zero()) {
         if crate::writer::stop::stopping() {

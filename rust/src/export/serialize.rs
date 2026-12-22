@@ -271,7 +271,12 @@ fn table(rows: &[Vec<String>]) -> String {
         let mut line = String::from("|");
         for (j, v) in r.iter().enumerate() {
             let w = widths[j];
-            line += &if right[j] { format!(" {v:>w$} |") } else { format!(" {v:<w$} |") }
+            // Padded by hand: a width in `format!` panics above 65,535, and one long cell is wider.
+            let pad = " ".repeat(w - v.chars().count());
+            let (before, after) = if right[j] { (pad.as_str(), "") } else { ("", pad.as_str()) };
+            for part in [" ", before, v.as_str(), after, " |"] {
+                line.push_str(part)
+            }
         }
         lines.push(line);
         if i == 0 {
