@@ -28,6 +28,24 @@ pub struct Checkout {
     pub commit: String,
     pub paths: Vec<String>,
     pub version: String,
+    /// Names of files whose content is in Git LFS, left out.
+    pub lfs: Vec<String>,
+}
+
+/// A Git LFS pointer: the repository holds this short text, and the LFS server the file.
+fn is_lfs_pointer(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|text| text.starts_with(b"version https://git-lfs.github.com/spec/"))
+}
+
+/// The most LFS files one warning names.
+const LFS_NAMED: usize = 50;
+
+fn lfs_warning(names: &[String]) -> String {
+    let more = names.len().saturating_sub(LFS_NAMED);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    format!("Skipped {} files kept in Git LFS, because the repository holds only pointers to them: {}{more}. To import \
+             them, clone the repository, run git lfs pull and add the cloned folder with docrag add.",
+            names.len(), names[..names.len().min(LFS_NAMED)].join(", "))
 }
 
 /// The parts of `urllib.parse.urlsplit` the base address check needs.
@@ -267,6 +285,7 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| error())?;
+    let mut lfs = Vec::new();
     let result = (|| -> Result<(), String> {
         let mut stdin = child.stdin.take().ok_or_else(error)?;
         let mut stdout = BufReader::new(child.stdout.take().ok_or_else(error)?);
@@ -290,13 +309,24 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
             if copied != *size || stdout.read_exact(&mut newline).is_err() || newline[0] != b'\n' {
                 return Err(error());
             }
+            drop(out);
+            if *size <= 1024 && is_lfs_pointer(dest) {
+                // Left out as a file the repository does not have: a linked image is then a missing image.
+                std::fs::remove_file(dest).map_err(|e| format!("Cannot remove {}. Check permissions and retry. {e}", dest.shown()))?;
+                lfs.push(dest.strip_prefix(root).unwrap_or(dest).to_string_lossy().replace('\\', "/"));
+            }
         }
         Ok(())
     })();
     let _ = child.kill();
     let _ = child.wait();
     result?;
-    Ok(Checkout { files, prefix: format!("{url}/blob/"), commit, paths, version })
+    if !lfs.is_empty() {
+        let skipped: HashSet<&str> = lfs.iter().map(String::as_str).collect();
+        files.retain(|(name, _)| !skipped.contains(name.as_str()));
+        warnings.push(lfs_warning(&lfs));
+    }
+    Ok(Checkout { files, prefix: format!("{url}/blob/"), commit, paths, version, lfs })
 }
 
 /// Sizes of the selected blobs, one at a time: in a blob-less clone each check downloads that blob, so stop at
@@ -338,8 +368,8 @@ fn sized(git: &Git, blobs: Vec<(String, PathBuf)>, cfg: &crate::engine::Config) 
     result
 }
 
-pub fn removed(rows: &[store::Meta], files: &[(String, PathBuf)], prefix: &str, paths: &[String]) -> Vec<String> {
-    let present: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+pub fn removed(rows: &[store::Meta], files: &[(String, PathBuf)], lfs: &[String], prefix: &str, paths: &[String]) -> Vec<String> {
+    let present: HashSet<&str> = files.iter().map(|(name, _)| name).chain(lfs).map(String::as_str).collect();
     let mut previous: Vec<String> = rows
         .iter()
         .filter(|row| row.source_url.starts_with(prefix))
@@ -374,7 +404,7 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
     let outcome = (|| -> Result<(), IngestError> {
         let co = checkout(&repo, args, cfg, &mut warnings).map_err(failed)?;
         let rows = locked(o, || super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool)).map_err(failed)?;
-        warnings.extend(removed(&rows, &co.files, &co.prefix, &co.paths));
+        warnings.extend(removed(&rows, &co.files, &co.lfs, &co.prefix, &co.paths));
         if co.version.contains(',') {
             return Err(failed("Choose a version without commas. The -V filter separates versions with commas.".into()));
         }
