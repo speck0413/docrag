@@ -249,7 +249,7 @@ pub fn checkout(root: &Path, args: &Args, cfg: &crate::engine::Config, warnings:
         let dest = root.join(&rel);
         blobs.push((oid.to_string(), dest.clone()));
         if store::INGEST_EXTS.contains(&ext.as_str()) {
-            files.push((rel, dest));
+            files.push((store::nfc(&rel).into_owned(), dest));
         }
     }
     if skipped > 0 {
@@ -343,7 +343,7 @@ pub fn removed(rows: &[store::Meta], files: &[(String, PathBuf)], prefix: &str, 
     let mut previous: Vec<String> = rows
         .iter()
         .filter(|row| row.source_url.starts_with(prefix))
-        .map(super::source_name)
+        .map(|row| store::nfc(&super::source_name(row)).into_owned())
         .filter(|name| !present.contains(name.as_str()))
         .collect();
     previous.sort();
@@ -384,7 +384,9 @@ pub fn import(args: &Args, cfg: &crate::engine::Config, o: &SyncOpts) -> Result<
         let names = super::markdown_names(co.files.iter().map(|(rel, _)| rel.as_str()), &rows, &co.version).map_err(failed)?;
         total = co.files.len();
         for (rel, path) in &co.files {
-            let source_url = format!("{}{}/{}", co.prefix, co.commit, quote(rel, "/"));
+            // The address has the name as the repository spells it, not the stored NFC form.
+            let given = path.strip_prefix(&repo).map_or_else(|_| rel.clone(), |p| p.to_string_lossy().replace('\\', "/"));
+            let source_url = format!("{}{}/{}", co.prefix, co.commit, quote(&given, "/"));
             let file = IngestFile {
                 is_latest: args.is_latest,
                 markdown_name: &names[rel],

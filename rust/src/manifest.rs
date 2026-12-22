@@ -1,6 +1,6 @@
 //! A bounded cache of immutable version manifests. Index only the first column
 //! for point lookups. Decode headings and provenance when a row is requested.
-use crate::store::{parse_manifest, publication, Meta};
+use crate::store::{nfc, parse_manifest, publication, Meta};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,7 @@ impl Folder {
             .map_err(|e| *e)
     }
 
+    /// The rows of one document (`relative`, in either storage and Unicode form and any case), or of a subtree.
     pub fn selected(&self, folder: &str, relative: &str, subtree: bool) -> Rows {
         let Some((header, body)) = self.text.split_once('\n') else {
             return Err("Invalid manifest.");
@@ -72,7 +73,8 @@ impl Folder {
             return Err("Invalid manifest.");
         }
         let prefix = format!("{folder}/");
-        let wanted = UniCase::new(slot(relative));
+        let relative = if subtree { relative.into() } else { nfc(slot(relative)) };
+        let wanted = UniCase::new(slot(&relative));
         let mut selection = format!("{header}\n");
         // Avoid allocating a store-sized lookup table for one-shot CLI reads.
         let first = subtree || !self.visited.swap(true, std::sync::atomic::Ordering::Relaxed);
@@ -81,7 +83,7 @@ impl Folder {
             if subtree {
                 key.to_folded_case().starts_with(&folded)
             } else {
-                key == wanted
+                key == wanted || (!key.is_ascii() && UniCase::new(nfc(&key).as_ref()) == wanted)
             }
         };
         let scan = || {
@@ -107,7 +109,7 @@ impl Folder {
                     continue;
                 }
                 let end = offset + line.len();
-                slots.entry(key.to_folded_case()).or_default().push(offset..end);
+                slots.entry(UniCase::new(nfc(&key)).to_folded_case()).or_default().push(offset..end);
                 offset = end;
             }
             Some(slots)

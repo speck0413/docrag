@@ -6,7 +6,7 @@
 
 use super::rows::{self, Row as Meta};
 use super::{fs as wfs, Result as WResult};
-use crate::store;
+use crate::store::{self, nfc};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -18,9 +18,46 @@ pub fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// Python's `str.casefold`, as the store compares names.
+/// Python's `str.casefold`, as the store compares names, and one form for each accented name (0.4 told NFC from NFD).
 pub fn fold(s: &str) -> String {
-    unicase::UniCase::new(s).to_folded_case()
+    unicase::UniCase::new(nfc(s)).to_folded_case()
+}
+
+/// The name a category, vendor, tool or version folder below `parent` has or gets: an existing folder in either
+/// Unicode form, else NFC. A version folder is found in any case, as `version_folder` finds it.
+fn stored_folder(parent: &Path, name: &str, any_case: bool) -> WResult<String> {
+    if name.is_ascii() || !store::component(name) {
+        return Ok(name.to_owned());
+    }
+    let key = |s: &str| if any_case { nfc(s).to_lowercase() } else { nfc(s).into_owned() };
+    let mut found = Vec::new();
+    match wfs::os::read_dir(parent) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?.file_name().to_string_lossy().into_owned();
+                if key(&entry) == key(name) {
+                    found.push(entry);
+                }
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => wfs::confirmed_missing(parent, e)?,
+        Err(e) => return Err(e.into()),
+    }
+    // An older store can hold both forms: the one asked for, then.
+    Ok(found.iter().find(|f| *f == name).or(found.first()).cloned().unwrap_or_else(|| nfc(name).into_owned()))
+}
+
+/// Category, vendor and tool as this store spells them.
+pub fn stored_scope(md: &Path, category: &str, vendor: &str, tool: &str) -> WResult<[String; 3]> {
+    let category = stored_folder(md, category, false)?;
+    let vendor = stored_folder(&md.join(&category), vendor, false)?;
+    let tool = stored_folder(&md.join(&category).join(&vendor), tool, false)?;
+    Ok([category, vendor, tool])
+}
+
+/// A version of that tool as this store spells it.
+pub fn stored_version(tool: &Path, version: &str) -> WResult<String> {
+    if version.is_ascii() || !store::component(version) { Ok(version.to_owned()) } else { stored_folder(tool, &store::norm_ver(version), true) }
 }
 
 /// `store.ext_lower`: the lowercase extension of the last component, "" for none (a leading dot is no extension).
@@ -127,7 +164,7 @@ fn check_nesting(names: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `store.markdown_names`: the uncompressed Markdown path for each source name, respecting earlier versions.
+/// `store.markdown_names`: the uncompressed Markdown path for each source name (in NFC), respecting earlier versions.
 pub fn markdown_names(names: &[String], rows: &[Meta], version: &str, replace_single: bool) -> Result<BTreeMap<String, String>, String> {
     let names: std::collections::BTreeSet<&String> = names.iter().collect();
     let folded: HashSet<String> = names.iter().map(|n| fold(n)).collect();
@@ -140,14 +177,17 @@ pub fn markdown_names(names: &[String], rows: &[Meta], version: &str, replace_si
     let target = if version.is_empty() { String::new() } else { store::norm_ver(version).to_lowercase() };
     let mut existing: HashMap<String, String> = HashMap::new();
     for m in rows {
-        let rel = source_name(m);
+        let stored = source_name(m);
+        let rel = nfc(&stored).into_owned();
         let path = below_version(&m.md_path);
         let path = path.strip_suffix(".zst").unwrap_or(path).to_owned();
         if m.version.to_lowercase() == target {
             if folded.contains(&fold(&rel)) && !names.contains(&rel) {
                 return Err("The source path differs only by case. Use its stored spelling.".into());
             }
-            existing.entry(rel.clone()).or_insert_with(|| path.clone());
+            if stored == rel || !existing.contains_key(&rel) {
+                existing.insert(rel.clone(), path.clone()); // an older store can hold both forms: NFC first
+            }
             stored_paths.set(fold(&path), path.clone());
         }
         if m.is_latest || !owners.contains_key(&fold(&path)) {
@@ -187,6 +227,9 @@ pub fn markdown_names(names: &[String], rows: &[Meta], version: &str, replace_si
             } else {
                 md_name_for(rel, false)
             };
+            // Earlier versions lend their spelling in NFC; within this version the stored name stays.
+            let path = nfc(&path).into_owned();
+            let path = stored_paths.values.get(&fold(&path)).filter(|s| nfc(s) == path).cloned().unwrap_or(path);
             result.insert((*rel).clone(), path);
         }
     }
@@ -194,7 +237,7 @@ pub fn markdown_names(names: &[String], rows: &[Meta], version: &str, replace_si
         return Err("Several originals need the same Markdown name. Rename one and retry.".into());
     }
     if result.values().map(|p| fold(p)).collect::<HashSet<_>>().len() != result.len()
-        || result.values().any(|p| stored_paths.values.get(&fold(p)).is_some_and(|s| s != p))
+        || result.values().any(|p| stored_paths.values.get(&fold(p)).is_some_and(|s| nfc(s) != nfc(p)))
     {
         return Err("Markdown paths differ only by case. Rename one and retry.".into());
     }

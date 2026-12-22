@@ -198,6 +198,8 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
   The version keeps its place: replacing an older version doesn't make it the latest. `--replace --not-latest` takes the flag away.
   For archives and packed folder uploads, confirming a replacement covers every conflict in that archive.
   To replace only selected members, ingest those files separately.
+- **Accented names:** `é` can be stored as one character or as `e` and an accent (files from macOS). Both are the same
+  document, stored under the first form.
 - **New version:** becomes the latest for that document. `--not-latest` adds an older one.
 - **Conversion time:** PDFs go through layout and table models on CPU. Time a representative datasheet before a
   large import.

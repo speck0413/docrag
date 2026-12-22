@@ -108,7 +108,7 @@ pub fn doc_key(m: &Row) -> String {
     let parts: Vec<&str> = m.md_path.split('/').collect();
     let path = parts.get(4..).filter(|p| !p.is_empty()).unwrap_or(&parts).join("/");
     let rest = path.strip_suffix(".zst").unwrap_or(&path);
-    format!("{}\t{}\t{}\t{}", m.category, m.vendor, m.tool, unicase::UniCase::new(rest).to_folded_case())
+    format!("{}\t{}\t{}\t{}", m.category, m.vendor, m.tool, super::plan::fold(rest))
 }
 
 /// Lowercase hex of exactly `n` digits.

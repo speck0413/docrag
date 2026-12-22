@@ -711,6 +711,21 @@ pub fn doc_key(m: &Meta) -> String {
     )
 }
 
+/// A name in Unicode NFC, the form new documents are stored under (docs/STORE_FORMAT.md).
+pub fn nfc(name: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_normalization::{is_nfc, UnicodeNormalization};
+    if is_nfc(name) { name.into() } else { name.nfc().collect::<String>().into() }
+}
+
+/// [`doc_key`] for either form of an accented name: what the writer takes for one document. Reads that decide which
+/// version is current keep `doc_key`, since an older store can hold both forms, each marked latest.
+pub fn logical_key(m: &Meta) -> String {
+    match nfc(&m.md_path) {
+        std::borrow::Cow::Borrowed(_) => doc_key(m),
+        std::borrow::Cow::Owned(md_path) => doc_key(&Meta { md_path, ..m.clone() }),
+    }
+}
+
 // ---------- read commands ----------
 
 pub fn local_ls(md_root: &Path, filters: &Filters, versions: &Versions) -> Result<Vec<String>, String> {
@@ -945,11 +960,11 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
         Err(e) => return json!({"path": norm, "error":e}),
     };
     let m = meta_for(manifests, norm, &content);
-    let key = doc_key(&m);
+    let key = logical_key(&m);
     let mut versions: Vec<(String, Value)> = manifests
         .rows
         .values()
-        .filter(|o| doc_key(o) == key)
+        .filter(|o| logical_key(o) == key)
         .map(|o| {
             (
                 o.md_path.clone(),

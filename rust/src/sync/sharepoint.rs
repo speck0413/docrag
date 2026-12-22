@@ -340,7 +340,7 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
             continue;
         }
         let rel = match rel.and_then(|r| store::clean_rel_name(&r)) {
-            Ok(rel) => rel,
+            Ok(rel) => store::nfc(&rel).into_owned(),
             Err(e) => {
                 push(&mut out, "errors", json!(e));
                 continue;
@@ -360,8 +360,8 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
     let batch = super::batch(o)?;
     let rows = locked(o, || super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool))?;
     let known: HashMap<(String, String), &Meta> =
-        rows.iter().filter(|m| m.is_latest).map(|m| ((store::doc_key(m), m.source_url.clone()), m)).collect();
-    let versions: HashSet<(String, String)> = rows.iter().map(|m| (store::doc_key(m), m.version.clone())).collect();
+        rows.iter().filter(|m| m.is_latest).map(|m| ((store::logical_key(m), m.source_url.clone()), m)).collect();
+    let versions: HashSet<(String, String)> = rows.iter().map(|m| (store::logical_key(m), m.version.clone())).collect();
     let live: Vec<&String> = order.iter().filter(|r| paths[*r].is_some()).collect();
     let names = super::markdown_names(live.iter().map(|s| s.as_str()), &rows, "")?;
     let mut touched = Vec::new();
@@ -382,7 +382,9 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
                 let url = if source_url_base.is_empty() {
                     file_uri(&resolve(p))
                 } else {
-                    format!("{}/{}", source_url_base.trim_end_matches('/'), quote(rel, "/"))
+                    // The file's address has its name as it is on the disk, not the stored NFC form.
+                    let given = p.strip_prefix(sync_dir).map_or_else(|_| rel.clone(), |r| r.to_string_lossy().replace('\\', "/"));
+                    format!("{}/{}", source_url_base.trim_end_matches('/'), quote(&given, "/"))
                 };
                 let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
                 let current = known.get(&(key.clone(), url.clone())).copied();
@@ -600,7 +602,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                 let chars: Vec<u32> = rel.chars().map(|c| lone_surrogate(c).unwrap_or(c as u32)).collect();
                 return Err(format!("The name {} is not valid UTF-8. Rename it and retry.", py_ascii_chars(&chars)));
             }
-            let rel = store::clean_rel_name(&rel)?;
+            let rel = store::nfc(&store::clean_rel_name(&rel)?).into_owned();
             let source = it["webUrl"].as_str().filter(|s| !s.is_empty()).unwrap_or(url).to_string();
             Ok(Item { id, rel, source })
         })();
@@ -620,7 +622,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
         push(&mut out, "errors", json!(e));
     }
     let originals: HashMap<(String, String), String> =
-        rows.iter().map(|m| ((store::doc_key(m), m.version.to_lowercase()), super::source_name(m))).collect();
+        rows.iter().map(|m| ((store::logical_key(m), m.version.to_lowercase()), super::source_name(m))).collect();
     let mut histories: Option<HashMap<String, History>> = None;
     let mut staged: HashMap<(String, String), Value> = HashMap::new();
     let mut touched = Vec::new();
@@ -676,7 +678,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                         let all = histories.get_or_insert_with(|| {
                             let mut h: HashMap<String, History> = HashMap::new();
                             for m in &rows {
-                                let entry = h.entry(store::doc_key(m)).or_default();
+                                let entry = h.entry(store::logical_key(m)).or_default();
                                 let sha = m.is_latest.then(|| m.raw_sha256.clone());
                                 match entry.iter_mut().find(|(v, _)| v == &m.version) {
                                     Some(slot) => slot.1 = sha,
@@ -799,7 +801,7 @@ fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<S
         let mut sources: HashMap<String, HashSet<String>> = HashMap::new();
         let mut source_keys: HashMap<String, HashSet<String>> = HashMap::new();
         for row in &rows {
-            let key = store::doc_key(row);
+            let key = store::logical_key(row);
             sources.entry(key.clone()).or_default().insert(row.source_url.clone());
             source_keys.entry(fold(&super::source_name(row))).or_default().insert(key);
         }

@@ -124,10 +124,18 @@ UTF-8, tab-separated, `\n` line ends, one header row, rows sorted by `md_path`. 
 
 `is_latest` is per document. A document is identified by category, vendor, tool and its path below the version
 folder. Compare this relative path with Unicode case folding after removing the final storage suffix `.zst`.
+Before folding, writers bring names to Unicode NFC, so the two encodings of an accented name (NFC, one character for
+`é`, and NFD, `e` and a combining accent, as macOS writes it) name one document. New documents, and new category,
+vendor, tool and version folders, are stored under the NFC form. Stored names never change: an add uses an existing
+folder in either form, and a retry or replacement within a version keeps the document's stored spelling. Two inputs
+of one add that differ only in form are rejected like names that differ only in case. Originals are never altered.
+Stores written before docrag 0.5.1 can hold both forms of a name, each marked latest. Readers answer them as before,
+as separate documents without a warning, except that `stat` lists the versions of both forms. The next add that
+publishes the document as latest, in either form, clears the flag of every other row of both.
 The version is component four. Adding a new latest version marks only that document's other versions `false`.
 Replacing a document within its version keeps its flag (an add marked not latest still clears it).
 
-Across versions, a case-only source rename keeps the established Markdown spelling, including subfolders.
+Across versions, a case-only source rename keeps the established Markdown spelling (in NFC), including subfolders.
 The original retains its supplied name. Within one version or input batch, case-only collisions are rejected.
 Readers validate the category priority and the lowercase digest prefix in each original path.
 A Markdown file with no manifest row remains readable by path. Readers warn when a manifest

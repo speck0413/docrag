@@ -23,7 +23,7 @@ use super::recover::{self, Recovery};
 use super::rows::{self, Row};
 use super::{check_format, convert, fs as wfs, mdimages, plan, refused, stop, Error, Result, Roots};
 use crate::handoff::office_lock;
-use crate::store;
+use crate::store::{self, nfc};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -520,8 +520,13 @@ struct Doc<'a> {
 }
 
 impl Doc<'_> {
+    /// Whether `m`'s original has this document's name, in either Unicode form (`rel` is NFC).
+    fn is_source(&self, m: &Row) -> bool {
+        nfc(&plan::source_name(m)) == self.rel
+    }
+
     fn same_source(&self, m: &Row) -> bool {
-        !m.raw_path.is_empty() && m.raw_sha256 == self.sha && plan::source_name(m) == self.rel
+        !m.raw_path.is_empty() && m.raw_sha256 == self.sha && self.is_source(m)
     }
 
     /// `select_name` in `_ingest_once`.
@@ -567,7 +572,7 @@ impl Doc<'_> {
             && !rows.iter().any(|m| {
                 m.version == ver
                     && rows::doc_key(m) == format!("{prefix}{}", plan::fold(&selected))
-                    && plan::source_name(m) == self.rel
+                    && self.is_source(m)
                     && m.raw_sha256 == self.sha
             })
         {
@@ -599,7 +604,12 @@ impl Doc<'_> {
             let replacing = o.replace && history.iter().any(|m| below(&m.md_path) == name);
             let md_name = store::clean_rel_name(&name).map_err(refused)? + if o.compress { ".zst" } else { "" };
             let md_rel = format!("{}/{ver}/{md_name}", o.tool_rel());
-            let raw_rel = format!("raw/{}/{ver}-{}/{}", o.tool_rel(), &self.sha[..12], self.rel);
+            // An original already stored under the other form of its name stays where it is.
+            let folder_rel = format!("raw/{}/{ver}-{}/", o.tool_rel(), &self.sha[..12]);
+            let raw_rel = history
+                .iter()
+                .find(|m| m.version == ver && self.same_source(m) && m.raw_path.starts_with(&folder_rel))
+                .map_or_else(|| format!("{folder_rel}{}", self.rel), |m| m.raw_path.clone());
             wfs::check_names(md, &md_rel)?;
             wfs::check_names(raw, &raw_rel[4..])?;
             let dest = wfs::contained(md, &md_rel)?;
@@ -642,13 +652,13 @@ impl Doc<'_> {
             let rows: BTreeMap<&str, &Row> = all.iter().filter(|m| m.version == ver).map(|m| (m.md_path.as_str(), m)).collect();
             wfs::contained(md, &md_rel)?;
             let plain = unzst(&md_rel);
-            if rows.keys().map(|k| unzst(k)).any(|p| plan::fold(p) == plan::fold(plain) && p != plain) {
+            if rows.keys().map(|k| unzst(k)).any(|p| plan::fold(p) == plan::fold(plain) && nfc(p) != nfc(plain)) {
                 return refuse("The document path differs only by case. Use its stored spelling.");
             }
-            if rows.values().map(|m| plan::source_name(m)).any(|s| s != self.rel && plan::fold(&s) == plan::fold(self.rel)) {
+            if rows.values().map(|m| plan::source_name(m)).any(|s| nfc(&s) != self.rel && plan::fold(&s) == plan::fold(self.rel)) {
                 return refuse("The source path differs only by case. Use its stored spelling.");
             }
-            let sources: Vec<&str> = rows.iter().filter(|(_, m)| plan::source_name(m) == self.rel).map(|(k, _)| unzst(k)).collect();
+            let sources: Vec<&str> = rows.iter().filter(|(_, m)| self.is_source(m)).map(|(k, _)| unzst(k)).collect();
             if !sources.is_empty() && !sources.contains(&plain) {
                 return refuse("The source changed Markdown names during conversion. Retry the add.");
             }
@@ -1109,7 +1119,7 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
         o.missing_images = l.missing;
     }
     let image_warnings = linked.as_ref().map(|l| l.warnings.clone()).unwrap_or_default();
-    let rel = store::clean_rel_name(rel).map_err(refused)?;
+    let rel = nfc(&store::clean_rel_name(rel).map_err(refused)?).into_owned();
     let ext = plan::ext_lower(&rel);
     if !store::INGEST_EXTS.contains(&ext.as_str()) {
         let kinds: Vec<&str> = store::INGEST_EXTS.iter().copied().chain(store::ARCHIVE_SUFFIXES).collect();
@@ -1249,7 +1259,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
 fn naming_inputs(files: &[(String, PathBuf)]) -> Vec<String> {
     let mut names: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
     let [(rel, src)] = files else { return names };
-    let src_name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let src_name = nfc(&src.file_name().unwrap_or_default().to_string_lossy()).into_owned();
     let rel_name = rel.rsplit('/').next().unwrap_or(rel);
     if src_name != rel_name || store::TEXT_EXTS.contains(&plan::ext_lower(rel).as_str()) {
         return names;
@@ -1257,7 +1267,7 @@ fn naming_inputs(files: &[(String, PathBuf)]) -> Vec<String> {
     let base = plan::md_name_for(&src_name, false);
     let Ok(entries) = wfs::os::read_dir(wfs::parent(src)) else { return names };
     for other in entries.flatten() {
-        let other_name = other.file_name().to_string_lossy().into_owned();
+        let other_name = nfc(&other.file_name().to_string_lossy()).into_owned();
         let path = other.path();
         if path != *src
             && store::INGEST_EXTS.contains(&plan::ext_lower(&other_name).as_str())
@@ -1360,7 +1370,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
         return Err(fail("Set md_dir, raw_dir and archive_dir in [paths] of docrag.toml (--config or DOCRAG_CONFIG) \
                          or pass --md, --raw and --archive.".into()));
     };
-    if !cfg.categories.contains(&a.category) {
+    if !cfg.categories.iter().any(|c| nfc(c) == nfc(&a.category)) {
         let list = if cfg.categories.is_empty() { "none".into() } else { cfg.categories.join(", ") };
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
@@ -1377,10 +1387,12 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     let Some(version) = a.doc_version.clone().filter(|_| a.git_ref.is_none() && a.path.is_empty() && !a.paths.is_empty()) else {
         return Err(fail("Supply input paths and --version, or use --from-github with optional --ref and --path.".into()));
     };
+    let [category, vendor, tool] = plan::stored_scope(&roots.md, &a.category, &a.vendor, &a.tool).map_err(wrap)?;
+    let version = plan::stored_version(&roots.md.join(&category).join(&vendor).join(&tool), &version).map_err(wrap)?;
     let o = Opts {
-        category: a.category.clone(),
-        vendor: a.vendor.clone(),
-        tool: a.tool.clone(),
+        category,
+        vendor,
+        tool,
         version,
         is_latest: !a.not_latest,
         replace: a.replace,
@@ -1415,12 +1427,22 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
             } else if let Ok(inner) = path.strip_prefix(unzip_dir.path()) {
                 inner.components().next().map(|c| unzip_dir.path().join(c))
             } else {
-                a.paths.iter().find(|p| p.join(rel) == *path).cloned()
+                a.paths.iter().find(|p| path.strip_prefix(p).is_ok_and(|inner| nfc(&inner.to_string_lossy().replace('\\', "/")) == rel)).cloned()
             }
         };
         let mut seen = std::collections::HashSet::new();
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");
+        }
+        // The stored names, before anything compares them.
+        let given = files.len();
+        for (rel, _) in &mut files {
+            if let std::borrow::Cow::Owned(name) = nfc(rel) {
+                *rel = name;
+            }
+        }
+        if files.iter().map(|(rel, _)| rel).collect::<std::collections::HashSet<_>>().len() != given {
+            return invalid("Source names differ only in how their accents are encoded. Rename one and retry.");
         }
         let inputs = if a.name.is_some() && !o.replace { naming_inputs(&files) } else { files.iter().map(|(r, _)| r.clone()).collect() };
         if !files.is_empty() {
@@ -1579,17 +1601,19 @@ impl Handed<'_> {
 /// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
 /// 3) and the sentence 0.4's `docrag-ingest add` reports.
 pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool, String)> {
-    let o = Opts { markdown_name: String::new(), ..h.opts() };
+    let mut o = Opts { markdown_name: String::new(), ..h.opts() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
-    let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
+    o.version = plan::stored_version(&roots.md.join(o.tool_rel()), h.version).map_err(|e| (false, sync_error(&e)))?;
+    let rel = nfc(h.rel);
+    let files = vec![(rel.clone().into_owned(), h.path.to_path_buf())];
     let mut current = "the add";
     let outcome = (|| -> Result<Value> {
-        let inputs = if o.replace { vec![h.rel.to_owned()] } else { naming_inputs(&files) };
+        let inputs = if o.replace { vec![rel.clone().into_owned()] } else { naming_inputs(&files) };
         recover::recover_add(roots)?;
         let rows = history(roots, &o)?;
         let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
         current = h.rel;
-        let name = if h.markdown_name.is_empty() { names[h.rel].clone() } else { h.markdown_name.to_owned() };
+        let name = if h.markdown_name.is_empty() { names[rel.as_ref()].clone() } else { h.markdown_name.to_owned() };
         ingest_path(roots, h.rel, h.path, h.image_root, &Opts { markdown_name: name, ..o.clone() }, None)
     })();
     outcome.map_err(|e| {
@@ -1660,8 +1684,9 @@ impl SyncBatch {
     /// Prepare one file for the current group (0.4's ingest.py `ingest_path` with `o.batch`), named `h.markdown_name`.
     /// Returns its result row, or whether the version exists and the reason, as the sync reports it.
     pub fn add(&mut self, h: &Handed) -> std::result::Result<Value, (bool, String)> {
-        let o = h.opts();
+        let mut o = h.opts();
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
+        o.version = plan::stored_version(&self.roots.md.join(o.tool_rel()), h.version).map_err(|e| (false, sync_error(&e)))?;
         ingest_path(&self.roots, h.rel, h.path, h.image_root, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
     }
 
