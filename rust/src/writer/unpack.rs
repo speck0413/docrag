@@ -433,13 +433,14 @@ fn members(archive: &Path, limits: Limits, pass: Pass, warnings: &mut Vec<String
     let mut tar = Tar::new(stream);
     let mut total: i128 = 0;
     let mut count: u128 = 0;
+    let check = |count: u128, total: i128| {
+        check_limits(archive, count, total, limits)?;
+        if total > (1i128 << 20).max(packed * MAX_RATIO as i128) { Err(unsafe_ratio(archive)) } else { Ok(()) }
+    };
     while let Some(m) = tar.next()? {
         count += 1;
         total += m.size;
-        check_limits(archive, count, total, limits)?;
-        if total > (1i128 << 20).max(packed * MAX_RATIO as i128) {
-            return Err(unsafe_ratio(archive));
-        }
+        check(count, total)?;
         match pass {
             Pass::Headers => on(&m.name, m.size, None)?,
             Pass::Extract if m.typ == SYMTYPE || m.typ == LNKTYPE => {
@@ -454,7 +455,7 @@ fn members(archive: &Path, limits: Limits, pass: Pass, warnings: &mut Vec<String
             Pass::Extract => {}
         }
     }
-    tar.finish()
+    tar.finish(&|padding| check(count, total + padding))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -624,14 +625,35 @@ fn unpack_inner(
         }
         clean(&rel)?;
         let rel = clean(&format!("{prefix}{rel}"))?;
-        let dest = contained(into, &rel)?;
-        write_member(&dest, data.expect("files come with their data"), size, archive, &rel)?;
+        let data = data.expect("files come with their data");
+        let dest = contained(into, &rel).map_err(|e| too_long(e, archive, &rel))?;
+        write_member(&dest, data, size, archive, &rel).map_err(|e| too_long(e, archive, &rel))?;
         if ingest {
             found.push((rel, dest));
         }
         Ok(())
     })
 }
+
+/// A name the file system cannot hold, as a sentence that names the member (cut to a readable length).
+fn too_long(e: Fail, archive: &Path, rel: &str) -> Fail {
+    // ENAMETOOLONG; ERROR_FILENAME_EXCED_RANGE, and ERROR_INVALID_NAME, which Windows gives an overlong component.
+    let codes: &[i32] = if cfg!(windows) { &[206, 123] } else { NAME_TOO_LONG };
+    match &e {
+        Fail::Io(io) if io.raw_os_error().is_some_and(|c| codes.contains(&c)) => {
+            let shown: String = rel.chars().take(200).collect();
+            let more = if shown.len() < rel.len() { "…" } else { "" };
+            Fail::Value(format!("The name of archive member {shown}{more} in {} is too long to store. Shorten it, \
+                                 repack the archive and retry.", file_name(archive)))
+        }
+        _ => e,
+    }
+}
+
+#[cfg(unix)]
+const NAME_TOO_LONG: &[i32] = &[libc::ENAMETOOLONG];
+#[cfg(not(unix))]
+const NAME_TOO_LONG: &[i32] = &[];
 
 fn write_member(dest: &Path, data: &mut dyn Read, size: i128, archive: &Path, rel: &str) -> Res<()> {
     let created = (|| {
@@ -919,11 +941,15 @@ impl From<io::Error> for HeaderErr {
 const MAX_TAR_METADATA: i128 = 1 << 20;
 /// The most long-name and PAX headers before one member (`_MAX_TAR_CHAIN` in 0.4's cli.py).
 const MAX_TAR_CHAIN: usize = 32;
+/// The longest `path` of a global PAX header, which every member after it would carry.
+const MAX_GLOBAL_PATH: usize = 1 << 16;
 
 /// A long-name or PAX header read, waiting for the member it applies to.
 enum Chained {
     Long(Vec<u8>),
-    Pax(Records),
+    /// A global header, already merged into the archive's.
+    Global,
+    Pax(Pax),
 }
 
 fn read_error(msg: &str) -> Fail {
@@ -939,7 +965,11 @@ struct Tar {
     pos: u64,
     /// Where the next header starts (Python's TarFile.offset).
     offset: u64,
-    globals: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The keywords of the global PAX headers so far with their values' lengths, those lengths in all, and what the
+    /// records say. Members apply only the last, so many keywords cost nothing per member.
+    globals: HashMap<Vec<u8>, usize>,
+    global_bytes: usize,
+    global_pax: Pax,
 }
 
 /// `_block`: rounds up to whole blocks; negative counts are invalid.
@@ -986,31 +1016,41 @@ fn rstrip_slashes(name: &mut Vec<u8>) {
     }
 }
 
-/// Applies PAX records: `path` and `size` are the ones that matter here.
-fn apply_pax(m: &mut Member, records: &[(Vec<u8>, Vec<u8>)]) -> Res<()> {
-    for (key, value) in records {
-        match key.as_slice() {
-            k if k.starts_with(b"GNU.sparse.") => return Err(sparse()),
-            b"path" => {
-                m.name = value.clone();
-                rstrip_slashes(&mut m.name);
-            }
-            b"size" => m.size = py_int(value, 10).unwrap_or(0),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 /// PAX records in order: (keyword, value).
 type Records = Vec<(Vec<u8>, Vec<u8>)>;
 
-fn merge(into: &mut Records, records: Records) {
-    for (k, v) in records {
-        match into.iter_mut().find(|(key, _)| *key == k) {
-            Some(slot) => slot.1 = v,
-            None => into.push((k, v)),
+/// What PAX records say about a member that matters here, the last record of a keyword counting.
+#[derive(Clone, Default)]
+struct Pax {
+    path: Option<Vec<u8>>,
+    size: Option<Vec<u8>>,
+    /// Any `GNU.sparse.*` record.
+    sparse: bool,
+}
+
+impl Pax {
+    fn set(&mut self, records: Records) {
+        for (key, value) in records {
+            match key.as_slice() {
+                b"path" => self.path = Some(value),
+                b"size" => self.size = Some(value),
+                k => self.sparse |= k.starts_with(b"GNU.sparse."),
+            }
         }
+    }
+
+    fn apply(&self, m: &mut Member) -> Res<()> {
+        if self.sparse {
+            return Err(sparse());
+        }
+        if let Some(path) = &self.path {
+            m.name = path.clone();
+            rstrip_slashes(&mut m.name);
+        }
+        if let Some(size) = &self.size {
+            m.size = py_int(size, 10).unwrap_or(0);
+        }
+        Ok(())
     }
 }
 
@@ -1047,7 +1087,7 @@ fn pax_records(buf: &[u8]) -> Result<Records, HeaderErr> {
 
 impl Tar {
     fn new(src: Box<dyn Read>) -> Self {
-        Tar { src, pos: 0, offset: 0, globals: Vec::new() }
+        Tar { src, pos: 0, offset: 0, globals: HashMap::new(), global_bytes: 0, global_pax: Pax::default() }
     }
 
     /// Reads up to `n` bytes (fewer only at the end of the stream).
@@ -1171,14 +1211,22 @@ impl Tar {
             return Ok(Chained::Long(buf));
         }
         let records = pax_records(&buf)?;
-        Ok(Chained::Pax(if m.typ == b'g' {
-            merge(&mut self.globals, records);
-            self.globals.clone()
-        } else {
-            let mut local = self.globals.clone();
-            merge(&mut local, records);
-            local
-        }))
+        if m.typ != b'g' {
+            let mut local = self.global_pax.clone();
+            local.set(records);
+            return Ok(Chained::Pax(local));
+        }
+        for (key, value) in &records {
+            if key == b"path" && value.len() > MAX_GLOBAL_PATH {
+                return Err(HeaderErr::Fail(read_error("A TAR global PAX header names every member with an overlong \
+                                                       path. Repack the archive and retry.")));
+            }
+            let keyword = if self.globals.contains_key(key) { 0 } else { key.len() };
+            let before = self.globals.insert(key.clone(), value.len()).unwrap_or(0);
+            self.global_bytes = self.global_bytes + keyword + value.len() - before;
+        }
+        self.global_pax.set(records);
+        Ok(Chained::Global)
     }
 
     /// `_proc_gnulong` and `_proc_pax` after the next header: `header` applied to the member it precedes.
@@ -1193,26 +1241,25 @@ impl Tar {
                     next.name.pop();
                 }
             }
-            Chained::Pax(local) => {
-                if local.iter().any(|(k, _)| k.starts_with(b"GNU.sparse.")) {
+            Chained::Global => {
+                if self.global_pax.sparse {
                     return Err(sparse().into());
                 }
-                if header.typ == b'g' {
-                    if self.globals.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() as i128 > MAX_TAR_METADATA {
-                        return Err(read_error(&format!("TAR global PAX headers are limited to {} MiB in all. \
-                                                        Repack the archive and retry.", MAX_TAR_METADATA >> 20)).into());
-                    }
-                } else {
-                    apply_pax(&mut next, &local)?;
-                    if let Some((_, size)) = local.iter().find(|(k, _)| k == b"size") {
-                        let mut offset = next.offset + BLOCK;
-                        if next.skips_data() {
-                            offset += block(py_int(size, 10).unwrap_or(0))?;
-                        }
-                        self.offset = offset;
-                    }
-                    next.offset = header.offset;
+                if self.global_bytes as i128 > MAX_TAR_METADATA {
+                    return Err(read_error(&format!("TAR global PAX headers are limited to {} MiB in all. Repack the \
+                                                    archive and retry.", MAX_TAR_METADATA >> 20)).into());
                 }
+            }
+            Chained::Pax(local) => {
+                local.apply(&mut next)?;
+                if let Some(size) = &local.size {
+                    let mut offset = next.offset + BLOCK;
+                    if next.skips_data() {
+                        offset += block(py_int(size, 10).unwrap_or(0))?;
+                    }
+                    self.offset = offset;
+                }
+                next.offset = header.offset;
             }
         }
         Ok(next)
@@ -1225,8 +1272,7 @@ impl Tar {
             offset += block(m.size)?;
         }
         self.offset = offset;
-        let globals = self.globals.clone();
-        apply_pax(&mut m, &globals)?;
+        self.global_pax.apply(&mut m)?;
         if m.typ == DIRTYPE {
             rstrip_slashes(&mut m.name);
         }
@@ -1239,14 +1285,18 @@ impl Tar {
     }
 
     /// After the members: the second zero block, then only zero padding, read to the end so that gzip and zstd
-    /// check their checksums.
-    fn finish(&mut self) -> Res<()> {
+    /// check their checksums. `check` gets the bytes of padding read so far: padding is unpacked data too, and a
+    /// small archive can hold any amount of it.
+    fn finish(&mut self, check: &dyn Fn(i128) -> Res<()>) -> Res<()> {
         let mut error = if self.read_up_to(BLOCK)? == [0u8; BLOCK as usize] { "" } else { "Incomplete TAR end marker." };
+        let mut padding = 0;
         loop {
             let chunk = self.read_up_to(65536)?;
             if chunk.is_empty() {
                 break;
             }
+            padding += chunk.len() as i128;
+            check(padding)?;
             if (!(chunk.len() as u64).is_multiple_of(BLOCK) || chunk.iter().any(|b| *b != 0)) && error.is_empty() {
                 error = "Invalid trailing TAR data.";
             }

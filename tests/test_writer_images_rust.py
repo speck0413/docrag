@@ -302,3 +302,43 @@ def test_github_import_brings_images(tmp_path, env, golden):
     assert "Missing image gone.png" in rs
     # The manifest records the repository's URL as its source.
     assert len(figures(same_stores(tmp_path, golden, mask=repo.parents[1].as_uri()))) == 2
+
+
+def run_add(tmp_path, env, docs):
+    return docrag(["add", str(docs), *ARGS, "--version", "1", "--no-compress", "--md", str(tmp_path / "s/md"),
+                   "--raw", str(tmp_path / "s/raw"), "--archive", str(tmp_path / "s/archive")], tmp_path, env)
+
+
+def test_an_animated_png_with_an_empty_first_frame_is_refused(setup):
+    """Its frame has no rows, which made the reader panic. Pillow's sentence, as docrag 0.4 gave it."""
+    import struct
+
+    from image_kinds import _chunk
+
+    tmp_path, env = setup
+    png = kinds()["png_RGBA.png"]
+    w, h = struct.unpack(">II", png[16:24])
+    for size in ((w, 0), (0, h)):
+        frame = _chunk(b"acTL", struct.pack(">II", 1, 0)) + _chunk(b"fcTL", struct.pack(">IIIIIHHBB", 0, *size, 0, 0, 1, 10, 0, 0))
+        docs = write(tmp_path / f"docs{size[0]}", {"page.md": "![x](x.png)\n", "x.png": png[:33] + frame + png[33:]})
+        r = run_add(tmp_path, env, docs)
+        assert r.returncode == 1 and "panicked" not in r.stderr, r.stderr
+        assert "Could not finish page.md. tile cannot extend outside image." in r.stderr, r.stderr
+
+
+def test_backslashes_in_titles_and_paths_are_unescaped_once(setup):
+    """`\\\\_` is an escaped backslash and a plain `_`, as in docrag 0.4 (its `re.sub` takes the pair at once). docrag
+    0.5.0 read the second backslash as an escape too: titles lost it, and a link found another file's image."""
+    tmp_path, env = setup
+    png = kinds()["png_RGB.png"]
+    docs = write(tmp_path / "docs", {
+        "page.md": "![t](a.png \"C:\\\\_build\\\\\\*.c\")\n![escaped](b\\_c.png) ![backslash](b\\\\_c.png)\n",
+        "a.png": png, "b_c.png": png})
+    r = run_add(tmp_path, env, docs)
+    assert r.returncode == 0, r.stderr
+    md, = (tmp_path / "s/md").rglob("page.md")
+    # title C:\_build\*.c, each special character escaped once; the second path names b\_c.png, which is not b_c.png
+    assert md.read_text() == ("![t](<page_assets/fig_001.png>) (C:\\\\\\_build\\\\\\*.c)\n"
+                              "![escaped](<page_assets/fig_002.png>) ![backslash](b\\\\_c.png)\n")
+    warnings = json.loads(r.stdout)["results"][0]["warnings"]
+    assert len(warnings) == 1 and "Missing image b\\\\_c.png" in warnings[0], warnings
