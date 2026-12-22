@@ -474,7 +474,8 @@ def test_glibc_and_windows_bundles_carry_the_pinned_docmill():
     assert {d.get("pattern") or d.get("name") for d in downloads} == {"linux-*", "windows-*", "docling-models"}
     # install.sh downloads the models of the version it installs, from the same release, which sums them.
     assert "releases/download/v$version/docrag-$version-docling-models.tar.gz" in (REPO / "install.sh").read_text()
-    assert 'tar -czf "dist/docrag-$ver-docling-models.tar.gz"' in models and "*.tar.gz" in run("release")
+    # root's files in the archive, so unpacking it as root never gives the models to whoever has the runner's uid
+    assert 'tar --owner=0 --group=0 --numeric-owner -czf "dist/docrag-$ver-docling-models.tar.gz"' in models and "*.tar.gz" in run("release")
 
 
 def test_docmill_notices(tmp_path, monkeypatch):

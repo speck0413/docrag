@@ -142,6 +142,40 @@ def test_mcp_tools_and_calls(corpus: Path, env: dict) -> None:
     assert unknown["result"]["isError"] is True
 
 
+def test_mcp_survives_bad_input(corpus: Path, env: dict) -> None:
+    """A line that isn't UTF-8 is that request's error, not the end of the server; null arguments mean none."""
+    import subprocess
+
+    from conftest import RUST
+
+    c = write_cfg(corpus / "m", md=corpus / "store/md")
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sources", "arguments": None}}
+    lines = [b'{"jsonrpc":"2.0","id":9,"method":"ping","x":"\xff"}', json.dumps(call).encode()]
+    out = subprocess.run([str(RUST), "mcp"], cwd=c, env=env, input=b"\n".join(lines) + b"\n", capture_output=True, timeout=60)
+    bad, listed = [json.loads(line) for line in out.stdout.splitlines()]
+    assert bad["error"]["code"] == -32700 and out.returncode == 0, out.stderr
+    assert listed["result"]["isError"] is False and "acme" in listed["result"]["content"][0]["text"]
+
+
+def test_mcp_shows_where_a_very_long_line_matches(tmp_path: Path, env: dict) -> None:
+    page = tmp_path / "table.md"
+    page.write_text("# Pins\n\n| " + "cell | " * 4000 + "NEEDLE | " + "cell | " * 4000 + "\n")
+    from conftest import add
+
+    assert add(tmp_path, [page], tmp_path, env).returncode == 0
+    c = write_cfg(tmp_path / "c", md=tmp_path / "md")
+    text = mcp(c, env, scope_call("grep", patterns=["NEEDLE"]))[0]["result"]["content"][0]["text"]
+    assert "acme/widget/v1.0/table.md.zst:3:" in text and "NEEDLE" in text and "part of a line of" in text and len(text) < 1500
+
+
+def test_a_burst_of_reads_waits_its_turn(corpus: Path, env: dict, serve) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    srv = serve(write_cfg(corpus / "s", md=corpus / "store/md"))
+    with ThreadPoolExecutor(100) as pool:
+        assert {code for code, _ in pool.map(lambda _: srv.get("/v1/sources"), range(200))} == {200}
+
+
 def test_mcp_offers_search_only_when_on_and_indexed(corpus: Path, env: dict) -> None:
     from conftest import ingest
 

@@ -161,13 +161,14 @@ pub fn run_stdio_mcp<B: McpBackend>(backend: &B) -> Result<(), String> {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
-    for line_res in stdin.lock().lines() {
+    for line_res in stdin.lock().split(b'\n') {
+        // Bytes, not text: a line that is not UTF-8 is that request's parse error, not the end of the server.
         let line = line_res.map_err(|e| e.to_string())?;
-        let trimmed = line.trim();
+        let trimmed = line.trim_ascii();
         if trimmed.is_empty() {
             continue;
         }
-        let req: Value = match serde_json::from_str(trimmed) {
+        let req: Value = match serde_json::from_slice(trimmed) {
             Ok(v) => v,
             Err(e) => {
                 let err = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}});
@@ -203,7 +204,7 @@ pub fn run_stdio_mcp<B: McpBackend>(backend: &B) -> Result<(), String> {
             "tools/call" => {
                 let name = req["params"]["name"].as_str().unwrap_or("");
                 let empty = json!({});
-                let args = req["params"].get("arguments").unwrap_or(&empty);
+                let args = req["params"].get("arguments").filter(|a| !a.is_null()).unwrap_or(&empty);
                 match validate(name, args).and_then(|_| backend.call_tool(name, args)) {
                     Ok(content) => {
                         json!({"jsonrpc": "2.0", "id": id, "result": {"content": content, "isError": false}})

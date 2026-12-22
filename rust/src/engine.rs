@@ -804,12 +804,17 @@ fn preview(
             unique.extend(repeats);
             let mut rows = unique;
             let mut left = share.saturating_sub(m.path.len() + 48);
+            // When every line is longer than the share, show part of the best one: a match always names its place.
+            let best = rows.first().map(|(i, l)| (*i, l.clone()));
             rows.retain(|(_, l)| {
                 let cost = l.len() - m.path.len() + 1;
                 if cost > left { return false; }
                 left -= cost;
                 true
             });
+            if rows.is_empty() {
+                rows.extend(best.map(|(i, l)| (i, clip(&l, m.path.len(), regex.as_ref(), left.min(600)))));
+            }
             rows.sort_by_key(|(i, _)| *i);
             m.lines = rows.into_iter().map(|(_, l)| l).collect();
         }
@@ -820,6 +825,38 @@ fn preview(
         true
     });
     true
+}
+
+/// Part of a grep line (`path:12:text`) too long for a preview: the text around its first match, about `room` bytes.
+fn clip(line: &str, path_len: usize, regex: Option<&regex::Regex>, room: usize) -> String {
+    let text_at = line[path_len + 1..].find(':').map_or(path_len, |n| path_len + n + 2);
+    let (place, text) = line.split_at(text_at);
+    let hit = regex.and_then(|re| re.find(text)).map_or(0, |m| m.start());
+    let note = format!("[part of a line of {} characters]", text.chars().count());
+    let width = room.saturating_sub(note.len() + 8).max(40);
+    let from = text.floor_char_boundary(hit.saturating_sub(width / 3));
+    let to = text.floor_char_boundary(from.saturating_add(width));
+    let (before, after) = (if from > 0 { "…" } else { "" }, if to < text.len() { "…" } else { "" });
+    format!("{place}{before}{}{after} {note}", &text[from..to])
+}
+
+#[test]
+fn a_preview_shows_part_of_a_line_that_is_too_long() {
+    let text = format!("| {}é NEEDLE é{} |", "a é ".repeat(3000), "b é ".repeat(3000));
+    let mut m = vec![(
+        GrepMatch {
+            path: "docs/v/t/1/x.md".into(),
+            lines: vec![format!("docs/v/t/1/x.md:7:{text}")],
+            match_count: 1,
+            md_sha256: String::new(), raw_sha256: String::new(), vendor: String::new(), tool: String::new(),
+            version: String::new(), is_latest: true, priority: 1.0, image_digest: String::new(),
+        },
+        vec![],
+    )];
+    assert!(preview(&mut m, 1800, &mut HashMap::new(), "NEEDLE", false));
+    let line = &m[0].0.lines[0];
+    assert!(line.starts_with("docs/v/t/1/x.md:7:…") && line.contains("NEEDLE"), "{line}");
+    assert!(line.contains(&format!("[part of a line of {} characters]", text.chars().count())) && line.len() < 700, "{line}");
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {

@@ -155,17 +155,29 @@ refuse_if_busy() {  # an upgrade (or settling one) needs nothing of this install
   # A program from the folder shows up by its command line, by the files it has mapped (the reader, libraries in
   # the venv), or, when started with a relative path, by its command line and working folder together.
   # Test grep's output, not its status: a process ending during the scan makes grep exit 2 even after a match.
-  busy=$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" /proc/[0-9]*/cmdline 2>/dev/null || true)  # -a: NUL-separated
-  [ -n "$busy" ] || busy=$(grep -lsF -e "$folder/venv/" -e "$folder/bin/" /proc/[0-9]*/maps 2>/dev/null || true)
+  # What started install.sh doesn't count: its command line may name docrag (ssh host "…/bin/docrag …; ./install.sh").
+  own=' ' pid=$$
+  while [ "${pid:-0}" -gt 1 ]; do
+    own+="$pid "
+    pid=$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null) || pid=0
+  done
+  procs=()
+  for proc in /proc/[0-9]*; do
+    case "$own" in *" ${proc#/proc/} "*) ;; *) procs+=("$proc") ;; esac
+  done
+  [ ${#procs[@]} -gt 0 ] || return 0
+  busy=$(grep -alsF -e "$folder/venv/" -e "$folder/bin/docrag" "${procs[@]/%//cmdline}" 2>/dev/null || true)  # -a: NUL-separated
+  [ -n "$busy" ] || busy=$(grep -lsF -e "$folder/venv/" -e "$folder/bin/" "${procs[@]/%//maps}" 2>/dev/null || true)
   if [ -z "$busy" ]; then
-    for proc in /proc/[0-9]*; do
-      mapfile -d '' words < "$proc/cmdline" 2>/dev/null || continue
+    for proc in "${procs[@]}"; do
+      { mapfile -d '' words < "$proc/cmdline"; } 2>/dev/null || continue
       case "${words[*]:-}" in *bin/docrag*|*venv/bin/*) ;; *) continue ;; esac
       case "$(readlink "$proc/cwd" 2>/dev/null)" in "$folder"|"$folder"/*) busy=$proc; break ;; esac
     done
   fi
   if [ -n "$busy" ]; then
-    fail "docrag from $folder is still running (a server started with start.sh, docrag ingest, docrag add or a 0.4 docrag-ingest). Stop it or let it finish, then run install.sh again."
+    busy=$(grep -oE '[0-9]+' <<< "$busy" | sort -nu | tr '\n' ' ')
+    fail "docrag from $folder is still running (process ${busy% }): a server started with start.sh, docrag ingest, docrag add, docrag mcp (an open Claude Code session starts one) or a 0.4 docrag-ingest. Stop it or let it finish, then run install.sh again."
   fi
 }
 # An upgrade that stopped part-way is settled once the record is known good (not damaged, not a copy), under the
@@ -340,6 +352,8 @@ esac
 # docmill draws PDF pages with docling-parse, which draws text in fonts a PDF doesn't embed with a host font. It
 # takes DOCLING_PARSE_FALLBACK_FONT, then fonts in its resources' fonts/fallback, then any .ttf, .otf or .ttc in the
 # host's font folders (its fixed DejaVu and Liberation paths are all under /usr/share/fonts).
+packages="sudo dnf install -y"
+if command -v apt-get >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; then packages="sudo apt-get install -y"; fi
 font=()  # a font for IT; like the firewall it doesn't fail --check, because docmill runs without one
 if [ "$reader_only" = 0 ]; then
   # DOCRAG_FONT_DIRS (for tests) replaces the system font folders: a list of plain paths, split on spaces
@@ -357,8 +371,7 @@ if [ "$reader_only" = 0 ]; then
     done
   fi
   if [ "$have_font" = 0 ]; then
-    if command -v apt-get >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; then font=("sudo apt-get install -y fonts-dejavu-core")
-    else font=("sudo dnf install -y dejavu-sans-fonts"); fi
+    case "$packages" in *apt-get*) font=("$packages fonts-dejavu-core") ;; *) font=("$packages dejavu-sans-fonts") ;; esac
     notes+=("No font is installed where docmill looks (docling-parse's font folders). PDFs that don't embed their fonts then lose that text from the page images docmill reads for the layout, so headings can come out as plain text. IT can install one: ${font[0]}")
   fi
 fi
@@ -369,7 +382,7 @@ if [ "$reader_only" = 0 ] && [ "$glibc_bundle" = 1 ]; then
 fi
 no_curl=0  # the models can't be downloaded: stop before anything changes, as for a folder that isn't writable
 if [ "$bundled_docmill" = 1 ] && ! models_ok "$folder/bin/docling-models"; then
-  command -v curl >/dev/null 2>&1 || { no_curl=1; need "curl, to download docmill's models." "sudo dnf install -y curl"; }
+  command -v curl >/dev/null 2>&1 || { no_curl=1; need "curl, to download docmill's models." "$packages curl"; }
   notes+=("Installing gets docmill's models (about 360 MB, 390 MB unpacked) from $models_url. Behind a proxy, set HTTPS_PROXY before running install.sh; offline, set DOCRAG_DOCLING_MODELS_URL to a file:// copy of that file.")
 fi
 # A 0.4 install's Python writer: install.sh made venv/ and bin/docrag-ingest, so it removes them (kept until the
@@ -382,7 +395,7 @@ if [ -n "$python_mode" ]; then
   [ "$old_wrapper" = 1 ] || [ ! -e "$folder/bin/docrag-ingest" ] || notes+=("$folder/bin/docrag-ingest was kept: install.sh did not write it. Remove it yourself if nothing uses it.")
 fi
 # docrag.toml keys of 0.4's writers that docrag now refuses: the lines install.sh wrote are removed on upgrade, and
-# the writer gets its docmill_binary. Any other line naming those keys is yours to remove; docrag names it.
+# the writer gets its docmill_binary. Any other line naming those keys is yours to remove: the upgrade stops and says so.
 # The search comment 0.4 wrote names its writer's index command; it now names docrag's, whatever search is set to.
 toml="$folder/docrag.toml"
 toml_edit=0
@@ -580,6 +593,11 @@ if [ "$env_edit" = 1 ]; then
   awk -v old="$old_env_line" -v new="$env_line" '$0 == old {print new; next} {print}' "$folder/env.sh" > "$up/env.sh"
   chmod --reference="$folder/env.sh" "$up/env.sh"
   mv -f "$up/env.sh" "$folder/env.sh"
+fi
+# This version must accept the configuration, or the server could not start: mcp reads it, then ends with its input.
+if ! out=$("$up/new/docrag" --config "$toml" mcp 2>&1 < /dev/null); then
+  echo "install.sh: docrag $version refuses $toml: ${out#docrag error: }" >&2
+  false
 fi
 # Switch over, then commit. A failure before "committed" exists restores the whole previous set.
 for name in $programs; do

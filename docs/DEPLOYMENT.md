@@ -119,7 +119,7 @@ At most, IT runs these, all in one request:
 
 | needed for | command |
 |---|---|
-| curl, to download docmill's models, if it is missing | `sudo dnf install -y curl` |
+| curl, to download docmill's models, if it is missing | `sudo dnf install -y curl` (Debian and Ubuntu: `sudo apt-get install -y curl`) |
 | a font for PDFs that do not embed theirs (see [docmill and its models](#docmill-and-its-models)), if missing on a writer | `sudo dnf install -y dejavu-sans-fonts` |
 | the folder, if you can't create it | `sudo install -d -o you -g yourgroup -m 0750 /data/docrag` |
 | starting at boot, with the default `--service user` | `sudo loginctl enable-linger you` |
@@ -128,7 +128,7 @@ At most, IT runs these, all in one request:
 
 After IT has run them, run the same `./install.sh` command again, with the same options. The first run that gets
 as far as installing the programs also creates the empty store in `/data/docrag/store` with `docrag init`, so you
-can start the service straight away with `systemctl --user start docrag` (or `sudo systemctl start docrag`), then
+can start the service straight away with `systemctl --user start docrag` (or `sudo systemctl start docrag.service`), then
 add documents with
 `(. /data/docrag/env.sh && docrag add handbook.pdf --vendor acme --tool widget --version 4)`.
 
@@ -172,7 +172,7 @@ add documents with
 - **Search** (glibc bundle): set `search = true`; each add then indexes its version folder, and `bin/docrag index`
   (from `/data/docrag`, after `. env.sh`) indexes documents already there. The first index build downloads the
   small search model from huggingface.co into `cache/`. The server reads `search` only when it starts, so restart
-  it afterwards (`systemctl --user restart docrag`, or `sudo systemctl restart docrag`); until then it answers
+  it afterwards (`systemctl --user restart docrag`, or `sudo systemctl restart docrag.service`); until then it answers
   searches with "Search is off on this server".
 - **Options:** `--reader-only` installs only the reader (no docmill, no uploads) for a store a writer keeps
   elsewhere: point the paths in `docrag.toml` at it before starting, and if it is on another mount, add a
@@ -190,7 +190,7 @@ programs and the models together:
 tar -xzf docrag-0.5.0-linux-x86_64-glibc.tar.gz && cd docrag-0.5.0-linux-x86_64-glibc
 sudo mkdir -p /opt/docrag/docling-models
 sudo install -m 0755 docrag docmill libonnxruntime.so.1 libpdfium.so /opt/docrag/
-sudo tar -xzf ../docrag-0.5.0-docling-models.tar.gz -C /opt/docrag/docling-models
+sudo tar -xzf ../docrag-0.5.0-docling-models.tar.gz -C /opt/docrag/docling-models --no-same-owner
 (cd /opt/docrag/docling-models && sha256sum --check --quiet "$OLDPWD/docling-models.sums")
 sudo cp -R docling-parse-resources /opt/docrag/docling-models/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
@@ -302,7 +302,7 @@ docrag serve --host 0.0.0.0 --port 8321
   proxy. The server allows 60 seconds for headers on each keep-alive request.
   Once a worker begins reading, five seconds without body data triggers HTTP 408.
   Eight slow clients can occupy all eight read slots for up to 15 seconds.
-  Read requests have a 15-second JSON body deadline including queue time.
+  Read requests have a 15-second JSON body deadline from the time they get a worker; up to 256 wait for one.
   Upload body deadlines start when a conversion slot becomes available, allowing
   15 seconds for JSON. Streaming gets 60 seconds plus one second per MiB of
   Content-Length, rounded up (1,084 seconds at the default limit). Chunked uploads
