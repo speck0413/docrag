@@ -82,6 +82,15 @@ def main() -> int:
         if name.lower().endswith(CONVERTED):
             groups.setdefault((m["category"], m["vendor"], m["tool"], m["version"], m["is_latest"] == "true"),
                               []).append((name, root / "raw" / m["raw_path"].split("/", 1)[1], m["md_path"]))
+    # A missing docmill or missing models makes docrag refuse every document, which must not empty the store.
+    with tempfile.TemporaryDirectory(prefix="bench-reconvert-") as tmp:
+        stores = [arg for d in ("md", "raw", "archive") for arg in (f"--{d}", f"{tmp}/{d}")]
+        for d in ("md", "raw", "archive"):
+            Path(tmp, d).mkdir()
+        r = subprocess.run([str(docrag), "add", str(REPO / "tests" / "fixtures" / "stations.pdf"), *stores, "--vendor", "v",
+                            "--tool", "t", "--version", "1", "--no-index"], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"docrag can't convert a test PDF, so nothing was changed. Check docmill and its models.\n{r.stderr.strip()}")
     jobs = []
     for key in sorted(groups):
         files = sorted(groups[key])
@@ -104,13 +113,13 @@ def main() -> int:
                    "--vendor", vendor, "--tool", tool, "--version", version,
                    "--no-index"] + ([] if latest else ["--not-latest"])
             t = time.time()
-            refused: list[str] = []
+            refused: dict[str, str] = {}  # name -> why
             while True:  # the writer stops at the first file it can't convert: drop that file and go on
                 r = subprocess.run(cmd, env=env, capture_output=True, text=True)
                 bad = re.search(r"Could not finish (.+?)\. ", r.stderr)
                 if r.returncode == 0 or not bad or not (folder / bad[1]).is_file():
                     break
-                refused.append(bad[1])
+                refused[bad[1]] = r.stderr.strip()[-1000:]
                 (folder / bad[1]).unlink()
         try:
             results = json.loads(r.stdout)["results"]

@@ -4,15 +4,17 @@
 //! 8b  Microsoft Graph pull: delegated device-code sign-in (Sites.Selected), version-history backfill, and a
 //!     delta token so later runs only see what changed. Subfolders are kept as subfolders of the version folder.
 //!
-//! Graph is asked once per page and once per file; a failed request is reported for that file (or fails the run
-//! for the share itself) and the delta checkpoint is kept, so the next run retries everything after it.
+//! A failed request is reported for that file (or fails the run for the share itself) and the delta checkpoint is
+//! kept, so the next run goes over everything after it again. A revision the store already holds is not downloaded
+//! again ([`stored`]).
 
 use crate::writer::fs::Shown;
-use super::graph::{graph_base, graph_download, graph_json, lone_surrogate};
+use super::graph::{graph_base, graph_download, lone_surrogate, Session};
 use crate::writer::unpack::py_ascii_chars;
 use super::{fold, locked, py_dumps, quote, IngestError, IngestFile, SyncOpts};
 use crate::writer::publish::{SyncBatch, BATCH_CHANGED};
 use crate::store::{self, Meta};
+use base64::Engine as _;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -97,6 +99,11 @@ pub fn version_label(name: &str, mtime: f64) -> String {
 }
 
 fn file_hash(path: &Path) -> Result<String, String> {
+    hash_file(path, |_| ())
+}
+
+/// The file's SHA-256; `also` sees the same bytes.
+fn hash_file(path: &Path, mut also: impl FnMut(&[u8])) -> Result<String, String> {
     let mut f = fs::File::open(path).map_err(|e| format!("Cannot read {}. {e}", path.shown()))?;
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = vec![0u8; 1 << 20];
@@ -106,6 +113,7 @@ fn file_hash(path: &Path) -> Result<String, String> {
             break;
         }
         ctx.update(&buf[..n]);
+        also(&buf[..n]);
     }
     Ok(store::hex_digest(ctx.finish()))
 }
@@ -340,7 +348,7 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
             continue;
         }
         let rel = match rel.and_then(|r| store::clean_rel_name(&r)) {
-            Ok(rel) => rel,
+            Ok(rel) => store::nfc(&rel).into_owned(),
             Err(e) => {
                 push(&mut out, "errors", json!(e));
                 continue;
@@ -360,8 +368,8 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
     let batch = super::batch(o)?;
     let rows = locked(o, || super::tool_rows(&o.md, &o.category, &o.vendor, &o.tool))?;
     let known: HashMap<(String, String), &Meta> =
-        rows.iter().filter(|m| m.is_latest).map(|m| ((store::doc_key(m), m.source_url.clone()), m)).collect();
-    let versions: HashSet<(String, String)> = rows.iter().map(|m| (store::doc_key(m), m.version.clone())).collect();
+        rows.iter().filter(|m| m.is_latest).map(|m| ((store::logical_key(m), m.source_url.clone()), m)).collect();
+    let versions: HashSet<(String, String)> = rows.iter().map(|m| (store::logical_key(m), m.version.clone())).collect();
     let live: Vec<&String> = order.iter().filter(|r| paths[*r].is_some()).collect();
     let names = super::markdown_names(live.iter().map(|s| s.as_str()), &rows, "")?;
     let mut touched = Vec::new();
@@ -382,7 +390,9 @@ fn onedrive_once(sync_dir: &Path, o: &SyncOpts, debounce_minutes: f64, source_ur
                 let url = if source_url_base.is_empty() {
                     file_uri(&resolve(p))
                 } else {
-                    format!("{}/{}", source_url_base.trim_end_matches('/'), quote(rel, "/"))
+                    // The file's address has its name as it is on the disk, not the stored NFC form.
+                    let given = p.strip_prefix(sync_dir).map_or_else(|_| rel.clone(), |r| r.to_string_lossy().replace('\\', "/"));
+                    format!("{}/{}", source_url_base.trim_end_matches('/'), quote(&given, "/"))
                 };
                 let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
                 let current = known.get(&(key.clone(), url.clone())).copied();
@@ -457,6 +467,123 @@ struct Item {
     id: String,
     rel: String,
     source: String,
+    /// The hash Graph gives of the item's current content.
+    hash: Option<Hash>,
+    /// The store reserved this item's document before this run, so its rows are this item's revisions.
+    known: bool,
+}
+
+/// A content hash as Graph gives it: SHA-256 (uppercase hex) or, for SharePoint and OneDrive for Business,
+/// QuickXorHash (base64).
+enum Hash {
+    Sha256(String),
+    QuickXor(String),
+}
+
+impl Hash {
+    fn of(item: &Value) -> Option<Hash> {
+        let hash = |key: &str| item["file"]["hashes"][key].as_str().filter(|s| !s.is_empty());
+        hash("sha256Hash").map(|h| Hash::Sha256(h.to_lowercase())).or_else(|| hash("quickXorHash").map(|h| Hash::QuickXor(h.into())))
+    }
+}
+
+/// Microsoft's QuickXorHash: a 160-bit circular XOR, each byte 11 bits on from the one before, then the length in the
+/// last 64 bits.
+#[derive(Default)]
+struct QuickXor {
+    bits: [u8; 20],
+    len: u64,
+}
+
+impl QuickXor {
+    fn update(&mut self, data: &[u8]) {
+        for &b in data {
+            let shift = (self.len % 160 * 11 % 160) as usize;
+            let spread = (b as u16) << (shift % 8);
+            self.bits[shift / 8] ^= spread as u8;
+            self.bits[(shift / 8 + 1) % 20] ^= (spread >> 8) as u8;
+            self.len += 1;
+        }
+    }
+
+    fn finish(mut self) -> String {
+        for (b, n) in self.bits[12..].iter_mut().zip(self.len.to_le_bytes()) {
+            *b ^= n;
+        }
+        base64::engine::general_purpose::STANDARD.encode(self.bits)
+    }
+}
+
+/// One revision Graph lists for an item. `id` is None when Graph lists none (or `--no-backfill`): the current content.
+#[derive(Clone, PartialEq)]
+struct Revision {
+    id: Option<String>,
+    size: Option<u64>,
+    modified: Option<String>,
+}
+
+impl Revision {
+    const CURRENT: Revision = Revision { id: None, size: None, modified: None };
+
+    fn of(v: &Value) -> Revision {
+        Revision {
+            id: v["id"].as_str().filter(|s| !s.is_empty()).map(String::from),
+            size: v["size"].as_u64(),
+            modified: v["lastModifiedDateTime"].as_str().map(String::from),
+        }
+    }
+}
+
+/// The revisions of the item at `address`, oldest first, the last one current; `newest_only` asks for that one alone.
+fn revisions(session: &Session, address: &str, newest_only: bool) -> Result<Vec<Revision>, String> {
+    let mut all = Vec::new();
+    let mut next = Some(format!("{address}/versions"));
+    while let Some(page_url) = next {
+        let page = session.json(&page_url)?;
+        all.extend(page["value"].as_array().into_iter().flatten().map(Revision::of));
+        next = page["@odata.nextLink"].as_str().filter(|s| !s.is_empty()).map(String::from);
+        if newest_only && !all.is_empty() {
+            all.truncate(1);
+            break;
+        }
+    }
+    if all.is_empty() {
+        all.push(Revision::CURRENT);
+    }
+    all.reverse(); // Graph lists newest first
+    Ok(all)
+}
+
+/// The stored row that already holds this revision, so it needs no download: a row of the document the store had
+/// reserved for this drive and item ID, whose original is on disk unchanged and whose Markdown is complete. Which
+/// content it is must be certain, or a changed original would stay hidden:
+/// - an older revision is known by its version ID and size (Graph never changes one);
+/// - the current content by the hash Graph gives of it (it can change under the same version ID while someone is
+///   editing). Without a hash it is always downloaded.
+fn stored<'r>(o: &SyncOpts, rows: &[&'r Meta], it: &Item, revision: &Revision, current: bool) -> Option<&'r Meta> {
+    if !it.known || (current && it.hash.is_none()) {
+        return None;
+    }
+    let row = rows.iter().find(|m| match &revision.id {
+        Some(id) => m.source_version == *id && m.version.eq_ignore_ascii_case(&store::norm_ver(id)),
+        None => m.is_latest,
+    })?;
+    if current && !row.is_latest {
+        return None; // publishing it again makes it the latest
+    }
+    let original = o.raw.join(row.raw_path.get(4..)?);
+    let size = fs::metadata(&original).ok().filter(|m| m.is_file())?.len();
+    if !current && revision.size != Some(size) {
+        return None;
+    }
+    let mut quick = QuickXor::default();
+    let sha = hash_file(&original, |data| if current { quick.update(data) }).ok()?;
+    let same = match it.hash.as_ref().filter(|_| current) {
+        None => true,
+        Some(Hash::Sha256(h)) => *h == sha,
+        Some(Hash::QuickXor(h)) => *h == quick.finish(),
+    };
+    (same && sha == row.raw_sha256 && readable_markdown(&o.md.join(&row.md_path), row)).then_some(*row)
 }
 
 fn has(v: &Value, key: &str) -> bool {
@@ -468,7 +595,7 @@ fn id_of(v: &Value) -> Option<String> {
 }
 
 /// Resolve drive-relative Graph paths, including pathless delta references.
-fn item_path(item: &Value, drive: &str, token: &str, parents: &mut HashMap<String, Option<String>>) -> Result<String, String> {
+fn item_path(item: &Value, drive: &str, session: &Session, parents: &mut HashMap<String, Option<String>>) -> Result<String, String> {
     if has(item, "root") {
         return Ok(String::new());
     }
@@ -495,11 +622,11 @@ fn item_path(item: &Value, drive: &str, token: &str, parents: &mut HashMap<Strin
             };
             if !parents.contains_key(parent_id) {
                 parents.insert(parent_id.to_string(), None);
-                let folder = graph_json(&format!("{}/drives/{drive}/items/{}", graph_base(), quote(parent_id, "")), token)?;
+                let folder = session.json(&format!("{}/drives/{drive}/items/{}", graph_base(), quote(parent_id, "")))?;
                 if !folder.is_object() || folder["id"].as_str().unwrap_or(parent_id) != parent_id {
                     return Err("Unexpected parent identity.".into());
                 }
-                let path = item_path(&folder, drive, token, parents)?;
+                let path = item_path(&folder, drive, session, parents)?;
                 parents.insert(parent_id.to_string(), Some(path));
             }
             parents[parent_id].clone().unwrap_or_default()
@@ -511,17 +638,30 @@ fn item_path(item: &Value, drive: &str, token: &str, parents: &mut HashMap<Strin
 
 /// 8b. Pull a SharePoint file or folder; on a folder, later runs only see changes (delta token).
 /// The caller has run [`super::prepare`] (before signing in, which keeps its token in md/).
-pub fn pull_from_sharepoint(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_path: Option<&Path>) -> Result<Value, String> {
+pub fn pull_from_sharepoint(url: &str, session: &Session, o: &SyncOpts, backfill: bool, state_path: Option<&Path>) -> Result<Value, String> {
     let state_file = state_path.map(Path::to_path_buf).unwrap_or_else(|| o.md.join(".sharepoint_delta.json"));
     let _lock = super::lock(&state_file.with_extension("lock"))?;
-    super::retry_sync(|| pull(url, token, o, backfill, &state_file))
+    super::retry_sync(|| pull(url, session, o, backfill, &state_file))
 }
 
-fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path) -> Result<Value, String> {
+/// Whether two addresses are on the same server.
+fn same_server(a: &str, b: &str) -> bool {
+    match (url::Url::parse(a), url::Url::parse(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
+fn save_state(o: &SyncOpts, state_file: &Path, state: &Map<String, Value>) -> Result<(), String> {
+    let text = py_dumps(&Value::Object(state.clone()), Some(2), false);
+    locked(o, || super::atomic_write(state_file, text.as_bytes()))
+}
+
+fn pull(url: &str, session: &Session, o: &SyncOpts, backfill: bool, state_file: &Path) -> Result<Value, String> {
     let graph = graph_base();
     let md = plain(fs::canonicalize(&o.md).map_err(|e| format!("Cannot open {}. {e}", o.md.shown()))?);
     let scope = py_dumps(&json!([url, md.to_string_lossy(), o.category, o.vendor, o.tool, backfill]), None, false);
-    let root = graph_json(&format!("{graph}/shares/{}/driveItem", super::graph::share_id(url)), token)?;
+    let root = session.json(&format!("{graph}/shares/{}/driveItem", super::graph::share_id(url)))?;
     let drive = root["parentReference"]["driveId"]
         .as_str()
         .ok_or("Microsoft Graph returned no drive for the shared item. Check the SharePoint address and retry.")?
@@ -542,12 +682,25 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
         let mut latest: Vec<Value> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
         let root_id = root["id"].as_str().ok_or("Microsoft Graph returned no ID for the shared folder. Retry the sync.")?;
-        let mut next = Some(match state.get(&scope).and_then(Value::as_str) {
-            Some(link) => link.to_string(),
-            None => format!("{graph}/drives/{drive}/items/{root_id}/delta"),
-        });
+        let start = format!("{graph}/drives/{drive}/items/{root_id}/delta");
+        let mut next = Some(state.get(&scope).and_then(Value::as_str).map_or_else(|| start.clone(), String::from));
+        let mut restarts = 0;
         while let Some(page_url) = next {
-            let page = graph_json(&page_url, token)?;
+            let page = match session.json(&page_url) {
+                // The delta link expired: list everything again, from where Graph says or else from the start. The
+                // token goes to Graph's own server only.
+                Err(e) if e.code == Some(410) && restarts < 2 => {
+                    restarts += 1;
+                    if state.remove(&scope).is_some() {
+                        save_state(o, state_file, &state)?;
+                    }
+                    (latest, at, items) = Default::default();
+                    let given = e.location.filter(|to| restarts == 1 && same_server(to, &graph));
+                    next = Some(given.unwrap_or_else(|| start.clone()));
+                    continue;
+                }
+                page => page?,
+            };
             for item in page["value"].as_array().into_iter().flatten() {
                 // A later page can rename or delete an item seen earlier.
                 if let Some(id) = id_of(item) {
@@ -587,12 +740,12 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
             if folder {
                 let root_id = id_of(&root).ok_or("Missing item ID.")?;
                 if !parents.contains_key(&root_id) {
-                    let path = item_path(&root, &drive, token, &mut parents)?;
+                    let path = item_path(&root, &drive, session, &mut parents)?;
                     parents.insert(root_id.clone(), Some(path));
                 }
                 let prefix = parents[&root_id].clone().unwrap_or_default();
                 let prefix = if prefix.is_empty() { prefix } else { prefix + "/" };
-                let path = item_path(&it, &drive, token, &mut parents)?;
+                let path = item_path(&it, &drive, session, &mut parents)?;
                 rel = path.strip_prefix(&prefix).ok_or("Parent outside the selected folder.")?.to_string();
             }
             if rel.chars().any(|c| lone_surrogate(c).is_some()) {
@@ -600,9 +753,9 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                 let chars: Vec<u32> = rel.chars().map(|c| lone_surrogate(c).unwrap_or(c as u32)).collect();
                 return Err(format!("The name {} is not valid UTF-8. Rename it and retry.", py_ascii_chars(&chars)));
             }
-            let rel = store::clean_rel_name(&rel)?;
+            let rel = store::nfc(&store::clean_rel_name(&rel)?).into_owned();
             let source = it["webUrl"].as_str().filter(|s| !s.is_empty()).unwrap_or(url).to_string();
-            Ok(Item { id, rel, source })
+            Ok(Item { id, rel, source, hash: Hash::of(&it), known: false })
         })();
         match attempt {
             Ok(item) => resolved.push(item),
@@ -620,7 +773,11 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
         push(&mut out, "errors", json!(e));
     }
     let originals: HashMap<(String, String), String> =
-        rows.iter().map(|m| ((store::doc_key(m), m.version.to_lowercase()), super::source_name(m))).collect();
+        rows.iter().map(|m| ((store::logical_key(m), m.version.to_lowercase()), super::source_name(m))).collect();
+    let mut by_key: HashMap<String, Vec<&Meta>> = HashMap::new();
+    for m in &rows {
+        by_key.entry(store::logical_key(m)).or_default().push(m);
+    }
     let mut histories: Option<HashMap<String, History>> = None;
     let mut staged: HashMap<(String, String), Value> = HashMap::new();
     let mut touched = Vec::new();
@@ -632,35 +789,38 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
         for it in &items {
             let rel = &it.rel;
             let key = format!("{}\t{}\t{}\t{}", o.category, o.vendor, o.tool, fold(&names[rel]));
-            let listing = (|| -> Result<Vec<Option<String>>, String> {
-                if !backfill {
-                    return Ok(vec![None]);
-                }
-                let mut vers = Vec::new();
-                let mut next = Some(format!("{graph}/drives/{drive}/items/{}/versions", it.id));
-                while let Some(page_url) = next {
-                    let page = graph_json(&page_url, token)?;
-                    vers.extend(page["value"].as_array().into_iter().flatten().map(|v| v["id"].as_str().filter(|s| !s.is_empty()).map(String::from)));
-                    next = page["@odata.nextLink"].as_str().filter(|s| !s.is_empty()).map(String::from);
-                }
-                if vers.is_empty() {
-                    vers.push(None);
-                }
-                vers.reverse(); // Graph lists newest first
-                Ok(vers)
-            })();
-            let vers = match listing {
+            let address = format!("{graph}/drives/{drive}/items/{}", it.id);
+            let listing = if backfill { revisions(session, &address, false) } else { Ok(vec![Revision::CURRENT]) };
+            let mut vers = match listing {
                 Ok(vers) => vers,
                 Err(e) => {
                     push(&mut out, "errors", json!(format!("{rel}: Cannot list versions. Check Graph access and retry. {e}")));
                     continue;
                 }
             };
-            let last = vers.len() - 1;
-            for (i, vid) in vers.iter().enumerate() {
+            let (mut i, mut changes) = (0, 0);
+            while i < vers.len() {
+                if crate::writer::stop::stopping() {
+                    return Err(super::INTERRUPTED.into());
+                }
+                let last = i + 1 == vers.len();
+                let revision = vers[i].clone();
+                let vid = &revision.id;
+                let have = by_key.get(&key).and_then(|rows| stored(o, rows, it, &revision, last));
+                if let Some(row) = have {
+                    // The same revision seen twice is compared below, by its content.
+                    if let std::collections::hash_map::Entry::Vacant(slot) = staged.entry((key.clone(), row.version.to_lowercase())) {
+                        slot.insert(json!(row.raw_sha256));
+                        out["already_ingested"] = json!(out["already_ingested"].as_u64().unwrap_or(0) + 1);
+                        touched.push(json!({"path": row.md_path}));
+                        i += 1;
+                        continue;
+                    }
+                }
+                // Graph serves the current content at the item only, not under its version ID.
                 let content = match vid {
-                    Some(v) => format!("{graph}/drives/{drive}/items/{}/versions/{v}/content", it.id),
-                    None => format!("{graph}/drives/{drive}/items/{}/content", it.id),
+                    Some(v) if !last => format!("{address}/versions/{v}/content"),
+                    _ => format!("{address}/content"),
                 };
                 let mut label = vid.clone().unwrap_or_else(|| "current".into());
                 let file_name = rel.rsplit('/').next().unwrap_or(rel);
@@ -668,7 +828,27 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                 let mut digest = String::new();
                 let attempt = (|| -> Result<Value, IngestError> {
                     let failed = IngestError::Failed;
-                    graph_download(&content, token, &src).map_err(failed)?;
+                    graph_download(&content, session, &src).map_err(failed)?;
+                    if last && vid.is_some() {
+                        // The item address names no version. The bytes are this revision's only if it is still the
+                        // newest, unchanged, after the download: else go on with what Graph lists now.
+                        if revisions(session, &address, true).map_err(failed)?.last() != Some(&revision) {
+                            changes += 1;
+                            if changes > 3 {
+                                return Err(failed("The document keeps changing in SharePoint. Retry the sync later.".into()));
+                            }
+                            let now = revisions(session, &address, false).map_err(failed)?;
+                            // Go on at this revision, or at the first one not seen when it is gone.
+                            let from = now.iter().position(|v| v.id == *vid).unwrap_or(0);
+                            let seen: Vec<Option<String>> = vers[..i].iter().map(|v| v.id.clone()).collect();
+                            vers.truncate(i);
+                            vers.extend(now.into_iter().skip(from).filter(|v| !seen.contains(&v.id)));
+                            if vers.len() == i {
+                                return Err(failed("The newest version was removed in SharePoint during the sync. Retry the sync.".into()));
+                            }
+                            return Ok(json!("changed"));
+                        }
+                    }
                     if vid.is_none() {
                         // No Graph revision (including --no-backfill). Reuse the current
                         // label for retries, even for versions created by older writers.
@@ -676,7 +856,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                         let all = histories.get_or_insert_with(|| {
                             let mut h: HashMap<String, History> = HashMap::new();
                             for m in &rows {
-                                let entry = h.entry(store::doc_key(m)).or_default();
+                                let entry = h.entry(store::logical_key(m)).or_default();
                                 let sha = m.is_latest.then(|| m.raw_sha256.clone());
                                 match entry.iter_mut().find(|(v, _)| v == &m.version) {
                                     Some(slot) => slot.1 = sha,
@@ -710,7 +890,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                     }
                     let original = originals.get(&slot).cloned().unwrap_or_else(|| rel.clone());
                     let file = IngestFile {
-                        is_latest: i == last,
+                        is_latest: last,
                         markdown_name: &names[rel],
                         source_url: &it.source,
                         source_version: &label,
@@ -722,6 +902,10 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
                     Ok(res)
                 })();
                 let _ = fs::remove_file(&src);
+                if matches!(&attempt, Ok(Value::String(_))) {
+                    continue; // `vers` was listed again
+                }
+                i += 1;
                 match attempt {
                     Ok(Value::Null) => out["already_ingested"] = json!(out["already_ingested"].as_u64().unwrap_or(0) + 1),
                     Ok(res) => {
@@ -761,8 +945,7 @@ fn pull(url: &str, token: &str, o: &SyncOpts, backfill: bool, state_file: &Path)
     if let Some(next) = next_token {
         if empty("conflicts") && empty("errors") && empty("warnings") {
             state.insert(scope, json!(next));
-            let text = py_dumps(&Value::Object(state), Some(2), false);
-            locked(o, || super::atomic_write(state_file, text.as_bytes()))?;
+            save_state(o, state_file, &state)?;
         }
     }
     Ok(out)
@@ -799,7 +982,7 @@ fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<S
         let mut sources: HashMap<String, HashSet<String>> = HashMap::new();
         let mut source_keys: HashMap<String, HashSet<String>> = HashMap::new();
         for row in &rows {
-            let key = store::doc_key(row);
+            let key = store::logical_key(row);
             sources.entry(key.clone()).or_default().insert(row.source_url.clone());
             source_keys.entry(fold(&super::source_name(row))).or_default().insert(key);
         }
@@ -809,16 +992,21 @@ fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<S
             .map(|(k, pair)| (format!("{prefix}{}", fold(&k[prefix.len()..])), pair.clone()))
             .collect();
         let mut groups: Vec<(String, Vec<Item>)> = Vec::new();
+        let mut group_at: HashMap<String, usize> = HashMap::new();
         for item in items {
             let key = format!("{prefix}{}", names[&item.rel]);
-            match groups.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, group)) => group.push(item),
-                None => groups.push((key, vec![item])),
+            match group_at.get(&key) {
+                Some(&at) => groups[at].1.push(item),
+                None => {
+                    group_at.insert(key.clone(), groups.len());
+                    groups.push((key, vec![item]));
+                }
             }
         }
+        let mut owner_at: HashMap<String, usize> = owners.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
         let mut accepted = Vec::new();
         let mut changed = false;
-        for (key, group) in groups {
+        for (key, mut group) in groups {
             let item = &group[0];
             let identity = (drive.to_string(), item.id.clone());
             let previous = by_id.get(&item.id).cloned().unwrap_or_default();
@@ -838,13 +1026,17 @@ fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<S
             }
             if let Some(first) = previous.iter().next() {
                 names.insert(item.rel.clone(), first[prefix.len()..].to_string());
+                group.iter_mut().for_each(|it| it.known = true);
             } else {
                 if let Some(b) = batch.as_deref_mut() {
                     b.reserve(&key, drive, &item.id);
                 }
-                match owners.iter_mut().find(|(k, _)| *k == key) {
-                    Some(entry) => entry.1 = identity,
-                    None => owners.push((key, identity)),
+                match owner_at.get(&key) {
+                    Some(&at) => owners[at].1 = identity,
+                    None => {
+                        owner_at.insert(key.clone(), owners.len());
+                        owners.push((key, identity));
+                    }
                 }
                 changed = true;
             }
@@ -861,6 +1053,51 @@ fn reserve_items(o: &SyncOpts, items: Vec<Item>, drive: &str, errors: &mut Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_xor_hash_matches_microsofts() {
+        let hash = |data: &[u8]| {
+            let mut h = QuickXor::default();
+            data.chunks(7).for_each(|c| h.update(c));
+            h.finish()
+        };
+        assert_eq!(hash(b""), "AAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        assert_eq!(hash(b"J"), "SgAAAAAAAAAAAAAAAQAAAAAAAAA=");
+        // The definition over more than one turn of the ring: byte i at bit 11 * i mod 160.
+        let data: Vec<u8> = (0..500u32).map(|i| (i * 37 % 251) as u8).collect();
+        let mut bits = [false; 160];
+        for (i, b) in data.iter().enumerate() {
+            for k in 0..8 {
+                bits[(11 * i + k) % 160] ^= b >> k & 1 == 1;
+            }
+        }
+        for k in 0..64 {
+            bits[96 + k] ^= data.len() >> k & 1 == 1;
+        }
+        let bytes: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().map(|(k, on)| (*on as u8) << k).sum()).collect();
+        assert_eq!(hash(&data), base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+
+    #[test]
+    fn a_large_library_is_reserved_in_linear_time() {
+        // Each item was looked for among all before it, twice, under the writer lock: a minute for these.
+        let tmp = tempfile::tempdir().unwrap();
+        let o = SyncOpts::for_test(tmp.path());
+        super::super::prepare(&o).unwrap();
+        let items = || -> Vec<Item> {
+            (0..100_000)
+                .map(|i| Item { id: format!("id{i}"), rel: format!("file{i:06}.md"), source: String::new(), hash: None, known: false })
+                .collect()
+        };
+        let start = std::time::Instant::now();
+        let mut errors = Vec::new();
+        let (accepted, names, _) = reserve_items(&o, items(), "d", &mut errors, None).unwrap();
+        assert!(errors.is_empty() && accepted.len() == 100_000 && names.len() == 100_000);
+        assert!(!accepted[0].known && accepted[99_999].rel == "file099999.md");
+        assert!(start.elapsed().as_secs() < 25, "{:?}", start.elapsed());
+        // The next run knows them as this drive's items.
+        assert!(reserve_items(&o, items(), "d", &mut errors, None).unwrap().0.iter().all(|it| it.known));
+    }
 
     #[test]
     fn version_labels() {

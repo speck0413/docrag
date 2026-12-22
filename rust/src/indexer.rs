@@ -245,11 +245,25 @@ fn build(root: &Path, rows: &[store::Meta], embedder: &mut search::Embedder, out
     Ok(digests)
 }
 
+/// Why a folder was not indexed.
+enum Stop {
+    /// A fault of this folder: the other folders can still be indexed.
+    Folder(String),
+    /// Every folder would fail alike: no search model, a store waiting for recovery or held by another writer.
+    Store(String),
+}
+
+impl From<String> for Stop {
+    fn from(e: String) -> Self {
+        Stop::Folder(e)
+    }
+}
+
 /// 0.4's search.py `index_folder`: (re)build `folder`'s index if it is missing, stale or built by 0.4, and publish
 /// it under the store lock, `meta.json` last. The caller holds the folder's index lock. Returns whether it was
 /// rebuilt.
-fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedder>) -> Result<bool, String> {
-    interrupted(root)?;
+fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedder>) -> Result<bool, Stop> {
+    interrupted(root).map_err(Stop::Store)?;
     let (manifest, rows) = rows(root, folder)?;
     let dir = store::safe_join(root, folder)?;
     if fresh(&dir.join(search::INDEX_DIR), &rows, &snapshot(root, &rows)?) {
@@ -257,7 +271,7 @@ fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedde
     }
     let embedder = match embedder {
         Some(e) => e,
-        None => embedder.insert(search::Embedder::load()?),
+        None => embedder.insert(search::Embedder::load().map_err(Stop::Store)?),
     };
     let tmp = tempfile::Builder::new()
         .prefix(".index-")
@@ -278,12 +292,12 @@ fn index_folder(root: &Path, folder: &str, embedder: &mut Option<search::Embedde
         meta.insert("legacy_digests".into(), Value::Object(legacy));
     }
     meta.insert("indexer".into(), json!(BUILDER));
-    let _store = lock(&root.join(".ingest.lock"))?;
+    let _store = lock(&root.join(".ingest.lock")).map_err(Stop::Store)?;
     let changed = || "Documents changed during indexing. Retry the index command.".to_string();
     interrupted(root).map_err(|_| changed())?;
     let same_manifest = rows_of(root, folder).is_some_and(|now| now == manifest);
     if !same_manifest || snapshot(root, &rows).ok().as_ref() != Some(&digests) {
-        return Err(changed());
+        return Err(changed().into());
     }
     let dest = index_dir(&dir)?;
     publish(&dest, ".publishing", Data::Bytes(b""))?;
@@ -325,7 +339,9 @@ fn os_error_text(e: &walkdir::Error) -> String {
 }
 
 /// Refresh the named version folders' indexes (every one when `only` is empty); returns the rebuilt folders and
-/// the number found fresh. The writer calls this after an add (0.4's search.py `refresh_folder`).
+/// the number found fresh. The writer calls this after an add (0.4's search.py `refresh_folder`). A folder that
+/// fails (a damaged document, say) does not keep the others from their index: the error, given after them all, names
+/// each failed folder. (0.4 stopped at the first, which left the rest of the store without search.)
 pub fn refresh(md_root: &Path, only: &[String]) -> Result<(Vec<String>, usize), String> {
     let root = md_root
         .canonicalize()
@@ -337,21 +353,33 @@ pub fn refresh(md_root: &Path, only: &[String]) -> Result<(Vec<String>, usize), 
     }
     let list = if only.is_empty() { folders(&root) } else { only.to_vec() };
     let mut embedder = None;
-    let (mut rebuilt, mut fresh) = (Vec::new(), 0);
-    for folder in &list {
+    let (mut rebuilt, mut fresh, mut failed) = (Vec::new(), 0, Vec::new());
+    let mut one = |folder: &str| -> Result<bool, Stop> {
         let missing = || format!("No manifest.tsv in {folder}. Check the folder and retry.");
         let dir = store::safe_join(&root, folder).map_err(|_| missing())?;
         if folder.split('/').count() != 4 || !dir.join("manifest.tsv").is_file() {
-            return Err(missing());
+            return Err(missing().into());
         }
         let _folder = lock(&dir.join(".docrag-index.lock"))?;
-        if index_folder(&root, folder, &mut embedder)? {
-            rebuilt.push(folder.clone());
-        } else {
-            fresh += 1;
+        index_folder(&root, folder, &mut embedder)
+    };
+    for folder in &list {
+        match one(folder) {
+            Ok(true) => rebuilt.push(folder.clone()),
+            Ok(false) => fresh += 1,
+            Err(Stop::Folder(e)) => failed.push((folder, e)),
+            Err(Stop::Store(e)) => return Err(e),
         }
     }
-    Ok((rebuilt, fresh))
+    match &failed[..] {
+        [] => Ok((rebuilt, fresh)),
+        [(_, only)] if list.len() == 1 => Err(only.clone()),
+        _ => {
+            let each: Vec<String> = failed.iter().map(|(folder, e)| format!("{folder}: {e}")).collect();
+            Err(format!("Could not index {} of {} folders; the others are up to date. Fix these and run docrag index \
+                         again. {}", failed.len(), list.len(), each.join(" | ")))
+        }
+    }
 }
 
 #[cfg(test)]

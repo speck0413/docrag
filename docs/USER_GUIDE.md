@@ -166,8 +166,14 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
     Directory entries and skipped members count. Split large inputs or configure both client and server.
   - Folder and archive adds publish every 500 files. Ctrl-C and SIGTERM stop conversion
     and publish the completed files in the current group.
-  - After a batch failure, stderr names the failing input and counts newly published files.
+  - One bad file doesn't stop the others in `docrag add`, uploaded archives and packed folders: a file that can't be
+    converted, has an invalid or too long name, or exists with different content is left out and the rest are added.
+    Stderr names every file left out, with the reason, and counts newly published files. The exit code is 3 when
+    each of them exists with different content, else 1.
+    Problems every file would meet stop the add at once: docmill or its models missing, a full disk or a store that
+    can't be read or written. So do GitHub imports, and separate files sent to a server one by one, at their first failure.
     Fix the cause and rerun the same command. Intact files are skipped unless you requested `--reconvert`.
+  - Lock files Office keeps beside open documents (`~$report.docx`) are skipped in folders and archives.
 - **Archive integrity.** Before publishing any member, the writer checks ZIP CRCs, gzip trailers,
   zstd frame completion and available checksums, and both TAR end blocks. A zstd frame without
   a checksum cannot detect every content change. Enable checksums when creating archives.
@@ -189,8 +195,11 @@ docrag ingest specs.tar.zst --vendor acme --tool widget --version 2.0     # .zip
   `docrag add /backup/guide.pdf --name manuals/guide.pdf --vendor acme --tool widget --version 1`.
   Preserve the category and caption options. Unchanged originals need no `--replace`.
 - **Changed file under the same version:** exit code 3. `--replace` swaps it, and the old original is kept in `archive/`.
+  The version keeps its place: replacing an older version doesn't make it the latest. `--replace --not-latest` takes the flag away.
   For archives and packed folder uploads, confirming a replacement covers every conflict in that archive.
   To replace only selected members, ingest those files separately.
+- **Accented names:** `é` can be stored as one character or as `e` and an accent (files from macOS). Both are the same
+  document, stored under the first form.
 - **New version:** becomes the latest for that document. `--not-latest` adds an older one.
 - **Conversion time:** PDFs go through layout and table models on CPU. Time a representative datasheet before a
   large import.
@@ -266,4 +275,5 @@ the commit and blob URL. Use a dedicated vendor/tool for each repository.
 Unchanged documents in the same version are skipped. A new version
 publishes a separate snapshot. Previously imported files missing from the
 selection upstream are reported and kept. Unsupported entries are counted.
+Files kept in Git LFS are skipped with a warning: clone the repository, run `git lfs pull` and add the folder.
 See DEPLOYMENT.md for private repositories and Enterprise configuration.

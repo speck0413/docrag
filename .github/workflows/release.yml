@@ -190,7 +190,7 @@ jobs:
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           [ "$GITHUB_REF_TYPE" != tag ] || ver="${GITHUB_REF_NAME#v}"
           mkdir -p dist
-          tar -czf "dist/docrag-$ver-docling-models.tar.gz" -C "$RUNNER_TEMP/models" .
+          tar --owner=0 --group=0 --numeric-owner -czf "dist/docrag-$ver-docling-models.tar.gz" -C "$RUNNER_TEMP/models" .
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: docling-models

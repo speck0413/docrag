@@ -4,7 +4,7 @@
 //! image digest the manifest records. A line-by-line port: the same scan finds the same links, so the stored
 //! Markdown, figures and warnings are byte-identical to docrag 0.4's Python writer's.
 
-use super::{fs as wfs, plan, Error, Result};
+use super::{convert::guarded, fs as wfs, plan, Error, Result};
 use crate::store;
 use regex::Regex;
 use std::fs;
@@ -37,7 +37,9 @@ const IMAGE: &str = concat!(
 /// A reference-style image (`![alt][label]`), which Python reports and leaves as it is.
 const REFERENCE: &str = r"!\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\[\]\\\n])*\])*\]\[[^\]\n]*\]";
 /// `_LITERAL_SPANS` (multi-line mode) and `_LITERAL_START`.
-const LITERAL_SPANS: &str = concat!(r"(?m)<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^", ws!(), r"<>]*>");
+/// Anchored, as Python's `match` is: a tag that is no literal span (`<xs:element name=…>`) must not send the search
+/// on through the rest of the document, once per tag.
+const LITERAL_SPANS: &str = concat!(r"(?m)\A(?:<!--.*?(?:-->|$)|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^", ws!(), r"<>]*>)");
 const LITERAL_START: &str = r"<!--|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:";
 
 struct Rx {
@@ -114,9 +116,9 @@ fn image_matches(text: &str, start: usize, end: usize) -> Vec<Link> {
     out
 }
 
-/// `regex.match(text, pos, endpos)`: a match that starts exactly at `pos`.
-fn match_at(re: &Regex, text: &str, pos: usize, end: usize) -> Option<(usize, usize)> {
-    re.find_at(&text[..end], pos).filter(|m| m.start() == pos).map(|m| (m.start(), m.end()))
+/// `_LITERAL_SPANS.match(text, pos, endpos)`: the literal span that starts exactly at `pos`.
+fn span_at(text: &str, pos: usize, end: usize) -> Option<(usize, usize)> {
+    rx().spans.find(&text[pos..end]).map(|m| (pos, pos + m.end()))
 }
 
 fn search(re: &Regex, text: &str, pos: usize, end: usize) -> Option<usize> {
@@ -224,7 +226,7 @@ impl Scan<'_> {
             }
             // A comment or autolink that starts first wins (CommonMark): backticks inside it open no code span.
             if let Some(lit) = search(&rx().start, text, pos.max(scanned), at) {
-                pos = match match_at(&rx().spans, text, lit, end) {
+                pos = match span_at(text, lit, end) {
                     Some((_, e)) if e > lit => e,
                     _ => lit + 1,
                 };
@@ -378,7 +380,7 @@ pub fn image_links(text: &str) -> (Vec<Link>, Vec<usize>) {
         }
         while let Some(s) = start.filter(|&s| s < at) {
             if span.is_none() && !in_code(s) {
-                span = Some(match_at(&r.spans, text, s, text.len()));
+                span = Some(span_at(text, s, text.len()));
             }
             let judged = span.flatten();
             if judged.is_some_and(|(_, e)| e > at) {
@@ -578,10 +580,11 @@ fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek().is_some_and(|n| n.is_ascii_punctuation()) {
-            continue;
+        // The escaped character is taken with its backslash: in `\\_` the second backslash escapes nothing.
+        match chars.next_if(|n| c == '\\' && n.is_ascii_punctuation()) {
+            Some(escaped) => out.push(escaped),
+            None => out.push(c),
         }
-        out.push(c);
     }
     out
 }
@@ -634,6 +637,10 @@ pub struct Linked {
 
 /// Python `_linked_images(snapshot, src, root, warnings)`. `copies` is the private folder holding the snapshot.
 pub fn linked_images(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &Path) -> Result<Option<Linked>> {
+    guarded(|| find_linked(snapshot, src, root, copies)).map_err(Error::Invalid)?
+}
+
+fn find_linked(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &Path) -> Result<Option<Linked>> {
     // Keep the ordinary Markdown path streaming for large generated manuals.
     let mut file = wfs::os::open(snapshot)?;
     let mut buf = vec![0u8; 65536];
@@ -707,7 +714,7 @@ pub fn linked_images(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &
                     Error::Invalid(_) => outside(),
                     other => other,
                 })?;
-                if path.is_file() {
+                if let Some(path) = in_either_form(root, path, &clean) {
                     let copy = copies.join(format!(".image-{slot}"));
                     fs::copy(&path, &copy)?;
                     digest.update(format!("{slot}:").as_bytes());
@@ -743,6 +750,33 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The image file a link names. A file system that keeps names byte for byte can hold the name in another Unicode
+/// form than the link (a macOS archive, say): then the one entry that is the same name in NFC, folder by folder.
+fn in_either_form(root: &Path, path: PathBuf, rel: &str) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(path);
+    }
+    if rel.is_ascii() {
+        return None;
+    }
+    let mut at = root.to_path_buf();
+    for part in rel.split('/') {
+        let exact = at.join(part);
+        at = if exact.exists() { exact } else {
+            let mut same = fs::read_dir(&at).ok()?.flatten().filter(|e| {
+                e.file_type().is_ok_and(|t| !t.is_symlink())
+                    && e.file_name().to_str().is_some_and(|n| store::nfc(n) == store::nfc(part))
+            });
+            let only = same.next()?.path();
+            if same.next().is_some() {
+                return None;
+            }
+            only
+        };
+    }
+    at.is_file().then_some(at)
+}
+
 fn is_raster(target: &str) -> bool {
     super::unpack::IMAGE_EXTS.contains(&plan::ext_lower(target).as_str())
 }
@@ -761,6 +795,10 @@ impl Linked {
     /// The `convert(stage, md_name)` Python hands the store: each image re-encoded as Pillow saves it into
     /// `<stem>_assets/`, and the Markdown with those links pointing at the figures. Returns (Markdown, marker).
     pub fn convert(&self, stage: &Path, md_name: &str, src_name: &str) -> Result<(String, String)> {
+        guarded(|| self.write(stage, md_name, src_name)).map_err(Error::Invalid)?
+    }
+
+    fn write(&self, stage: &Path, md_name: &str, src_name: &str) -> Result<(String, String)> {
         let folder = format!("{}_assets", plan::assets_stem(md_name));
         wfs::os::create_dir(stage.join(&folder))?;
         for (_, path, name) in &self.images {
@@ -816,4 +854,24 @@ pub fn linked_figures(text: &str, folder: &str) -> std::collections::BTreeSet<St
         }
     }
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_escape_takes_the_next_character_with_it() {
+        assert_eq!(unescape(r"C:\\_build\\*.c \*x \\\\srv \w \"), r"C:\_build\*.c *x \\srv \w \");
+    }
+
+    #[test]
+    fn many_tags_that_are_no_autolink_take_linear_time() {
+        // Each `<xs:` sent a search through the rest of the text: minutes for this 6 MB.
+        let mut text = "<xs:element name=\"abcdefgh\" type=\"xs:string\" minOccurs=\"0\"/>\n".repeat(100_000);
+        text += "\n![x](x.png) <http://a.b/![no](x.png)>\n";
+        let start = std::time::Instant::now();
+        assert_eq!(image_links(&text).0.len(), 1);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
 }

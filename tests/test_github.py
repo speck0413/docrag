@@ -233,3 +233,47 @@ def test_github_limits_are_checked_before_downloading(tmp_path, env):
     r = ingest([*args, "--path", "big"], cfg, git_env)
     assert r.returncode == 1 and "exceeds size limits" in r.stderr, r.stderr
     assert not list((tmp_path / "b/md").rglob("*.md.zst"))
+
+
+def test_github_lfs_pointers_are_skipped_and_named(tmp_path, env):
+    """A file kept in Git LFS is a pointer in the repository. docrag 0.4 stored a CSV's pointer text as the CSV, and a
+    linked LFS image failed the whole import. Such files are left out with a warning, and a linked image is missing
+    like any other the import does not have."""
+    from conftest import png_bytes
+
+    repo = tmp_path / "host/org/manual"
+    repo.mkdir(parents=True)
+    clean = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    clean.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "none"))
+
+    def commit():
+        for args in (["add", "."], ["commit", "-qm", "x"]):
+            subprocess.check_call(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+                                  cwd=repo, env=clean)
+
+    pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a" * 64 + "\nsize 123456\n"
+    subprocess.check_call(["git", "init", "-q", "-b", "main"], cwd=repo, env=clean)
+    (repo / "img").mkdir()
+    (repo / "img/logo.png").write_text(pointer)
+    (repo / "img/real.png").write_bytes(png_bytes())
+    (repo / "data.csv").write_text(pointer)
+    (repo / "README.md").write_text("![logo](img/logo.png) ![real](img/real.png)\n")
+    (repo / "z.md").write_text("# About LFS\n\n    " + pointer)  # text about pointers is a document
+    commit()
+    cfg = write_cfg(tmp_path / "cfg", md=tmp_path / "md", extra=f'github_base_url="{repo.parents[1].as_uri()}"')
+    args = ["add", "--from-github", "org/manual", "--vendor", "v", "--tool", "t", "--no-compress", "--version"]
+    r = ingest([*args, "1"], cfg, env)
+    assert r.returncode == 0, r.stderr
+    rows = {Path(row["path"]).name: row for row in json.loads(r.stdout)["results"]}
+    assert set(rows) == {"README.md", "z.md"}
+    warnings = rows["README.md"]["warnings"]
+    assert any("Skipped 2 files kept in Git LFS" in w and "data.csv, img/logo.png" in w and "git lfs pull" in w
+               for w in warnings), warnings
+    assert any("Missing image img/logo.png in README.md." in w for w in warnings), warnings
+    page = (tmp_path / "md" / rows["README.md"]["path"]).read_text()
+    assert page == "![logo](img/logo.png) ![real](<README_assets/fig_002.png>)\n"
+    # A stored file that has since moved to LFS was not removed upstream.
+    (repo / "z.md").write_text(pointer)
+    commit()
+    r = ingest([*args, "2"], cfg, env)
+    assert r.returncode == 0 and "Skipped 3 files" in r.stdout and "Removed upstream" not in r.stdout, r.stdout

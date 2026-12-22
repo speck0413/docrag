@@ -127,14 +127,13 @@ BENCH_MD=/elsewhere/v4_plain BENCH_ORIGINALS=/elsewhere/v4_originals BENCH_ARMS=
 ## Review council
 ```bash
 scripts/council.py --base v0.3.0                      # production readiness, with special attention to changes since v0.3.0
-scripts/council.py --members code,astra --question "Is the archive code safe?"
+scripts/council.py --members code,ops --question "Is the archive code safe?"
 ```
-- **Needs:** `claude` and `codex` on PATH.
-- **Members:**
-  - `code`, Claude: correctness and safety.
-  - `ops`, Claude: deploys from the docs alone.
-  - `release`, Claude: release hygiene and evidence.
-  - `astra`, Codex with `gpt-6.3-astra`: a full review.
+- **Needs:** `claude` on PATH.
+- **Members,** all Claude Opus:
+  - `code`: correctness and safety.
+  - `ops`: deploys from the docs alone.
+  - `release`: release hygiene and evidence.
 - **How it runs:** each member works on a private git worktree of the current working tree, uncommitted changes included. Members may build and test there, but never touch your checkout.
 - **Output:** reports and the chair's merged `verdict.md` go to `council/<timestamp>/`.
 

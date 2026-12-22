@@ -217,6 +217,10 @@ def test_check_lists_root_steps_for_it_and_changes_nothing(tmp_path: Path, env: 
         assert "Nothing was changed" in r.stdout and not folder.exists()
         assert "python" not in r.stdout.lower() and "pip" not in r.stdout
 
+        (tools / "dnf").rename(tools / "apt-get")  # Debian and Ubuntu
+        r = run(b, ["--check", "--service", "system", str(folder)], {**env, "PATH": str(tools)})
+        assert "sudo apt-get install -y curl" in r.stdout and "dnf" not in r.stdout
+
         r = run(b, ["--service", "system", str(folder)], {**env, "PATH": str(tools)})
         assert r.returncode == 1 and "Nothing was installed" in r.stdout and not folder.exists()
     finally:
@@ -619,11 +623,14 @@ def test_upgrades_wait_until_docrag_is_stopped(tmp_path: Path, env: dict[str, st
     try:
         time.sleep(0.2)
         r = run(b, [str(folder)], path_env)
-        assert r.returncode == 1 and f"docrag from {folder} is still running" in r.stderr
+        assert r.returncode == 1 and f"docrag from {folder} is still running (process {proc.pid})" in r.stderr
     finally:
         proc.kill()
         proc.wait()
-    assert run(b, [str(folder)], path_env).returncode == 0
+    # The shell that starts install.sh may name docrag in its own command line, which is no running docrag.
+    r = subprocess.run([BASH, "-c", f'"{folder}/bin/docrag" --version; "{BASH}" "{b}/install.sh" "{folder}"; exit $?'],
+                       env=install_env(b, path_env), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
 
 
 def test_check_fails_without_a_user_service_manager(tmp_path: Path, env: dict[str, str]):
@@ -1329,7 +1336,13 @@ def test_a_0_4_writer_install_sh_did_not_make_is_kept(tmp_path: Path, env: dict[
     (folder / "venv" / "pyvenv.cfg").unlink()  # not a venv install.sh made
     (folder / "bin" / "docrag-ingest").write_text("#!/bin/sh\nexec /opt/our-writer/docrag-ingest \"$@\"\n")
     with (folder / "docrag.toml").open("a") as f:
-        f.write('exporter = "python"\n')  # the owner's own line: docrag names it, install.sh leaves it
+        f.write('exporter = "python"\n')  # the owner's own line, which docrag refuses
+    config = (folder / "docrag.toml").read_text()
+    r = run(b, [str(folder)], env)  # a server that could not start is never switched in
+    assert r.returncode == 1 and "docrag.toml: Remove exporter from" in r.stderr, r.stdout + r.stderr
+    assert "previous version is still in place" in r.stderr and (folder / "docrag.toml").read_text() == config
+    assert b"docrag 0.4.1" in (folder / "bin" / "docrag").read_bytes()[-20:]
+    (folder / "docrag.toml").write_text(config.replace('exporter = "python"\n', ""))
     venv, wrapper = snapshot(folder / "venv"), (folder / "bin" / "docrag-ingest").read_bytes()
     r = run(b, [str(folder)], env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -1338,7 +1351,7 @@ def test_a_0_4_writer_install_sh_did_not_make_is_kept(tmp_path: Path, env: dict[
     assert f"{folder}/bin/docrag-ingest was kept: install.sh did not write it" in r.stdout
     config = (folder / "docrag.toml").read_text()
     assert "ingest_command" not in config and 'converter = "docmill"' not in config
-    assert f'docmill_binary = "{docmill}"' in config and config.endswith('exporter = "python"\n')
+    assert f'docmill_binary = "{docmill}"' in config
     r = run(b, [str(folder)], env)  # later runs are a 0.5 writer's: no notes about 0.4 any more
     assert r.returncode == 0 and "was kept" not in r.stdout
 

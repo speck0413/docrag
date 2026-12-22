@@ -3,6 +3,7 @@ Microsoft Graph (with the Entra sign-in service) and a fake vision model, all on
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
@@ -123,10 +124,23 @@ def docling_json(doc) -> str:
 SECRETS = ("private1", "private2", "private3", "secret1", "secret2", "secret3")
 
 
+def quick_xor_hash(data: bytes) -> str:
+    """Microsoft's QuickXorHash, from its definition: byte i is XORed in at bit 11*i of a 160-bit ring, and the length
+    into the last 64 bits."""
+    ring = 0
+    for i, byte in enumerate(data):
+        shifted = byte << (11 * i % 160)
+        ring ^= (shifted | shifted >> 160) & (1 << 160) - 1
+    ring ^= len(data) << 96
+    return base64.b64encode(ring.to_bytes(20, "little")).decode()
+
+
 class FakeGraph:
     """A shared SharePoint folder (`https://sp/Specs`) on drive `d`. Items are `{id: (name, parent path)}`; each has
     the revisions in `versions` (newest first) and the content `# <id> <revision>`. Subclasses override `delta`,
-    `versions_page`, `content` or `other` to change one answer. Sign-in: a device code, then refresh tokens
+    `versions_page`, `content` or `other` to change one answer. As Microsoft documents, the newest version's content
+    is served at the item only: /versions/{id}/content refuses it. Versions carry their size and items the hash of
+    their current content, unless `facts` is off. `intercept(handler)` answers a GET itself by returning True. Sign-in: a device code, then refresh tokens
     private1, private2, ... with access tokens secret1, secret2, ...; `revoked` refuses refreshes."""
 
     def __init__(self):
@@ -134,6 +148,8 @@ class FakeGraph:
         self.versions = ["2.0", "1.0"]
         self.checkpoint = "NEXT"
         self.revoked = False
+        self.facts = True
+        self.intercept = lambda handler: False
         self.requests: list[str] = []
         self.grants: list[str] = []
         self.lock = threading.Lock()
@@ -155,8 +171,24 @@ class FakeGraph:
                 "parentReference": {"driveId": "d", "path": "/drives/d/root:/Shared Documents"}}
 
     def entries(self) -> list[dict]:
-        return [{"id": i, "name": n, "file": {}, "webUrl": f"https://sp/{n}",
+        return [{"id": i, "name": n, "file": self.file_facts(i), "webUrl": f"https://sp/{n}",
                  "parentReference": {"path": f"/drives/d/root:/{p}"}} for i, (n, p) in self.files.items()]
+
+    def newest(self, item: str) -> str | None:
+        page = self.versions_page(item, {})
+        return page["value"][0]["id"] if isinstance(page, dict) and page["value"] else None
+
+    def file_facts(self, item: str) -> dict:
+        data = self.content(item, self.newest(item)) if self.facts else None
+        return {"hashes": {"quickXorHash": quick_xor_hash(data)}} if isinstance(data, bytes) and len(data) < 10_000 else {}
+
+    def sized_versions(self, item: str, query: dict):
+        page = self.versions_page(item, query)
+        if not self.facts or not isinstance(page, dict):
+            return page
+        sizes = {v["id"]: self.content(item, v["id"]) for v in page["value"]}
+        return {**page, "value": [{**v, "size": len(sizes[v["id"]])} if isinstance(sizes[v["id"]], bytes) else v
+                                  for v in page["value"]]}
 
     def delta(self, query: dict):
         return {"value": self.entries(), "@odata.deltaLink": self.link("/drives/d/items/root/delta?token=" + self.checkpoint)}
@@ -179,11 +211,14 @@ class FakeGraph:
         if parts[:3] == ["drives", "d", "items"] and len(parts) >= 4:
             item = parts[3]
             if parts[4:] == ["versions"]:
-                return self.versions_page(item, query)
+                return self.sized_versions(item, query)
             if parts[4:5] == ["versions"] and parts[6:] == ["content"]:
+                if parts[5] == self.newest(item):
+                    return 400, {"error": {"code": "invalidRequest",
+                                           "message": "You cannot get the content of the current version."}}
                 return self.content(item, parts[5])
             if parts[4:] == ["content"]:
-                return self.content(item, None)
+                return self.content(item, self.newest(item))
         return self.other(path, query)
 
     def _handler(self):
@@ -220,6 +255,8 @@ class FakeGraph:
                 split = urllib.parse.urlsplit(self.path)
                 with graph.lock:
                     graph.requests.append(self.path)
+                if graph.intercept(self):
+                    return
                 result = graph.answer(urllib.parse.unquote(split.path.removeprefix("/graph")),
                                       dict(urllib.parse.parse_qsl(split.query)))
                 if isinstance(result, tuple) and len(result) == 3:  # (status, body, declared length)

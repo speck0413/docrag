@@ -5,12 +5,14 @@
 //! server on 127.0.0.1.
 
 use crate::writer::fs::Shown;
+use crate::export::caption;
 use super::{atomic_write_private, lock, py_dumps};
 use base64::Engine as _;
 use serde_json::Value;
+use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub fn graph_base() -> String {
     std::env::var("DOCRAG_GRAPH_URL").unwrap_or_else(|_| "https://graph.microsoft.com/v1.0".into())
@@ -25,35 +27,131 @@ pub fn share_id(url: &str) -> String {
     "u!".to_string() + &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(url.as_bytes())
 }
 
+/// Limits on connecting and on each read or write, as 0.4's `urlopen(timeout=…)` set them: a transfer may take as
+/// long as it needs while data keeps coming.
 fn agent(timeout_s: u64) -> ureq::Agent {
+    let timeout = Some(Duration::from_secs(timeout_s));
     ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(timeout_s)))
+        .timeout_resolve(timeout)
+        .timeout_connect(timeout)
+        .timeout_per_read(timeout)
+        .timeout_per_write(timeout)
         .build()
         .into()
 }
 
-fn sent(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let response = result.map_err(|e| format!("Cannot reach Microsoft Graph. Check the network and retry. {e}"))?;
-    let code = response.status().as_u16();
-    if code >= 400 {
-        return Err(format!("Microsoft Graph answered HTTP {code}. Check Graph access and retry."));
-    }
-    Ok(response)
+/// Why a Graph request failed.
+#[derive(Debug)]
+pub struct GraphError {
+    /// The HTTP status, when Graph answered.
+    pub code: Option<u16>,
+    /// The answer's `Location`, which a 410 (expired delta link) gives to start again from.
+    pub location: Option<String>,
+    message: String,
 }
 
-pub fn graph_json(url: &str, token: &str) -> Result<Value, String> {
-    let mut response = sent(
-        agent(60)
-            .get(url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/json")
-            .call(),
-    )?;
-    let mut body = Vec::new();
-    response.body_mut().as_reader().read_to_end(&mut body)
-        .map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))?;
-    parse(&body).map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))
+impl From<String> for GraphError {
+    fn from(message: String) -> Self {
+        GraphError { code: None, location: None, message }
+    }
+}
+
+impl From<GraphError> for String {
+    fn from(e: GraphError) -> String {
+        e.message
+    }
+}
+
+/// How often a request is repeated after a 429, 503 or 504 answer.
+const MAX_RETRIES: u32 = 4;
+
+/// The access token of one sync. It lasts about an hour, less than a large library takes, so a 401 renews it.
+pub struct Session<'a> {
+    token: RefCell<String>,
+    renew: Box<dyn Fn() -> Result<String, String> + 'a>,
+    /// Renewing failed: it is not tried again for every file that follows.
+    expired: Cell<bool>,
+    /// Graph asked for a longer pause than a request waits: until then every request fails without being sent.
+    paused: Cell<Option<Instant>>,
+    /// The last request gave up after its retries: the next ones are tried once each until one succeeds, or a Graph
+    /// that is down would cost every file of a large library all the waits.
+    down: Cell<bool>,
+}
+
+impl<'a> Session<'a> {
+    pub fn new(token: String, renew: impl Fn() -> Result<String, String> + 'a) -> Self {
+        Session { token: RefCell::new(token), renew: Box::new(renew), expired: Cell::new(false), paused: Cell::new(None), down: Cell::new(false) }
+    }
+
+    fn renewed(&self) -> bool {
+        if self.expired.get() {
+            return false;
+        }
+        match (self.renew)() {
+            Ok(token) => {
+                self.token.replace(token);
+                true
+            }
+            Err(e) => {
+                eprintln!("docrag warning: {e}");
+                self.expired.set(true);
+                false
+            }
+        }
+    }
+
+    /// One GET. A 401 renews the token and a 429, 503 or 504 waits (as long as `Retry-After` asks, up to two
+    /// minutes) before the request is repeated.
+    fn get(&self, url: &str, timeout_s: u64, json: bool) -> Result<ureq::http::Response<ureq::Body>, GraphError> {
+        let (mut renewed, mut retries) = (false, 0);
+        loop {
+            if let Some(left) = self.paused.get().and_then(|until| until.checked_duration_since(Instant::now())) {
+                return Err(format!("Microsoft Graph is limiting requests. Retry the sync in {} s.", left.as_secs() + 1).into());
+            }
+            let mut request = agent(timeout_s).get(url).header("Authorization", format!("Bearer {}", self.token.borrow()));
+            if json {
+                request = request.header("Accept", "application/json");
+            }
+            let response = request.call()
+                .map_err(|e| format!("Cannot reach Microsoft Graph. Check the network and retry. {e}"))?;
+            let code = response.status().as_u16();
+            if code < 400 {
+                self.down.set(false);
+                return Ok(response);
+            }
+            if code == 401 && !renewed && self.renewed() {
+                renewed = true;
+                continue;
+            }
+            if matches!(code, 429 | 503 | 504) {
+                let asked = caption::retry_after(response.headers()).filter(|d| d.is_finite());
+                if let Some(wait) = asked.filter(|d| *d > caption::MAX_RETRY_AFTER_DELAY) {
+                    self.paused.set(Instant::now().checked_add(Duration::from_secs_f64(wait.min(86_400.0))));
+                    continue;
+                }
+                if retries < MAX_RETRIES && !self.down.get() {
+                    caption::sleep_unless_stopped(caption::retry_delay(retries, asked))?;
+                    retries += 1;
+                    continue;
+                }
+                self.down.set(true);
+            }
+            return Err(GraphError {
+                code: Some(code),
+                location: response.headers().get("location").and_then(|v| v.to_str().ok()).map(String::from),
+                message: format!("Microsoft Graph answered HTTP {code}. Check Graph access and retry."),
+            });
+        }
+    }
+
+    pub fn json(&self, url: &str) -> Result<Value, GraphError> {
+        let mut response = self.get(url, 60, true)?;
+        let mut body = Vec::new();
+        response.body_mut().as_reader().read_to_end(&mut body)
+            .map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))?;
+        Ok(parse(&body).map_err(|e| format!("Unreadable answer from Microsoft Graph. Retry the sync. {e}"))?)
+    }
 }
 
 /// A Graph answer as Python's `json.loads` reads it, which accepts a lone surrogate escape (`"\udcff"`): each is
@@ -116,8 +214,8 @@ fn with_lone_surrogates(body: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Stream one file to `dest` in 1 MiB pieces; a short body is an error.
-pub fn graph_download(url: &str, token: &str, dest: &Path) -> Result<(), String> {
-    let mut response = sent(agent(300).get(url).header("Authorization", format!("Bearer {token}")).call())?;
+pub fn graph_download(url: &str, session: &Session, dest: &Path) -> Result<(), String> {
+    let mut response = session.get(url, 300, false)?;
     let expected = response
         .headers()
         .get("content-length")
@@ -128,6 +226,9 @@ pub fn graph_download(url: &str, token: &str, dest: &Path) -> Result<(), String>
     let mut buf = vec![0u8; 1024 * 1024];
     let mut written = 0u64;
     loop {
+        if crate::writer::stop::stopping() {
+            return Err(super::INTERRUPTED.into()); // no total limit ends a slow download, but a signal does
+        }
         let n = reader.read(&mut buf).map_err(|e| format!("Incomplete SharePoint download. Retry the sync. {e}"))?;
         if n == 0 {
             break;
@@ -153,7 +254,8 @@ fn token_post(url: &str, form: &[(&str, &str)]) -> Result<Result<Value, Value>, 
 }
 
 /// Serialize refreshes and atomically rotate a private, application-specific credential.
-pub fn device_code_login(tenant_id: &str, client_id: &str, state_dir: &Path) -> Result<String, String> {
+/// `interactive`: with no stored credential, ask the uploader to sign in.
+pub fn device_code_login(tenant_id: &str, client_id: &str, state_dir: &Path, interactive: bool) -> Result<String, String> {
     let key = crate::store::sha256_hex(py_dumps(&serde_json::json!([tenant_id, client_id]), None, false).as_bytes());
     let _lock = lock(&state_dir.join(".sharepoint_tokens.lock"))?;
     let cache = state_dir.join(format!(".sharepoint_tokens-{key}"));
@@ -173,6 +275,8 @@ pub fn device_code_login(tenant_id: &str, client_id: &str, state_dir: &Path) -> 
             }
             _ => return Err("Cannot refresh SharePoint access. Check the Entra application and retry.".into()),
         }
+    } else if !interactive {
+        return Err("Cannot refresh SharePoint access. Run the sync again and sign in.".into());
     } else {
         let tokens = interactive_login(&base, client_id)?;
         if tokens["refresh_token"].as_str().is_none_or(|t| t.is_empty()) {
@@ -221,6 +325,36 @@ fn interactive_login(base: &str, client_id: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that answers one request with `body`, one byte per `pause`.
+    fn dribble(body: &'static str, pause: Duration) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/x", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            for b in body.bytes() {
+                std::thread::sleep(pause);
+                if stream.write_all(&[b]).is_err() {
+                    break;
+                }
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_slow_transfer_is_limited_per_read_not_in_all() {
+        let read = |address: String| -> std::io::Result<String> {
+            let mut text = String::new();
+            agent(1).get(&address).call().unwrap().body_mut().as_reader().read_to_string(&mut text)?;
+            Ok(text)
+        };
+        // Three seconds of steady data pass a limit of one second; a silence longer than that does not.
+        assert_eq!(read(dribble("0123456789", Duration::from_millis(300))).unwrap(), "0123456789");
+        assert!(read(dribble("01", Duration::from_secs(4))).is_err());
+    }
 
     #[test]
     fn a_lone_surrogate_is_read_as_its_stand_in() {

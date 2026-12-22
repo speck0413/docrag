@@ -21,6 +21,10 @@ pub struct Lock {
 #[cfg(unix)]
 fn try_lock(file: &File) -> io::Result<()> {
     use std::os::unix::io::AsRawFd;
+    #[cfg(test)]
+    if let Some(code) = tests::FAULT.with(std::cell::Cell::take) {
+        return Err(io::Error::from_raw_os_error(code));
+    }
     // SAFETY: a valid open descriptor.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
         Ok(())
@@ -40,6 +44,17 @@ fn try_lock(file: &File) -> io::Result<()> {
         LockFileEx(file.as_raw_handle() as _, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &mut overlapped)
     };
     if ok != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Whether `e` says that another handle holds the lock (or that a signal cut the call short), so waiting can help.
+/// Some network filesystems report a held lock as "permission denied". Any other error (say, a filesystem without
+/// file locks) will not go away.
+fn busy(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let codes = [libc::EWOULDBLOCK, libc::EAGAIN, libc::EACCES, libc::EINTR];
+    #[cfg(windows)]
+    let codes = [33, 997]; // ERROR_LOCK_VIOLATION, ERROR_IO_PENDING
+    e.raw_os_error().is_some_and(|code| codes.contains(&code))
 }
 
 /// Whether `e` is Windows refusing a read of a byte range another handle has locked (ERROR_LOCK_VIOLATION): the
@@ -82,8 +97,12 @@ fn hostname() -> String {
 
 impl Lock {
     /// Open (creating it and its parent folders) and lock `path`, waiting up to `wait`. Records
-    /// ` host=<name> pid=<pid> time=<seconds>` in the file, as Python does.
+    /// ` host=<name> pid=<pid> time=<seconds>` in the file, as Python does. A termination signal ends the wait.
     pub fn acquire(path: &Path, wait: Duration) -> Result<Lock> {
+        Self::take(path, wait, &super::stop::stopping)
+    }
+
+    fn take(path: &Path, wait: Duration, stopping: &dyn Fn() -> bool) -> Result<Lock> {
         let up = wfs::parent(path);
         fs::create_dir_all(&up)?;
         if path.is_dir() {
@@ -106,7 +125,17 @@ impl Lock {
             Err(e) => return Err(e.into()),
         };
         let deadline = Instant::now() + wait;
-        while try_lock(&file).is_err() {
+        while let Err(e) = try_lock(&file) {
+            if !busy(&e) {
+                return Err(Error::Invalid(format!(
+                    "Cannot lock {}. {}. Keep the store on a filesystem with file locks and retry.",
+                    path.shown(),
+                    wfs::py_os_error(&e, None)
+                )));
+            }
+            if stopping() {
+                return Err(super::stop::interrupted());
+            }
             if Instant::now() >= deadline {
                 let mut owner = Vec::new();
                 let _ = file.seek(SeekFrom::Start(1)).and_then(|_| file.read_to_end(&mut owner));
@@ -131,17 +160,66 @@ impl Lock {
         Lock::acquire(&md.join(".ingest.lock"), WRITER_WAIT)
     }
 
+    /// [`Lock::writer`] for publishing documents that are already prepared: after a termination signal they are
+    /// still published, so the signal doesn't end this wait.
+    pub fn writer_to_publish(md: &Path) -> Result<Lock> {
+        Lock::take(&md.join(".ingest.lock"), WRITER_WAIT, &|| false)
+    }
+
     /// Lock an existing file without creating it or writing to it (a stage's `.lock` lease). `Ok(None)` when
     /// another process holds it.
     pub fn probe(path: &Path) -> io::Result<Option<Lock>> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        Ok(try_lock(&file).ok().map(|()| Lock { _held: file }))
+        match try_lock(&file) {
+            Ok(()) => Ok(Some(Lock { _held: file })),
+            Err(e) if busy(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    thread_local! {
+        /// The error the next lock call on this thread reports.
+        pub static FAULT: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_held_lock_is_waited_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".ingest.lock");
+        for code in [libc::EAGAIN, libc::EACCES, libc::EINTR] {
+            FAULT.set(Some(code));
+            drop(Lock::acquire(&path, Duration::from_secs(5)).unwrap()); // taken at the second try
+        }
+        // A filesystem without file locks: at once, not "Busy lock" after ten minutes.
+        FAULT.set(Some(libc::ENOTSUP));
+        let start = Instant::now();
+        let err = Lock::acquire(&path, WRITER_WAIT).unwrap_err().to_string();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(err.starts_with(&format!("Cannot lock {}. [Errno ", path.shown())), "{err}");
+        assert!(err.ends_with("Keep the store on a filesystem with file locks and retry."), "{err}");
+        FAULT.set(Some(libc::ENOLCK));
+        assert!(Lock::probe(&path).is_err());
+    }
+
+    #[test]
+    fn a_signal_ends_the_wait_but_not_for_prepared_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".ingest.lock");
+        let held = Lock::acquire(&path, Duration::ZERO).unwrap();
+        let start = Instant::now();
+        let err = Lock::take(&path, WRITER_WAIT, &|| true).unwrap_err();
+        assert!(matches!(err, Error::Io(e) if e.kind() == io::ErrorKind::Interrupted));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        drop(held);
+        Lock::take(&path, WRITER_WAIT, &|| true).unwrap(); // a free lock needs no wait
+    }
 
     #[test]
     fn a_second_lock_waits_then_reports_the_owner() {

@@ -658,3 +658,27 @@ def test_inline_groups_and_heading_children_in_lists_as_in_python(setup, golden)
     d.add_text(label=DocItemLabel.TEXT, text="After the list")
     py = same(tmp_path, env, golden, d.export_to_dict())
     assert "\n    Press F9.Thensave.\n## Thanks Special thanksto all.\nA. Author\n\nAfter the list" in py
+
+
+def test_a_very_long_cell_is_written(setup):
+    """A cell over 65,535 characters (an HTML layout table wrapping a page) made the exporter panic, since Rust's
+    `format!` refuses wider padding, and took the whole add down. The table is laid out as every other one."""
+    tmp_path, env = setup
+    doc = json.loads(fixture("flat"))
+    long = "word " * 14_000 + "end"
+
+    def cell(r, c, text, header=False):
+        return {"row_span": 1, "col_span": 1, "start_row_offset_idx": r, "end_row_offset_idx": r + 1,
+                "start_col_offset_idx": c, "end_col_offset_idx": c + 1, "text": text, "column_header": header,
+                "row_header": False, "row_section": False}
+
+    doc.update(groups=[], texts=[], pictures=[], pages={}, key_value_items=[], form_items=[])
+    doc["body"]["children"] = [{"$ref": "#/tables/0"}]
+    doc["tables"] = [{"self_ref": "#/tables/0", "parent": {"$ref": "#/body"}, "children": [], "content_layer": "body",
+                      "label": "table", "prov": [], "captions": [], "references": [], "footnotes": [], "annotations": [],
+                      "data": {"num_rows": 3, "num_cols": 2, "table_cells": [
+                          cell(0, 0, "h", True), cell(0, 1, "n", True), cell(1, 0, long), cell(1, 1, "1"),
+                          cell(2, 0, "short"), cell(2, 1, "20")]}}]
+    w = len(long)
+    assert stored(tmp_path, env, doc)["markdown"].strip("\n") == "\n".join([
+        f"| {'h':<{w}} |   n |", f"|{'-' * (w + 2)}|-----|", f"| {long} |   1 |", f"| {'short':<{w}} |  20 |"])

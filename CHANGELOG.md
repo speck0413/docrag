@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.5.1
+
+2026-12-22
+
+Fixes from a review of the whole project. The store format gains one rule (names are stored in Unicode NFC);
+existing stores need no change. The planned `docrag correct` and weak-spot context are not in this release.
+
+- **Adding documents**
+  - One bad file no longer keeps the rest of a folder or archive out. Everything else is added and every refused
+    file is listed with its reason. The exit code is 3 if all of them exist with different content, else 1. A
+    missing docmill, a full disk and store errors still stop at once. Office lock files (`~$...`) are skipped.
+  - `--replace` on an older version no longer makes it the latest.
+  - A power cut during an add can no longer leave a journal that names empty files, which blocked the store. A
+    store already stuck this way recovers with `docrag clean-stages` when nothing of the damaged document was
+    published; its original stays in `raw/`.
+  - A table cell over 65,000 characters, or an animated PNG with an empty first frame, no longer stops the whole
+    add. An internal error on one document is reported as that document's error.
+  - Accented names in NFC and NFD form (macOS) are one document. New names are stored as NFC and existing ones stay
+    as they are. Where a store already holds both forms marked latest, the next new version corrects that.
+  - Ctrl-C and SIGTERM end the wait for another writer. A file system without file locks is reported at once instead
+    of "Busy lock" after ten minutes.
+  - Adds to large version folders no longer look at every stored document (8,000 files: 13 s of CPU, was 48 s).
+  - Markdown that starts with a byte order mark gets its title and headings. Backslashes in image titles and paths
+    are read as in 0.4 again. Markdown with much namespaced XML and an image link no longer takes minutes.
+  - Archives: padding after a TAR's end counts towards the limits, many global PAX keywords no longer slow
+    unpacking, and a member name too long for the disk is named.
+- **Reading**
+  - Reads during an add wait for it, or run again, for up to 5 seconds instead of failing with "The store is being
+    updated".
+  - The grep tool over MCP always shows where a match is: of a line too long for the preview it shows the part around
+    the match.
+  - MCP: input that is not UTF-8 is that request's error instead of the end of the server, and null arguments mean none.
+  - The server lets 256 reads wait their turn (was 16), and a read's body deadline starts when its turn comes.
+- **SharePoint, GitHub and the index**
+  - The newest version of each SharePoint file is downloaded from the address Microsoft documents for it; Graph's
+    documentation says the one used before does not serve the current version.
+  - SharePoint downloads have no total time limit, an expired access token is renewed during the run, an expired
+    delta link starts a new listing, and 429, 503 and 504 answers are waited for.
+  - Versions the store already holds are not downloaded again, so one failing file no longer means downloading the
+    whole library on every run.
+  - GitHub imports skip Git LFS pointers with a warning that names the files, instead of storing the pointer text or
+    failing on a linked image.
+  - `docrag index` goes on after a folder that fails, names each failure and exits 1.
+- **Installing**
+  - `install.sh` checks that the new version accepts your `docrag.toml` before it switches over. A 0.4 upgrade that
+    kept a removed key ended with "Start it" and a server that could not start.
+  - "Still running" names the processes and `docrag mcp`, which an open Claude Code session starts, and no longer
+    counts the shell that started install.sh. On Debian and Ubuntu the curl step names apt-get.
+  - The models archive holds root's files, and the manual steps unpack it with `--no-same-owner`: before, a root
+    install gave the models to user ID 1001.
+- **Benchmark scripts:** `bench_reconvert.py` checks that docmill works before it removes what docmill refuses, and
+  `store_diff.py` counts what it compared and fails when that is nothing.
+
 ## 0.5.0
 
 2026-12-18

@@ -40,6 +40,28 @@ pub enum Error {
     RenameFailed(String, io::Error),
     /// A filesystem error (Python `OSError`).
     Io(io::Error),
+    /// A stage's Markdown or figures are not the ones its journalled plan names (Python `OSError`).
+    Damaged(io::Error),
+    /// The store refuses this one document, for the reason inside: others can still be added.
+    Refused(Box<Error>),
+}
+
+impl Error {
+    /// Whether only the document being added is refused, so a batch records it and goes on with the next one.
+    pub fn one_document(&self) -> bool {
+        matches!(self, Error::Refused(_) | Error::Exists(_) | Error::PathLimit(_))
+    }
+}
+
+/// A refusal of the document being added (see [`Error::Refused`]).
+pub fn refused(reason: impl Into<Error>) -> Error {
+    Error::Refused(Box::new(reason.into()))
+}
+
+impl From<String> for Error {
+    fn from(sentence: String) -> Self {
+        Error::Invalid(sentence)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -55,7 +77,8 @@ impl fmt::Display for Error {
         match self {
             Error::Invalid(m) | Error::PathLimit(m) | Error::Exists(m) | Error::RenameFailed(m, _) => f.write_str(m),
             // As Python prints an OSError: `[Errno 2] No such file or directory: '<path>'`.
-            Error::Io(e) => f.write_str(&fs::py_os_error(e, None)),
+            Error::Io(e) | Error::Damaged(e) => f.write_str(&fs::py_os_error(e, None)),
+            Error::Refused(e) => e.fmt(f),
         }
     }
 }

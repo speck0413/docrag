@@ -114,6 +114,11 @@ fn respond(code: u16, val: Value) -> Response {
         .unwrap()
 }
 
+/// Requests that may wait for a slot. A waiting read costs one connection (of 512), so a burst from many agents
+/// queues; an upload holds its client for a whole conversion, so few may wait.
+const WAITING_READS: usize = 256;
+const WAITING_UPLOADS: usize = 16;
+
 // Separate bounded queues keep reads available while conversions run.
 struct Pool {
     slots: Arc<Semaphore>,
@@ -121,18 +126,18 @@ struct Pool {
 }
 
 impl Pool {
-    fn new(n: usize) -> Self {
+    fn new(n: usize, waiting: usize) -> Self {
         Self {
             slots: Arc::new(Semaphore::new(n)),
-            waiting: Semaphore::new(16),
+            waiting: Semaphore::new(waiting),
         }
     }
 
-    async fn acquire(&self, upload: bool) -> Option<(tokio::sync::OwnedSemaphorePermit, Instant)> {
-        let received = Instant::now();
+    /// A slot, and when it was given: the body deadline starts then, however long the request waited.
+    async fn acquire(&self) -> Option<(tokio::sync::OwnedSemaphorePermit, Instant)> {
         let _queue = self.waiting.try_acquire().ok()?;
         let slot = self.slots.clone().acquire_owned().await.ok()?;
-        Some((slot, if upload { Instant::now() } else { received }))
+        Some((slot, Instant::now()))
     }
 }
 
@@ -151,7 +156,7 @@ impl Service {
     ) -> Result<Response, std::convert::Infallible> {
         let upload = request.uri().path() == "/v1/ingest";
         let pool = if upload { &self.uploads } else { &self.reads };
-        let Some((slot, started)) = pool.acquire(upload).await else {
+        let Some((slot, started)) = pool.acquire().await else {
             return Ok(respond(503, json!({"error":"Server queue full. Retry later."})));
         };
         let req = Request {
@@ -187,8 +192,8 @@ pub fn run(mut cfg: ServerCfg, host: &str, port: u16) -> Result<(), String> {
     }
     let service = Arc::new(Service {
         legacy_root,
-        reads: Pool::new(8),
-        uploads: Pool::new(if cfg.allow_upload { cfg.max_conversions } else { 1 }),
+        reads: Pool::new(8, WAITING_READS),
+        uploads: Pool::new(if cfg.allow_upload { cfg.max_conversions } else { 1 }, WAITING_UPLOADS),
         cfg,
         model: Mutex::new(None),
     });
@@ -592,7 +597,7 @@ impl Request {
         self.inner.headers().get("content-length")?.to_str().ok()?.parse().ok()
     }
 
-    // Upload time starts at slot acquisition. Reads retain their queue-inclusive deadline.
+    // The body deadline starts at slot acquisition.
     fn copy_body(
         &mut self,
         mut dest: impl Write,
@@ -733,15 +738,15 @@ fn upload(req: &mut Request, cfg: &ServerCfg) -> Result<Outcome, HttpError> {
 }
 
 #[test]
-fn queued_upload_gets_a_fresh_body_deadline() {
+fn a_queued_request_gets_a_fresh_body_deadline() {
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap()
         .block_on(async {
-            let uploads = Pool::new(1);
-            let (busy, _) = uploads.acquire(true).await.unwrap();
-            let mut queued = Box::pin(uploads.acquire(true));
+            let uploads = Pool::new(1, WAITING_UPLOADS);
+            let (busy, _) = uploads.acquire().await.unwrap();
+            let mut queued = Box::pin(uploads.acquire());
             assert!(tokio::time::timeout(Duration::from_millis(10), &mut queued)
                 .await
                 .is_err());

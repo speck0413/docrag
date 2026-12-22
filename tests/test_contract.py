@@ -3671,7 +3671,8 @@ def test_swapped_upload_store(tmp_path, env, replacement):
 def test_batch_finish_reports_confirmed_files(tmp_path, env, golden):
     """A batch whose middle document finds a folder in its place once converted (its converter leaves one there,
     after the preflight) keeps what it published, reports each confirmed file as it goes (DOCRAG_REPORT_PROGRESS),
-    and names the failed one, as docrag 0.4 did. (docrag 0.4's test failed the rename of that document instead; a
+    and names the failed one. docrag 0.5.1 departs from 0.4 here: it goes on with the document after the failed one,
+    so one bad file can't keep the rest of a folder out. (docrag 0.4's test failed the rename of that document instead; a
     rename that fails in the commit is the cargo test
     writer::recover::tests::a_document_that_cannot_be_renamed_in_is_rolled_back.)"""
     _d_docmill(tmp_path, env)
@@ -3693,9 +3694,9 @@ def test_batch_finish_reports_confirmed_files(tmp_path, env, golden):
                 "error": r.stderr.splitlines()[-1].replace(str(work), "WORK")}
 
     got = run("rs")
-    golden.check(got, lambda: run("py"))
-    assert got["code"] == 1 and "b.html" in got["error"] and "Published 1 of 3" in got["error"], got
-    assert got["results"] == ["a.md.zst"] and got["reported"] == 1
+    was = golden.depart(lambda: run("py"))
+    assert was["results"] == ["a.md.zst"] and got["results"] == ["a.md.zst", "c.md.zst"] and got["reported"] == 2
+    assert got["code"] == was["code"] == 1 and got["error"] == was["error"].replace("Published 1 of 3", "Published 2 of 3")
 
 
 def test_batch_unchanged_after_staging_withdraws_registration(tmp_path, env):
@@ -4540,7 +4541,8 @@ def test_grep_stays_linear_on_long_caption_blocks(tmp_path, env):
 @pytest.mark.parametrize("damage", ["substitute", "delete"])
 def test_recovery_publishes_only_the_staged_figures(tmp_path, env, golden, monkeypatch, damage):
     """docrag 0.4 stopped an image-only replacement after journalling it; a staged figure then changes or goes.
-    Recovery publishes nothing and keeps the plan journalled."""
+    Recovery publishes nothing of it. docrag 0.5.1 departs from 0.4 here: the stage still holds everything, so
+    nothing was published, and the plan is dropped instead of blocking the store until a backup is restored."""
     md, work = tmp_path / "md", write_cfg(tmp_path / "work", md=tmp_path / "md")
     _e_crash_replace(golden, tmp_path, monkeypatch, "![One](one.png)\n", figure=True)
     figure = md / "docs/v/t/v1/a_assets/fig_001.png"
@@ -4552,15 +4554,17 @@ def test_recovery_publishes_only_the_staged_figures(tmp_path, env, golden, monke
         staged.write_bytes(old_bytes)  # the old image under the new digest
     else:
         staged.unlink()
-    _e_clean(work, env, "journalled")
+    assert "staged files are damaged" in _e_clean(work, env).stderr
     assert (md / "docs/v/t/v1/manifest.tsv").read_bytes() == manifest and figure.read_bytes() == old_bytes
-    assert (md / ".pending.json").exists()  # kept for the operator rather than published wrong
+    assert not (md / ".pending.json").exists() and not (md / plan["stage"]).exists()
+    assert (tmp_path / plan["row"]["raw_path"]).is_file()  # the new original stays for adding it again
 
 
 @pytest.mark.parametrize("damage", ["truncate", "alter", "cut", "trailing"])
 def test_recovery_publishes_only_the_staged_markdown(tmp_path, env, golden, monkeypatch, damage):
     """docrag 0.4 stopped a replacement after journalling it; the staged Markdown is then damaged. Recovery
-    publishes nothing and keeps the plan journalled."""
+    publishes nothing of it. docrag 0.5.1 departs from 0.4 here: a power cut can leave a journalled document empty,
+    and as nothing was published the plan is dropped instead of blocking the store until a backup is restored."""
     md, work = tmp_path / "md", write_cfg(tmp_path / "work", md=tmp_path / "md")
     _e_crash_replace(golden, tmp_path, monkeypatch, "# New\n\nVersion two.\n", old="# Old\n\nVersion one.\n")
     manifest = (md / "docs/v/t/v1/manifest.tsv").read_bytes()
@@ -4573,9 +4577,11 @@ def test_recovery_publishes_only_the_staged_markdown(tmp_path, env, golden, monk
     # cut: one byte short of a complete zstd frame, which still decodes all of its text; trailing: data after the frame
     doc.write_bytes({"truncate": b"", "alter": data[:-1] + bytes([data[-1] ^ 1]), "cut": data[:-1],
                      "trailing": data + data}[damage])
-    _e_clean(work, env, "journalled")
+    r = _e_clean(work, env)
+    assert "staged files are damaged" in r.stderr and "Add the document again" in r.stderr
     assert (md / "docs/v/t/v1/manifest.tsv").read_bytes() == manifest and _e_text(published) == old_text
-    assert (md / ".pending.json").exists()  # kept for the operator rather than published damaged
+    assert not (md / ".pending.json").exists() and not (md / plan["stage"]).exists()
+    assert (tmp_path / plan["row"]["raw_path"]).is_file()  # the new original stays for adding it again
 
 
 def test_recovery_checks_markdown_already_renamed_into_place(tmp_path, env, golden, monkeypatch):
@@ -4824,3 +4830,155 @@ def test_imported_image_keeps_its_title_as_text(tmp_path, env):
     assert "a_assets/fig_001.png | plot]" in line
     line, = [l for l in docrag(["grep", "see"], work, env).stdout.splitlines() if "see" in l]
     assert line.count("[figure: ") == 1 and "fig_002.png | raw]" in line
+
+
+# ---------- accented names: NFC and NFD are one document (docs/STORE_FORMAT.md, from docrag 0.5.1) ----------
+
+NFC, NFD = "café", "café"
+
+
+def _f_add(tmp_path, env, name: str, text: str, version: str, *extra: str, code: int = 0) -> dict | None:
+    """Add a file of that name (in a folder of its own, so both forms can exist) to tmp_path/s; its result row."""
+    folder = tmp_path / f"in-{len(list(tmp_path.glob('in-*')))}"
+    folder.mkdir()
+    (folder / name).write_text(text)
+    r = add(tmp_path / "s", [folder / name], tmp_path, env, vendor="v", tool="t", version=version, extra=list(extra))
+    assert r.returncode == code, r.stderr
+    rows = json.loads(r.stdout)["results"]
+    return rows[0] if rows else None
+
+
+def _f_rows(tmp_path) -> dict[str, tuple[str, bool]]:
+    """version -> (name, latest) for every stored document of v/t (one per version here)."""
+    out = {}
+    for manifest in sorted((tmp_path / "s/md/docs/v/t").glob("*/manifest.tsv")):
+        for line in manifest.read_text(encoding="utf-8").splitlines()[1:]:
+            cols = line.split("\t")
+            out[cols[6]] = (cols[0].split("/", 4)[4], cols[7] == "true")
+    return out
+
+
+def _f_old_store(tmp_path, env, latest_both: bool = True) -> None:
+    """The store docrag 0.5.0 left for NFC as version 1 and NFD as version 2: each under its own form, each latest."""
+    _f_add(tmp_path, env, f"{NFC}.md", "# Doc\ntoken one", "1")
+    _f_add(tmp_path, env, f"{NFC}.md", "# Doc\ntoken two", "2")
+    root = tmp_path / "s"
+    for path in [*root.glob(f"md/docs/v/t/v2/{NFC}*"), *root.glob(f"raw/docs/v/t/v2-*/{NFC}*")]:
+        path.rename(path.with_name(path.name.replace(NFC, NFD)))
+    second, first = (root / f"md/docs/v/t/{v}/manifest.tsv" for v in ("v2", "v1"))
+    second.write_bytes(second.read_bytes().replace(NFC.encode(), NFD.encode()))
+    if latest_both:
+        first.write_bytes(first.read_bytes().replace(b"\tfalse\t", b"\ttrue\t"))
+
+
+def _f_files(tmp_path) -> dict[str, bytes]:
+    return {p.relative_to(tmp_path).as_posix(): p.read_bytes() for p in (tmp_path / "s").rglob("*")
+            if p.is_file() and not p.name.startswith(".")}
+
+
+@pytest.mark.parametrize("first, second", [(NFC, NFD), (NFD, NFC)], ids=["nfc-nfd", "nfd-nfc"])
+def test_both_forms_of_an_accented_name_are_one_document(tmp_path, env, first, second):
+    row = _f_add(tmp_path, env, f"{first}.md", "# Doc\ntoken one", "1")
+    assert row["path"] == f"docs/v/t/v1/{NFC}.md.zst" and row["raw_path"].endswith(f"/{NFC}.md")
+    before = _f_files(tmp_path)
+    again = _f_add(tmp_path, env, f"{second}.md", "# Doc\ntoken one", "1")
+    assert again["status"] == "already_ingested" and again["path"] == row["path"] and _f_files(tmp_path) == before
+    _f_add(tmp_path, env, f"{second}.md", "token changed", "1", code=3)
+    _f_add(tmp_path, env, f"{second}.md", "# Doc\ntoken two", "2")
+    assert _f_rows(tmp_path) == {"v1": (f"{NFC}.md.zst", False), "v2": (f"{NFC}.md.zst", True)}
+    found = docrag(["grep", "token", "--md", str(tmp_path / "s/md")], tmp_path, env)
+    assert "token two" in found.stdout and "token one" not in found.stdout
+
+
+def test_a_document_stored_under_the_other_form_is_found_and_kept(tmp_path, env):
+    """docrag 0.5.0 stored names as given."""
+    _f_old_store(tmp_path, env, latest_both=False)
+    before = _f_files(tmp_path)
+    for form in (NFC, NFD):
+        row = _f_add(tmp_path, env, f"{form}.md", "# Doc\ntoken two", "2")
+        assert row["status"] == "already_ingested" and row["path"] == f"docs/v/t/v2/{NFD}.md.zst"
+        assert row["raw_path"].endswith(f"/{NFD}.md")
+    assert _f_files(tmp_path) == before
+    row = _f_add(tmp_path, env, f"{NFC}.md", "# Doc\ntoken two", "2", "--reconvert")
+    assert row["status"] == "ingested" and _f_files(tmp_path) == before  # rebuilt in place, the original too
+    _f_add(tmp_path, env, f"{NFC}.md", "# Doc\ntoken two, corrected", "2", code=3)
+    _f_add(tmp_path, env, f"{NFC}.md", "# Doc\ntoken two, corrected", "2", "--replace")
+    assert _f_rows(tmp_path) == {"v1": (f"{NFC}.md.zst", False), "v2": (f"{NFD}.md.zst", True)}
+    assert len(list((tmp_path / "s/archive").rglob("*.md"))) == 1
+
+
+def test_a_store_holding_both_forms_reads_as_before_until_the_next_add(tmp_path, env):
+    _f_old_store(tmp_path, env)
+    md = ["--md", str(tmp_path / "s/md")]
+    r = docrag(["grep", "token", *md], tmp_path, env)
+    assert r.returncode == 0 and "token one" in r.stdout and "token two" in r.stdout and "arning" not in r.stdout + r.stderr
+    for form, version, text in ((NFC, "v1", "token one"), (NFD, "v2", "token two")):
+        path = f"docs/v/t/{version}/{form}.md.zst"
+        read = docrag(["read", path, *md], tmp_path, env)
+        assert read.returncode == 0 and text in read.stdout and "arning" not in read.stdout + read.stderr
+        stat = docrag(["stat", path, *md], tmp_path, env)
+        assert stat.returncode == 0 and "arning" not in stat.stdout + stat.stderr
+        assert "v1" in stat.stdout and "v2" in stat.stdout, stat.stdout  # versions of one document
+    assert _f_add(tmp_path, env, f"{NFD}.md", "token three", "3")["path"] == f"docs/v/t/v3/{NFC}.md.zst"
+    assert _f_rows(tmp_path) == {"v1": (f"{NFC}.md.zst", False), "v2": (f"{NFD}.md.zst", False), "v3": (f"{NFC}.md.zst", True)}
+
+
+def test_folders_archives_and_scopes_are_stored_as_nfc(tmp_path, env):
+    import zipfile
+
+    with zipfile.ZipFile(tmp_path / "docs.zip", "w") as z:
+        z.writestr(f"{NFD}/{NFD}.md", "# in a folder")
+        z.writestr("plain.md", "# plain")
+    scope = dict(vendor=NFD, tool=NFD, version=NFD)
+    r = add(tmp_path / "s", [tmp_path / "docs.zip"], tmp_path, env, **scope)
+    assert r.returncode == 0, r.stderr
+    base = f"docs/{NFC}/{NFC}/v{NFC}"
+    assert [row["path"] for row in json.loads(r.stdout)["results"]] == [f"{base}/{NFC}/{NFC}.md.zst", f"{base}/plain.md.zst"]
+    source = tmp_path / "a.md"
+    source.write_text("# named")
+    for given in (scope, dict(vendor=NFC, tool=NFC, version=NFC)):
+        r = add(tmp_path / "s", [source], tmp_path, env, **given, extra=["--name", f"{NFD}/a.md"])
+        assert r.returncode == 0 and json.loads(r.stdout)["results"][0]["path"] == f"{base}/{NFC}/a.md.zst"
+    # A vendor folder docrag 0.5.0 made in the other form is used, not doubled.
+    old = tmp_path / "s/md/docs"
+    (old / f"n{NFD}").mkdir()
+    r = add(tmp_path / "s", [source], tmp_path, env, vendor=f"n{NFC}", tool="t")
+    assert r.returncode == 0 and sorted(p.name for p in old.iterdir()) == sorted([NFC, f"n{NFD}"])
+
+
+def test_inputs_that_differ_only_in_form_collide(tmp_path, env):
+    """As two names that differ only in case do."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / f"{NFC}.md").write_text("one")
+    (docs / f"{NFD}.md").write_text("two")
+    r = add(tmp_path / "s", [docs], tmp_path, env)
+    assert r.returncode == 1 and "Source names differ only in how their accents are encoded." in r.stderr, r.stderr
+    assert json.loads(r.stdout) == {"results": []}
+
+
+@pytest.mark.parametrize("link, file", [(NFC, NFD), (NFD, NFC), (NFD, NFD)],
+                         ids=["nfc-nfd", "nfd-nfc", "nfd-nfd"])
+def test_image_links_find_files_in_the_other_form(tmp_path, env, link, file):
+    docs = tmp_path / "docs" / NFD
+    docs.mkdir(parents=True)
+    (docs / "a.md").write_text(f"![x]({link}.png)")
+    (docs / f"{file}.png").write_bytes(png_bytes())
+    r = add(tmp_path / "s", [tmp_path / "docs"], tmp_path, env, vendor="v", tool="t", version="1")
+    assert r.returncode == 0 and "warnings" not in json.loads(r.stdout)["results"][0], r.stdout
+    assert (tmp_path / f"s/md/docs/v/t/v1/{NFC}/a_assets/fig_001.png").is_file()
+
+
+def test_a_onedrive_sync_keeps_the_address_and_stores_nfc(tmp_path, env):
+    """The source address names the file as it is on the disk; the stored name is NFC, and a second sync finds it."""
+    folder = tmp_path / "drive"
+    folder.mkdir()
+    (folder / f"{NFD}.md").write_text("# Doc")
+    write_cfg(tmp_path, md=tmp_path / "md")
+    sync = ["onedrive", str(folder), "--debounce-minutes", "0", "--vendor", "v", "--tool", "t", "--source-url-base", "https://sp/x"]
+    first, second = (docrag(sync, tmp_path, env) for _ in range(2))
+    assert first.returncode == second.returncode == 0, first.stderr + second.stderr
+    row, = json.loads(first.stdout)["ingested"]
+    assert row["path"].endswith(f"/{NFC}.md.zst")
+    assert "https://sp/x/cafe%CC%81.md" in (tmp_path / row["path"].join(["md/", ""])).with_name("manifest.tsv").read_text()
+    assert json.loads(second.stdout)["unchanged"] == 1 and not json.loads(second.stdout)["ingested"]

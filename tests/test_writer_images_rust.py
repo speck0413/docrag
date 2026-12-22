@@ -22,7 +22,7 @@ import pytest
 
 from conftest import docrag, py_ingest, write_cfg
 from image_kinds import damaged, kinds
-from test_writer_publish_rust import ARGS, both, portable, setup, write  # noqa: F401 (setup is a fixture)
+from test_writer_publish_rust import ARGS, add, answer, both, portable, setup, write  # noqa: F401 (setup is a fixture)
 
 
 def exact_tree(root: Path) -> dict:
@@ -183,13 +183,14 @@ def test_link_refusals_match(setup, golden):
     tmp_path, env = setup
     png = kinds()["png_RGB.png"]
     docs = write(tmp_path / "docs", {
-        "alias.md": "![x](old_assets/fig_001.png)\n",
-        "ok.md": "![x](pic.png)\n", "pic.png": png,
+        "alias.md": "![x](old_assets/fig_001.png)\n", "pic.png": png,
     })
     r = both(tmp_path, env, golden, str(docs / "alias.md"), *ARGS, "--version", "1")
     assert r.returncode == 1 and "on its own because its image link old_assets/fig_001.png" in r.stderr
-    r = both(tmp_path, env, golden, str(docs), *ARGS, "--version", "1")
-    assert r.returncode == 1 and "because image link old_assets/fig_001.png is missing" in r.stderr
+    r = add(tmp_path, env, "rs", [str(docs), *ARGS, "--version", "1"])
+    # docrag 0.4 had an ok.md in this folder too and left it out; docrag 0.5.1 would add it (test_writer_batches.py).
+    was = golden.depart(lambda: answer(add(tmp_path, env, "py", [str(docs), *ARGS, "--version", "1"]), tmp_path / "py"))
+    assert r.returncode == was["code"] == 1 and "because image link old_assets/fig_001.png is missing" in r.stderr
     # urlsplit's own refusals end the add, as in Python.
     for link, says in [("http://[bad/a.png", "Invalid IPv6 URL"), ("//x[::1]/a.png", "Invalid IPv6 URL"),
                        ("//[::1]x/a.png", "Invalid IPv6 URL"), ("http://[1.2.3.4]/a.png", "IPv4 address"),
@@ -245,9 +246,17 @@ def test_reimports_replacements_and_missing_images_match(setup, golden):
     (docs / "b.jpg").unlink()
     run(str(docs / "other.md"))
     (tmp_path / "a.png").rename(docs / "a.png")
-    run(str(docs), "--replace", code=1, says="some linked images are missing")
+    # guide.md is refused without its image. docrag 0.4 stopped there; docrag 0.5.1 still completes other.md.
+    r = add(tmp_path, env, "rs", [str(docs), "--replace", *ARGS, "--version", "1"])
+    golden.depart(lambda: answer(add(tmp_path, env, "py", [str(docs), "--replace", *ARGS, "--version", "1"]), tmp_path / "py"))
+    golden.depart(lambda: exact_tree(tmp_path / "py"))
+    assert r.returncode == 1 and "some linked images are missing" in r.stderr and "Published 1 of 2 files" in r.stderr
+    assert [row["path"].rsplit("/", 1)[1] for row in json.loads(r.stdout)["results"]] == ["other.md.zst"]
     (docs / "b.jpg").write_bytes(images["jpeg_sub0.jpg"])
-    run(str(docs), "--replace")
+    r = add(tmp_path, env, "rs", [str(docs), "--replace", *ARGS, "--version", "1"])
+    golden.depart(lambda: answer(add(tmp_path, env, "py", [str(docs), "--replace", *ARGS, "--version", "1"]), tmp_path / "py"))
+    assert r.returncode == 0 and [row["status"] for row in json.loads(r.stdout)["results"]] == ["already_ingested"] * 2
+    same_stores(tmp_path, golden)  # the same store in the end
 
 
 def test_archives_bring_their_images(setup, golden):
@@ -302,3 +311,43 @@ def test_github_import_brings_images(tmp_path, env, golden):
     assert "Missing image gone.png" in rs
     # The manifest records the repository's URL as its source.
     assert len(figures(same_stores(tmp_path, golden, mask=repo.parents[1].as_uri()))) == 2
+
+
+def run_add(tmp_path, env, docs):
+    return docrag(["add", str(docs), *ARGS, "--version", "1", "--no-compress", "--md", str(tmp_path / "s/md"),
+                   "--raw", str(tmp_path / "s/raw"), "--archive", str(tmp_path / "s/archive")], tmp_path, env)
+
+
+def test_an_animated_png_with_an_empty_first_frame_is_refused(setup):
+    """Its frame has no rows, which made the reader panic. Pillow's sentence, as docrag 0.4 gave it."""
+    import struct
+
+    from image_kinds import _chunk
+
+    tmp_path, env = setup
+    png = kinds()["png_RGBA.png"]
+    w, h = struct.unpack(">II", png[16:24])
+    for size in ((w, 0), (0, h)):
+        frame = _chunk(b"acTL", struct.pack(">II", 1, 0)) + _chunk(b"fcTL", struct.pack(">IIIIIHHBB", 0, *size, 0, 0, 1, 10, 0, 0))
+        docs = write(tmp_path / f"docs{size[0]}", {"page.md": "![x](x.png)\n", "x.png": png[:33] + frame + png[33:]})
+        r = run_add(tmp_path, env, docs)
+        assert r.returncode == 1 and "panicked" not in r.stderr, r.stderr
+        assert "Could not finish page.md. tile cannot extend outside image." in r.stderr, r.stderr
+
+
+def test_backslashes_in_titles_and_paths_are_unescaped_once(setup):
+    """`\\\\_` is an escaped backslash and a plain `_`, as in docrag 0.4 (its `re.sub` takes the pair at once). docrag
+    0.5.0 read the second backslash as an escape too: titles lost it, and a link found another file's image."""
+    tmp_path, env = setup
+    png = kinds()["png_RGB.png"]
+    docs = write(tmp_path / "docs", {
+        "page.md": "![t](a.png \"C:\\\\_build\\\\\\*.c\")\n![escaped](b\\_c.png) ![backslash](b\\\\_c.png)\n",
+        "a.png": png, "b_c.png": png})
+    r = run_add(tmp_path, env, docs)
+    assert r.returncode == 0, r.stderr
+    md, = (tmp_path / "s/md").rglob("page.md")
+    # title C:\_build\*.c, each special character escaped once; the second path names b\_c.png, which is not b_c.png
+    assert md.read_text() == ("![t](<page_assets/fig_001.png>) (C:\\\\\\_build\\\\\\*.c)\n"
+                              "![escaped](<page_assets/fig_002.png>) ![backslash](b\\\\_c.png)\n")
+    warnings = json.loads(r.stdout)["results"][0]["warnings"]
+    assert len(warnings) == 1 and "Missing image b\\\\_c.png" in warnings[0], warnings

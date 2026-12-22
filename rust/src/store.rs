@@ -434,7 +434,7 @@ pub fn publication(root: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
-pub fn snapshot<T>(root: &Path, read: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub fn snapshot<T>(root: &Path, read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     targeted_snapshot(root, &[] as &[&str], read)
 }
 
@@ -461,7 +461,7 @@ fn pending_affects(root: &Path, paths: &[impl AsRef<str>]) -> bool {
         (parts.len() == 5).then(|| {
             let name = parts[4].strip_suffix(".zst").unwrap_or(parts[4]);
             let name = if assets { format!("{}_assets/", name.strip_suffix(".md").unwrap_or(name)) } else { name.to_string() };
-            unicase::UniCase::new(format!("{}/{}/{}/{}", parts[0], parts[1], parts[2], name)).to_folded_case()
+            unicase::UniCase::new(nfc(&format!("{}/{}/{}/{}", parts[0], parts[1], parts[2], name))).to_folded_case()
         })
     };
     let slot = |path: &str| slot_of(path, false);
@@ -480,23 +480,45 @@ fn pending_affects(root: &Path, paths: &[impl AsRef<str>]) -> bool {
         })
 }
 
+/// How long a read waits for a publication to finish, or repeats because one landed while it ran. A publication
+/// takes well under a second, so only an interrupted add, or adds without a pause, outlast this.
+const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn targeted_snapshot<T>(
     root: &Path,
     paths: &[impl AsRef<str>],
-    read: impl FnOnce() -> Result<T, String>,
+    mut read: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
+    let started = std::time::Instant::now();
+    loop {
+        match snapshot_once(root, paths, &mut read) {
+            Err(Moved) if started.elapsed() < UPDATE_WAIT => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(Moved) => return Err(UPDATING.into()),
+            Ok(result) => return result,
+        }
+    }
+}
+
+/// The store changed, or is changing, under a read.
+struct Moved;
+
+fn snapshot_once<T>(
+    root: &Path,
+    paths: &[impl AsRef<str>],
+    read: &mut impl FnMut() -> Result<T, String>,
+) -> Result<Result<T, String>, Moved> {
     // Check the journal inside the two token reads. A writer publishes its
     // new token before removing the journal, even during crash recovery.
     let pending = || pending_affects(root, paths);
-    let token = publication(root)?;
+    let token = publication(root).map_err(|_| Moved)?;
     if pending() {
-        return Err(UPDATING.into());
+        return Err(Moved);
     }
     let result = read();
-    if pending() || publication(root)? != token {
-        return Err(UPDATING.into());
+    if pending() || publication(root).ok() != Some(token) {
+        return Err(Moved);
     }
-    result
+    Ok(result)
 }
 
 #[derive(Default)]
@@ -709,6 +731,21 @@ pub fn doc_key(m: &Meta) -> String {
         m.tool,
         unicase::UniCase::new(rest).to_folded_case()
     )
+}
+
+/// A name in Unicode NFC, the form new documents are stored under (docs/STORE_FORMAT.md).
+pub fn nfc(name: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_normalization::{is_nfc, UnicodeNormalization};
+    if is_nfc(name) { name.into() } else { name.nfc().collect::<String>().into() }
+}
+
+/// [`doc_key`] for either form of an accented name: what the writer takes for one document. Reads that decide which
+/// version is current keep `doc_key`, since an older store can hold both forms, each marked latest.
+pub fn logical_key(m: &Meta) -> String {
+    match nfc(&m.md_path) {
+        std::borrow::Cow::Borrowed(_) => doc_key(m),
+        std::borrow::Cow::Owned(md_path) => doc_key(&Meta { md_path, ..m.clone() }),
+    }
 }
 
 // ---------- read commands ----------
@@ -945,11 +982,11 @@ fn local_stat(md_root: &Path, originals: &Originals, rel: &str) -> Value {
         Err(e) => return json!({"path": norm, "error":e}),
     };
     let m = meta_for(manifests, norm, &content);
-    let key = doc_key(&m);
+    let key = logical_key(&m);
     let mut versions: Vec<(String, Value)> = manifests
         .rows
         .values()
-        .filter(|o| doc_key(o) == key)
+        .filter(|o| logical_key(o) == key)
         .map(|o| {
             (
                 o.md_path.clone(),
@@ -2207,13 +2244,34 @@ fn figure_read_stops_one_byte_past_the_remaining_budget() {
 }
 
 #[test]
-fn snapshot_detects_a_whole_publication_between_checks() {
+fn snapshot_repeats_a_read_that_a_publication_overlapped() {
     let store = tempfile::tempdir().unwrap();
+    let mut reads = 0;
     let result = snapshot(store.path(), || {
-        fs::write(store.path().join(".publication"), b"next").unwrap();
-        Ok("mixed")
+        reads += 1;
+        if reads == 1 {
+            fs::write(store.path().join(".publication"), b"next").unwrap();
+            return Ok("mixed");
+        }
+        Ok("whole")
     });
-    assert_eq!(result.unwrap_err(), UPDATING);
+    assert_eq!((result.unwrap(), reads), ("whole", 2));
+}
+
+#[test]
+fn snapshot_waits_for_a_publication_but_not_for_ever() {
+    let store = tempfile::tempdir().unwrap();
+    let pending = store.path().join(".pending.json");
+    fs::write(&pending, "[]").unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fs::remove_file(&pending).unwrap();
+        });
+        assert_eq!(snapshot(store.path(), || Ok("whole")).unwrap(), "whole");
+    });
+    fs::write(&pending, "[]").unwrap();
+    assert_eq!(snapshot(store.path(), || Ok("mixed")).unwrap_err(), UPDATING);
 }
 
 pub fn owner_id(root: &Path) -> Option<String> {

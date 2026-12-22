@@ -242,3 +242,23 @@ def test_an_add_rebuilds_only_the_python_indexes_it_touches(tmp_path, env):
     assert (builder("1.0"), builder("2.0")) == ("python", "rust")
     assert index(md, env) == {"indexed": ["docs/acme/widget/v1.0"], "up_to_date": 1}
     assert (builder("1.0"), builder("2.0")) == ("rust", "rust")
+
+
+def test_a_damaged_document_keeps_only_its_folder_from_the_index(tmp_path, env):
+    """One damaged document in an old version folder: the other folders are indexed, the error names the folder, and
+    the exit code is 1. docrag 0.4 stopped at the first such folder, which left the rest of the store unsearchable."""
+    md = store_with_docs(tmp_path, env)
+    src = tmp_path / "in" / "pump.md"
+    for version in ("2.0", "3.0", "4.0"):
+        src.write_text(f"# Pump {version}\n\nflow\n")
+        r = docrag(["add", str(src), "--vendor", "z", "--tool", "z", "--version", version, *roots(md), "--no-index"], tmp_path, env)
+        assert r.returncode == 0, r.stderr
+    for version in ("v2.0", "v3.0"):
+        path, = (md / "docs/z/z" / version).glob("*.zst")
+        path.chmod(0o644)
+        path.write_bytes(path.read_bytes()[:9])
+    r = index(md, env, code=1)
+    assert "Could not index 2 of 4 folders" in r.stderr, r.stderr
+    assert "docs/z/z/v2.0: Cannot read docs/z/z/v2.0/pump.md.zst" in r.stderr and "docs/z/z/v3.0: " in r.stderr
+    assert (md / FOLDER / INDEX_DIR / "meta.json").is_file() and (md / "docs/z/z/v4.0" / INDEX_DIR / "meta.json").is_file()
+    assert not (md / "docs/z/z/v2.0" / INDEX_DIR).exists()

@@ -13,7 +13,7 @@ mod graph;
 pub mod sharepoint;
 
 use crate::writer::fs::Shown;
-use crate::store::{self, Meta};
+use crate::store::{self, nfc, Meta};
 use crate::writer::lock::{Lock, WRITER_WAIT};
 use crate::writer::{self, publish};
 use serde_json::Value;
@@ -229,6 +229,23 @@ pub fn refresh_index(o: &SyncOpts, touched: &mut [Value]) -> Result<Vec<String>,
 }
 
 impl SyncOpts {
+    /// Settings for a store in `folder`.
+    #[cfg(test)]
+    pub fn for_test(folder: &Path) -> SyncOpts {
+        SyncOpts {
+            md: folder.join("md"),
+            raw: folder.join("raw"),
+            archive: folder.join("archive"),
+            category: "docs".into(),
+            vendor: "acme".into(),
+            tool: "board".into(),
+            compress: true,
+            index: false,
+            docmill: String::new(),
+            caption: None,
+        }
+    }
+
     fn roots(&self) -> Result<writer::Roots, String> {
         writer::Roots::resolve(&self.md, &self.raw, &self.archive).map_err(|e| e.to_string())
     }
@@ -319,8 +336,9 @@ fn execute(cmd: SyncCmd, config: Option<&Path>) -> Result<i32, IngestError> {
         }
         SyncCmd::Sharepoint { url, tenant_id, client_id, no_backfill, .. } => {
             prepare(&o).map_err(fail)?;
-            let token = graph::device_code_login(&tenant_id, &client_id, &o.md).map_err(fail)?;
-            sharepoint::pull_from_sharepoint(&url, &token, &o, !no_backfill, None).map_err(fail)?
+            let login = |interactive| graph::device_code_login(&tenant_id, &client_id, &o.md, interactive);
+            let session = graph::Session::new(login(true).map_err(fail)?, || login(false));
+            sharepoint::pull_from_sharepoint(&url, &session, &o, !no_backfill, None).map_err(fail)?
         }
     };
     println!("{}", py_dumps(&report, Some(2), true));
@@ -338,7 +356,7 @@ fn options(cfg: &crate::engine::Config, c: &Common) -> Result<SyncOpts, String> 
     let crate::engine::Source::Local { md_dir, originals, .. } = target else {
         return Err("Run syncs on the writer host with a local store. Pass --md, --raw and --archive.".into());
     };
-    if !cfg.categories.iter().any(|x| x == &c.category) {
+    if !cfg.categories.iter().any(|x| nfc(x) == nfc(&c.category)) {
         let list = if cfg.categories.is_empty() { "none".to_string() } else { cfg.categories.join(", ") };
         return Err(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured name or add it to categories above [paths] in docrag.toml.", c.category));
     }
@@ -350,14 +368,15 @@ fn options(cfg: &crate::engine::Config, c: &Common) -> Result<SyncOpts, String> 
             return Err(format!("invalid {what}: {value}"));
         }
     }
+    let [category, vendor, tool] = writer::plan::stored_scope(&md_dir, &c.category, &c.vendor, &c.tool).map_err(|e| e.to_string())?;
     Ok(SyncOpts {
         docmill: publish::docmill_path(cfg),
         md: md_dir,
         raw: originals.raw,
         archive: originals.archive,
-        category: c.category.clone(),
-        vendor: c.vendor.clone(),
-        tool: c.tool.clone(),
+        category,
+        vendor,
+        tool,
         compress: !c.no_compress,
         index: if c.index { true } else if c.no_index { false } else { cfg.search },
         caption: (!c.caption_url.is_empty()).then(|| (c.caption_url.clone(), c.caption_model.clone())),
@@ -478,9 +497,7 @@ pub fn graph_owners(md: &Path) -> Result<Vec<(String, Identity)>, String> {
 
 // ---------- names (ports of 0.4's store.py) ----------
 
-pub fn fold(s: &str) -> String {
-    unicase::UniCase::new(s).to_folded_case()
-}
+pub use crate::writer::plan::fold;
 
 pub fn ext_lower(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
@@ -526,13 +543,16 @@ pub fn markdown_names<'a>(names: impl IntoIterator<Item = &'a str>, rows: &[Meta
     let mut stored_paths: HashMap<String, String> = HashMap::new();
     let mut existing: HashMap<String, String> = HashMap::new();
     for m in rows {
-        let rel = source_name(m);
+        let stored = source_name(m);
+        let rel = nfc(&stored).into_owned();
         let path = md_rest(m);
         if !target.is_empty() && m.version.to_lowercase() == target {
             if folded.contains(&fold(&rel)) && !names.contains(rel.as_str()) {
                 return Err("The source path differs only by case. Use its stored spelling.".into());
             }
-            existing.entry(rel.clone()).or_insert_with(|| path.clone());
+            if stored == rel || !existing.contains_key(&rel) {
+                existing.insert(rel.clone(), path.clone());
+            }
             stored_paths.insert(fold(&path), path.clone());
         }
         if m.is_latest || !owners.contains_key(&fold(&path)) {
@@ -568,6 +588,9 @@ pub fn markdown_names<'a>(names: impl IntoIterator<Item = &'a str>, rows: &[Meta
                 }
                 _ => md_name_for(rel),
             };
+            // As `plan::markdown_names`: earlier versions lend their spelling in NFC, this version's stays.
+            let path = nfc(&path).into_owned();
+            let path = stored_paths.get(&fold(&path)).filter(|s| nfc(s) == path).cloned().unwrap_or(path);
             result.insert(rel.to_string(), path);
         }
     }
@@ -576,7 +599,7 @@ pub fn markdown_names<'a>(names: impl IntoIterator<Item = &'a str>, rows: &[Meta
         return Err("Several originals need the same Markdown name. Rename one and retry.".into());
     }
     let folded_values: HashSet<String> = result.values().map(|p| fold(p)).collect();
-    if folded_values.len() != result.len() || result.values().any(|p| stored_paths.get(&fold(p)).is_some_and(|s| s != p)) {
+    if folded_values.len() != result.len() || result.values().any(|p| stored_paths.get(&fold(p)).is_some_and(|s| nfc(s) != nfc(p))) {
         return Err("Markdown paths differ only by case. Rename one and retry.".into());
     }
     let all: Vec<&String> = stored_paths.values().chain(result.values()).collect();

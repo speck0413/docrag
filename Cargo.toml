@@ -1,6 +1,6 @@
 [package]
 name = "docrag"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 license = "MIT"
 description = "Documentation store for AI agents: grep, read, figures, citations and semantic search over local folders and docrag servers"
@@ -36,6 +36,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 toml = "0.8"
 ureq = { version = "~3.5", default-features = false, features = ["json", "rustls"] }
 unicase = "2.10"
+unicode-normalization = "0.1"
 url = "2.5"
 walkdir = "2.5"
 zstd = "0.13"

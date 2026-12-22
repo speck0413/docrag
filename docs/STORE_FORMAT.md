@@ -124,9 +124,18 @@ UTF-8, tab-separated, `\n` line ends, one header row, rows sorted by `md_path`. 
 
 `is_latest` is per document. A document is identified by category, vendor, tool and its path below the version
 folder. Compare this relative path with Unicode case folding after removing the final storage suffix `.zst`.
+Before folding, writers bring names to Unicode NFC, so the two encodings of an accented name (NFC, one character for
+`é`, and NFD, `e` and a combining accent, as macOS writes it) name one document. New documents, and new category,
+vendor, tool and version folders, are stored under the NFC form. Stored names never change: an add uses an existing
+folder in either form, and a retry or replacement within a version keeps the document's stored spelling. Two inputs
+of one add that differ only in form are rejected like names that differ only in case. Originals are never altered.
+Stores written before docrag 0.5.1 can hold both forms of a name, each marked latest. Readers answer them as before,
+as separate documents without a warning, except that `stat` lists the versions of both forms. The next add that
+publishes the document as latest, in either form, clears the flag of every other row of both.
 The version is component four. Adding a new latest version marks only that document's other versions `false`.
+Replacing a document within its version keeps its flag (an add marked not latest still clears it).
 
-Across versions, a case-only source rename keeps the established Markdown spelling, including subfolders.
+Across versions, a case-only source rename keeps the established Markdown spelling (in NFC), including subfolders.
 The original retains its supplied name. Within one version or input batch, case-only collisions are rejected.
 Readers validate the category priority and the lowercase digest prefix in each original path.
 A Markdown file with no manifest row remains readable by path. Readers warn when a manifest
@@ -251,8 +260,12 @@ Built by `docrag index`, and refreshed by `docrag add` when `search = true`.
   Restore missing originals or shorten the input path and ingest the affected document again.
   If a document rename fails, restore its previous figures and omit that plan from publication; if
   restoring them fails too, keep the plan journalled.
+  Writers sync the staged Markdown and figures to the disk before they write the journal that names them, so
+  a power cut can't leave the journal without its files. (Before docrag 0.5.1 it could.) If staged files are damaged
+  all the same, replay drops that plan when its stage still holds everything it would move in, so nothing of it was
+  published. It keeps the plan's original in `raw/` for adding the document again. Otherwise the plan stays journalled.
   A private stage and `md/.pending.json` allow the next add with the same roots to finish interrupted publication.
-  When recovery rolls back a plan, it first lists that plan's new original in `md/.unused-originals.json`
+  When recovery rolls back a plan for any other reason, it first lists that plan's new original in `md/.unused-originals.json`
   (a JSON list of manifest rows). Then it updates the journal. After that, and again at the start of every later
   recovery, it removes each listed original that no manifest row and no journalled plan uses, then the list.
   Readers ignore the file.
@@ -301,6 +314,13 @@ Within a category, vendor and tool, a drive and item ID keeps its first logical 
 path across moves and renames, including spelling changes. New revisions record the new
 original name and source URL. Existing revisions keep their original names. Conflicting
 destinations or multiple paths for one identity require reconciliation before checkpointing.
+
+`source_version` is Graph's version ID. A sync does not download a revision again when the
+key was reserved for that drive and item ID before the run, the row names the same version ID,
+the original on disk still matches `raw_sha256` and the Markdown is complete. An older version
+must also have the size Graph lists. The current version (also with `--no-backfill`, which has no
+version ID) must be the latest row, and its original must match the hash Graph gives of the
+item's current content; without that hash it is downloaded and compared.
 
 ## Original access and linked figures
 

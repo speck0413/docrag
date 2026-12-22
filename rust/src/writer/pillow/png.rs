@@ -347,6 +347,9 @@ pub fn open(data: &[u8]) -> Result<Rgba> {
     // The tile: the whole image, or the first frame's box when an fcTL came first.
     let (x0, y0, x1, y1) = s.bbox.unwrap_or((0, 0, width, height));
     let (tw, th) = (x1 - x0, y1 - y0);
+    if tw == 0 || th == 0 {
+        return Err(Failure::Other("tile cannot extend outside image".into())); // ZipDecode's setimage
+    }
     // load(): the image data of consecutive IDAT (or fdAT) chunks, decoded row by row.
     let mut feed = Feed { data, at: idat_at, left: idat_len, done: false };
     let channels: usize = match color { 0 | 3 => 1, 2 => 3, 4 => 2, _ => 4 };
