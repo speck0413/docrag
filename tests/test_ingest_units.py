@@ -115,6 +115,7 @@ def test_onedrive_restores_original(tmp_path, env):
     first = out(onedrive(tmp_path, env, sync, "--debounce-minutes", "0", vendor="v", tool="t"))["ingested"][0]
     original = tmp_path / first["raw_path"]
     original.chmod(0o600)
+    original.chmod(0o644)  # originals are read-only, which Windows does not delete
     original.unlink()
     result = out(onedrive(tmp_path, env, sync, "--debounce-minutes", "0", vendor="v", tool="t"))
     assert not result["unchanged"] and result["ingested"][0]["version"] == first["version"]
@@ -641,6 +642,7 @@ def test_graph_does_not_download_what_the_store_holds(tmp_path, env, graph):
     (md / rows["v1.0", "a.md"]["md_path"]).write_bytes(b"broken")
     again(["i1/versions/1.0/content"], ingested=1, already_ingested=3)
     original = tmp_path / rows["v2.0", "sub/b.md"]["raw_path"]
+    original.chmod(0o644)  # originals are read-only, which Windows does not delete
     original.unlink()
     again(["i2/content"], already_ingested=4)
     assert original.read_bytes() == b"# i2 2.0\n"
