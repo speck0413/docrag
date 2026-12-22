@@ -799,8 +799,8 @@ def test_slow_drip_deadline(tmp_path, env, serve):
 
 
 def test_mid_batch_failure_and_retry(tmp_path, env):
-    """A document that fails in the middle of a batch stops the add: the ones before it stay published and are
-    reported, and rerunning the same command skips them. (The disk-full sentence for such a failure is checked by
+    """A document that fails in the middle of a batch is reported, the others are published (docrag 0.4 stopped at it,
+    so it kept out everything after it), and rerunning the same command skips them. (The disk-full sentence for such a failure is checked by
     the cargo test writer::publish::tests::failures_read_as_cli_py_words_them.)"""
     from conftest import add
 
@@ -811,14 +811,14 @@ def test_mid_batch_failure_and_retry(tmp_path, env):
     paths[1].write_text("bad\n")
     first = add(tmp_path / "store", paths, tmp_path, env)
     assert first.returncode == 1
-    assert "Published 1 of 3 files" in first.stderr and "Rerunning the same command skips" in first.stderr
+    assert "Published 2 of 3 files" in first.stderr and "Rerunning the same command skips" in first.stderr
     assert "1.html" in first.stderr, first.stderr
     rows = json.loads(first.stdout)["results"]
-    assert [row["path"].rsplit("/", 1)[1] for row in rows] == ["0.md.zst"]
+    assert [row["path"].rsplit("/", 1)[1] for row in rows] == ["0.md.zst", "2.md.zst"]
     paths[1].write_text("fixed\n")
     rerun = add(tmp_path / "store", paths, tmp_path, env)
     assert rerun.returncode == 0, rerun.stderr
-    assert [row["status"] for row in json.loads(rerun.stdout)["results"]] == ["already_ingested", "ingested", "ingested"]
+    assert [row["status"] for row in json.loads(rerun.stdout)["results"]] == ["already_ingested", "ingested", "already_ingested"]
 
 
 def test_batch_conversion_failure_reports_progress(tmp_path, env):
@@ -882,8 +882,8 @@ def test_interactive_folder_batches_and_prompts_only_for_conflicts(tmp_path, env
             os.close(slave)
         assert r.returncode == (3 if answer == b"n\n" else 0), r.stderr
         assert r.stderr.count(b"[y/N]") == bool(answer)
-        converted = runs(log)[before:]  # declined: nothing converted; accepted: this run's and the last's
-        assert len(converted) == {1: 2, 2: 0, 3: 4}[i] and len({run["docrag"] for run in converted}) <= 1
+        converted = runs(log)[before:]  # declining one replacement doesn't keep the new documents out (0.4 stopped there)
+        assert len(converted) == 2 and len({run["docrag"] for run in converted}) <= 1
         (src / "sub/b.txt").write_text("changed")
     assert "changed" in docrag(["grep", "changed"], cfg, env).stdout
 

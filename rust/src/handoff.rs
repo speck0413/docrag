@@ -76,6 +76,12 @@ pub fn partial(v: Value) -> Vec<Value> {
     }
 }
 
+/// Whether the last component names the lock file Office keeps beside an open document (`~$report.docx`): a few bytes
+/// with the document's extension that no converter can read.
+pub fn office_lock(rel: &str) -> bool {
+    rel.rsplit('/').next().is_some_and(|name| name.starts_with("~$"))
+}
+
 /// Files to hand over, as (name to store it under, file): a file keeps its name (or `--name`),
 /// a folder is walked and keeps its subfolders.
 pub fn collect_files(paths: &[PathBuf], name: Option<&str>, errors: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>, String> {
@@ -101,7 +107,7 @@ pub fn collect_files(paths: &[PathBuf], name: Option<&str>, errors: &mut Vec<Str
                         continue;
                     }
                 };
-                if e.file_type().is_file() && (can_ingest(&e.file_name().to_string_lossy())
+                if e.file_type().is_file() && !office_lock(&e.file_name().to_string_lossy()) && (can_ingest(&e.file_name().to_string_lossy())
                     || matches!(e.path().extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
                         "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif")) {
                     let rel = e.path().strip_prefix(p).unwrap().to_str().ok_or(invalid)?.replace('\\', "/");
@@ -296,12 +302,9 @@ impl Ingester {
                 eprintln!("{line}");
             }
         }
-        let last_error = stderr
-            .lines()
-            .rev()
-            .find_map(|l| l.strip_prefix("docrag error: "))
-            .map(String::from)
-            .unwrap_or_else(|| format!("{} failed ({})", self.cmd[0], out.status));
+        // One line for each document it refused.
+        let errors: Vec<&str> = stderr.lines().filter_map(|l| l.strip_prefix("docrag error: ")).collect();
+        let error = if errors.is_empty() { format!("{} failed ({})", self.cmd[0], out.status) } else { errors.join("\n") };
         let parsed = serde_json::from_slice::<Value>(&out.stdout);
         let completed_rows = || {
             let completed: Vec<Value> = stderr
@@ -328,8 +331,8 @@ impl Ingester {
             _ => completed_rows(),
         };
         match out.status.code() {
-            Some(EXIT_EXISTS) => Outcome::Exists(last_error, rows),
-            _ => Outcome::Failed(last_error, rows),
+            Some(EXIT_EXISTS) => Outcome::Exists(error, rows),
+            _ => Outcome::Failed(error, rows),
         }
     }
 }

@@ -6,6 +6,8 @@
 //!
 //! Several documents publish in groups of up to 500 with one journal each (`Batch`, 0.4's store.py `PublicationBatch`),
 //! named against one snapshot; a snapshot that goes stale is retried once, then documents publish one at a time.
+//! Unlike 0.4, a document the store refuses doesn't end an add of several: the rest are added, and every refusal is
+//! reported at the end ([`Progress`]).
 //!
 //! `--from-github` runs the GitHub import (`sync::github`) with this writer; the syncs call [`add_handed`].
 //!
@@ -19,8 +21,9 @@ use super::lock::{Lock, WRITER_WAIT};
 use super::ownership::ownership;
 use super::recover::{self, Recovery};
 use super::rows::{self, Row};
-use super::{check_format, convert, fs as wfs, mdimages, plan, stop, Error, Result, Roots};
-use crate::store;
+use super::{check_format, convert, fs as wfs, mdimages, plan, refused, stop, Error, Result, Roots};
+use crate::handoff::office_lock;
+use crate::store::{self, nfc};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -123,6 +126,11 @@ impl Opts {
 
 fn invalid<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Invalid(msg.into()))
+}
+
+/// Refuse the document being added; a batch goes on with the others.
+fn refuse<T>(msg: impl Into<String>) -> Result<T> {
+    Err(refused(msg.into()))
 }
 
 fn exists_message(ver: &str, rel: &str) -> String {
@@ -274,6 +282,8 @@ struct Batch {
     confirmed: std::collections::BTreeSet<String>,
     /// Prepared originals and archive copies, `(temporary, destination)`, installed by the commit.
     originals: Vec<(PathBuf, PathBuf)>,
+    /// What the version folders held at the group's first look, for confirming that names are free.
+    listings: wfs::Listings,
     /// The first stage's lease; the group's other stages name that stage in their `.batch`.
     lease: Option<Lock>,
 }
@@ -316,6 +326,7 @@ impl Batch {
             plans: Vec::new(),
             confirmed: Default::default(),
             originals: Vec::new(),
+            listings: Default::default(),
             lease: None,
         };
         if !inputs.is_empty() {
@@ -384,12 +395,13 @@ impl Batch {
             }
         }
         self.plans.clear();
+        self.listings.clear();
         outcome
     }
 
     fn commit_group(&mut self, roots: &Roots, committing: &mut bool) -> Result<()> {
         let md = &roots.md;
-        let _lock = Lock::writer(md)?;
+        let _lock = Lock::writer_to_publish(md)?;
         check_format(md)?;
         recover::recover(roots, Recovery::default())?;
         self.check(md)?;
@@ -417,22 +429,25 @@ impl Batch {
 }
 
 /// Publish `files` (0.4's cli.py `publish`): with a batch in groups of [`PUBLICATION_SIZE`], one journal each,
-/// otherwise one document at a time. `results` gets each published group's rows; `current` names what was being
-/// added when it fails.
+/// otherwise one document at a time. `results` gets each published group's rows, `progress` the files dealt with, and
+/// `current` names what was being added when it fails. A document refused on its own account is recorded and the
+/// others go on, except a lone file, whose refusal is the add's own.
 #[allow(clippy::too_many_arguments)]
 fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &[String], mut batch: Option<&mut Batch>,
-                 image_root: &dyn Fn(&str, &Path) -> Option<PathBuf>, results: &mut Vec<Value>, current: &mut String)
-                 -> Result<()> {
+                 image_root: &dyn Fn(&str, &Path) -> Option<PathBuf>, results: &mut Vec<Value>, progress: &mut Progress,
+                 current: &mut String) -> Result<()> {
     let names = match &batch {
         Some(b) => b.names.clone(),
         None => plan::markdown_names(inputs, &history(roots, o)?, &o.version, o.replace).map_err(Error::Invalid)?,
     };
-    while results.len() < files.len() {
-        let start = results.len();
+    while progress.done < files.len() {
+        let start = progress.done;
         let interval = if batch.is_some() { PUBLICATION_SIZE } else { 1 };
-        let mut prepared = Vec::new();
+        let group = &files[start..(start + interval).min(files.len())];
+        let mut completed = Vec::new();
+        let mut refusals = Vec::new();
         let mut outcome = Ok(());
-        for (rel, path) in &files[start..(start + interval).min(files.len())] {
+        for (rel, path) in group {
             if let Err(e) = stop::check() {
                 outcome = Err(e);
                 break;
@@ -440,7 +455,10 @@ fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &
             current.clone_from(rel);
             let opts = Opts { markdown_name: names[rel].clone(), ..o.clone() };
             match ingest_path(roots, rel, path, image_root(rel, path).as_deref(), &opts, batch.as_deref_mut()) {
-                Ok(res) => prepared.push(res),
+                Ok(res) => completed.push(res),
+                Err(e) if files.len() > 1 && e.one_document() => {
+                    refusals.push(Refusal { sentence: unfinished(&e, &roots.md, rel), exists: matches!(e, Error::Exists(_)) });
+                }
                 Err(e) => {
                     outcome = Err(e);
                     break;
@@ -448,12 +466,12 @@ fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &
             }
         }
         // 0.4's cli.py `flush`: publish what was prepared, even when a document failed or a signal arrived.
-        let mut completed = prepared;
         let flushed = match batch.as_deref_mut() {
             Some(b) => b.finish(roots).inspect_err(|e| {
                 let confirmed = &b.confirmed;
                 if is_batch_changed(e) {
                     completed.clear();
+                    refusals.clear(); // the group is prepared again
                 } else {
                     let failed: Vec<String> = completed
                         .iter()
@@ -473,9 +491,11 @@ fn publish_files(roots: &Roots, o: &Opts, files: &[(String, PathBuf)], inputs: &
             }
         }
         results.extend(completed);
+        progress.refusals.append(&mut refusals);
         flushed?;
         stop::check()?;
         outcome?;
+        progress.done += group.len();
     }
     Ok(())
 }
@@ -500,8 +520,13 @@ struct Doc<'a> {
 }
 
 impl Doc<'_> {
+    /// Whether `m`'s original has this document's name, in either Unicode form (`rel` is NFC).
+    fn is_source(&self, m: &Row) -> bool {
+        nfc(&plan::source_name(m)) == self.rel
+    }
+
     fn same_source(&self, m: &Row) -> bool {
-        !m.raw_path.is_empty() && m.raw_sha256 == self.sha && plan::source_name(m) == self.rel
+        !m.raw_path.is_empty() && m.raw_sha256 == self.sha && self.is_source(m)
     }
 
     /// `select_name` in `_ingest_once`.
@@ -517,7 +542,7 @@ impl Doc<'_> {
         };
         if let Some((drive, item)) = &o.graph_identity {
             if owners.get(&format!("{prefix}{}", o.markdown_name)) != Some(&vec![drive.clone(), item.clone()]) {
-                return invalid("SharePoint identity changed. Check the reservations and retry.");
+                return refuse("SharePoint identity changed. Check the reservations and retry.");
             }
             return Ok(o.markdown_name.clone());
         }
@@ -525,7 +550,7 @@ impl Doc<'_> {
         let mut selected = match batch {
             Some(_) => o.markdown_name.clone(),
             None => plan::markdown_names(&[self.rel.to_owned()], rows, ver, allow_replace)
-                .map_err(Error::Invalid)?
+                .map_err(refused)?
                 .remove(self.rel)
                 .unwrap_or_default(),
         };
@@ -547,11 +572,11 @@ impl Doc<'_> {
             && !rows.iter().any(|m| {
                 m.version == ver
                     && rows::doc_key(m) == format!("{prefix}{}", plan::fold(&selected))
-                    && plan::source_name(m) == self.rel
+                    && self.is_source(m)
                     && m.raw_sha256 == self.sha
             })
         {
-            return invalid("SharePoint owns this document. Sync it through SharePoint or choose a different name.");
+            return refuse("SharePoint owns this document. Sync it through SharePoint or choose a different name.");
         }
         Ok(selected)
     }
@@ -577,9 +602,14 @@ impl Doc<'_> {
             };
             let name = self.select_name(o, &history, &ver, o.replace, batch.as_deref())?;
             let replacing = o.replace && history.iter().any(|m| below(&m.md_path) == name);
-            let md_name = store::clean_rel_name(&name).map_err(Error::Invalid)? + if o.compress { ".zst" } else { "" };
+            let md_name = store::clean_rel_name(&name).map_err(refused)? + if o.compress { ".zst" } else { "" };
             let md_rel = format!("{}/{ver}/{md_name}", o.tool_rel());
-            let raw_rel = format!("raw/{}/{ver}-{}/{}", o.tool_rel(), &self.sha[..12], self.rel);
+            // An original already stored under the other form of its name stays where it is.
+            let folder_rel = format!("raw/{}/{ver}-{}/", o.tool_rel(), &self.sha[..12]);
+            let raw_rel = history
+                .iter()
+                .find(|m| m.version == ver && self.same_source(m) && m.raw_path.starts_with(&folder_rel))
+                .map_or_else(|| format!("{folder_rel}{}", self.rel), |m| m.raw_path.clone());
             wfs::check_names(md, &md_rel)?;
             wfs::check_names(raw, &raw_rel[4..])?;
             let dest = wfs::contained(md, &md_rel)?;
@@ -606,9 +636,12 @@ impl Doc<'_> {
 
         // `current()`: the published row this document replaces, checked under the writer lock.
         let shared = batch.as_deref();
+        let own = wfs::Listings::default();
+        let listings = shared.map_or(&own, |b| &b.listings);
         let current = || -> Result<std::result::Result<Option<Row>, ()>> {
             check_format(md)?;
             recover::recover(self.roots, Recovery::default())?;
+            own.clear();
             let all: Vec<Row> = match shared {
                 Some(b) => b.relevant(md, self.rel, &name)?,
                 None => rows::tool_manifests(&tool)?.into_values().flat_map(|r| r.into_values()).collect(),
@@ -619,15 +652,15 @@ impl Doc<'_> {
             let rows: BTreeMap<&str, &Row> = all.iter().filter(|m| m.version == ver).map(|m| (m.md_path.as_str(), m)).collect();
             wfs::contained(md, &md_rel)?;
             let plain = unzst(&md_rel);
-            if rows.keys().map(|k| unzst(k)).any(|p| plan::fold(p) == plan::fold(plain) && p != plain) {
-                return invalid("The document path differs only by case. Use its stored spelling.");
+            if rows.keys().map(|k| unzst(k)).any(|p| plan::fold(p) == plan::fold(plain) && nfc(p) != nfc(plain)) {
+                return refuse("The document path differs only by case. Use its stored spelling.");
             }
-            if rows.values().map(|m| plan::source_name(m)).any(|s| s != self.rel && plan::fold(&s) == plan::fold(self.rel)) {
-                return invalid("The source path differs only by case. Use its stored spelling.");
+            if rows.values().map(|m| plan::source_name(m)).any(|s| nfc(&s) != self.rel && plan::fold(&s) == plan::fold(self.rel)) {
+                return refuse("The source path differs only by case. Use its stored spelling.");
             }
-            let sources: Vec<&str> = rows.iter().filter(|(_, m)| plan::source_name(m) == self.rel).map(|(k, _)| unzst(k)).collect();
+            let sources: Vec<&str> = rows.iter().filter(|(_, m)| self.is_source(m)).map(|(k, _)| unzst(k)).collect();
             if !sources.is_empty() && !sources.contains(&plain) {
-                return invalid("The source changed Markdown names during conversion. Retry the add.");
+                return refuse("The source changed Markdown names during conversion. Retry the add.");
             }
             let mut matches: Vec<Row> = rows.iter().filter(|(k, _)| unzst(k) == plain).map(|(_, m)| (*m).clone()).collect();
             // Both storage spellings occupy the same logical document slot.
@@ -636,26 +669,26 @@ impl Doc<'_> {
                     continue; // No compressed sibling can exist at this length.
                 }
                 let other = wfs::contained(md, &key)?;
-                if !rows.contains_key(key.as_str()) && wfs::is_file(&other)? {
+                if !rows.contains_key(key.as_str()) && listings.is_file(&other)? {
                     let mut found = Row::new(&key);
                     found.raw_sha256 = wfs::file_hash(&other)?;
                     matches.push(found);
                 }
             }
             if matches.len() > 1 {
-                return invalid("Both compression forms exist. Reconcile the duplicate entries first.");
+                return refuse("Both compression forms exist. Reconcile the duplicate entries first.");
             }
             if dest.exists() && !dest.is_file() {
-                return invalid(format!("Destination collision at {}. Move the directory first.", dest.shown()));
+                return refuse(format!("Destination collision at {}. Move the directory first.", dest.shown()));
             }
             if let Some(m) = matches.first() {
                 let prior = wfs::contained(md, &m.md_path)?;
                 if prior.exists() && !prior.is_file() {
-                    return invalid(format!("Destination collision at {}. Move the directory first.", prior.shown()));
+                    return refuse(format!("Destination collision at {}. Move the directory first.", prior.shown()));
                 }
             }
             let figured = matches.first().is_some_and(|m| !m.docling_version.is_empty());
-            if (convert_body || figured) && wfs::exists(&assets)? {
+            if (convert_body || figured) && listings.exists(&assets)? {
                 let unrelated = || -> io::Result<bool> {
                     for f in wfs::os::read_dir(&assets)? {
                         let f = f?.path();
@@ -668,7 +701,7 @@ impl Doc<'_> {
                     Ok(false)
                 };
                 if !not_link(&assets) || !assets.is_dir() || !figured || unrelated()? {
-                    return invalid(format!("Figure folder collision at {}. Move unrelated files first.", assets.shown()));
+                    return refuse(format!("Figure folder collision at {}. Move unrelated files first.", assets.shown()));
                 }
             }
             Ok(Ok(matches.into_iter().next()))
@@ -681,7 +714,7 @@ impl Doc<'_> {
                 if m.docling_version.starts_with(IMPORTED) && o.missing_images
                     && ((!o.image_digest.is_empty() && o.image_digest != m.docling_version) || !self.same_source(m))
                 {
-                    return invalid(format!("Cannot import {} over a document with figures because some linked images \
+                    return refuse(format!("Cannot import {} over a document with figures because some linked images \
                                             are missing. Import the original folder or archive with all its images.",
                                            self.rel));
                 }
@@ -689,7 +722,7 @@ impl Doc<'_> {
             let Some(m) = m.as_ref().filter(|m| self.same_source(m)) else { return Ok(false) };
             if o.image_digest.is_empty() && m.docling_version.starts_with(IMPORTED) {
                 if o.reconvert || !readable(m) {
-                    return invalid(format!("Cannot rebuild {} from Markdown alone. Import the original folder or \
+                    return refuse(format!("Cannot rebuild {} from Markdown alone. Import the original folder or \
                                             archive with its images.", self.rel));
                 }
                 return Ok(true);
@@ -756,19 +789,32 @@ impl Doc<'_> {
             stop::check()?;
             let captioner = o.caption.as_ref().map(|(url, model)| crate::export::caption::Captioner { url, model });
             let (text, version) = match self.linked {
-                Some(linked) if !o.image_digest.is_empty() => linked.convert(&stage, &md_name, &self.src_name)?,
-                _ => convert::convert(self.snapshot, &stage, &md_name, &o.docmill, captioner.as_ref()).map_err(|reason| {
+                Some(linked) if !o.image_digest.is_empty() => {
+                    linked.convert(&stage, &md_name, &self.src_name).map_err(|e| match e {
+                        Error::Invalid(_) => refused(e),
+                        e => e,
+                    })?
+                }
+                _ => convert::convert(self.snapshot, &stage, &md_name, &o.docmill, captioner.as_ref()).map_err(|failure| {
                     if stop::stopping() {
                         return stop::interrupted();
                     }
+                    let (reason, setup) = match failure {
+                        convert::Failure::Document(reason) => (reason, false),
+                        convert::Failure::Setup(reason) => (reason, true),
+                    };
                     let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-                    Error::Invalid(format!("Cannot convert {}. Check the document and retry. {reason}", self.rel))
+                    let error = Error::Invalid(format!("Cannot convert {}. Check the document and retry. {reason}", self.rel));
+                    if setup { error } else { refused(error) }
                 })?,
             };
             if let Ok(figures) = wfs::os::read_dir(stage.join(&assets_name)) {
                 for f in figures {
-                    wfs::check_names(&assets, &f?.file_name().to_string_lossy())?;
+                    let f = f?;
+                    wfs::check_names(&assets, &f.file_name().to_string_lossy())?;
+                    wfs::sync_file(&f.path())?;
                 }
+                wfs::sync_dir(&stage.join(&assets_name));
             }
             docling_version = version;
             converted = text.into_bytes();
@@ -780,6 +826,9 @@ impl Doc<'_> {
             &mut from_file
         };
         let staged = plan::stage_markdown(&stage.join(".doc"), body, self.rel, o.compress)?;
+        // The journal is synced, so what it names must be on the disk first: after a power cut a replay would find an
+        // empty document. `stage_markdown` synced the document.
+        wfs::sync_dir(&stage);
         let mut row = Row {
             md_path: md_rel.clone(),
             raw_path: raw_rel.clone(),
@@ -827,6 +876,9 @@ impl Doc<'_> {
                     row.source_url = prior.source_url.clone();
                     row.source_version = prior.source_version.clone();
                 }
+            } else if !prior.raw_path.is_empty() {
+                // Correcting an older version doesn't make it the latest again (0.4 did); --not-latest still demotes.
+                row.is_latest = prior.is_latest && o.is_latest;
             }
         }
         wfs::os::create_dir_all(wfs::parent(&dest))?;
@@ -858,7 +910,7 @@ impl Doc<'_> {
             row: row.clone(),
             old: old.clone(),
             figures,
-            had_assets: figures && wfs::exists(&assets)?,
+            had_assets: figures && listings.exists(&assets)?,
             figure_set: if figures { recover::figure_set(&stage.join(&assets_name))? } else { String::new() },
         };
         registration.withdraw()?;
@@ -949,7 +1001,7 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
     wfs::check_names(&roots.archive, &rel)?;
     let dest = wfs::contained(&roots.archive, &rel)?;
     if original.exists() && !original.is_file() {
-        return invalid(format!("Invalid original {}. Restore the file before replacing.", original.shown()));
+        return refuse(format!("Invalid original {}. Restore the file before replacing.", original.shown()));
     }
     let mut source = original.clone();
     if dest.is_file() && wfs::file_hash(&dest)? == old.raw_sha256 {
@@ -958,7 +1010,7 @@ fn prepare_archive(roots: &Roots, old: &Row, cleanup: &mut Cleanup) -> Result<Op
         }
         source = dest.clone();
     } else if !original.is_file() {
-        return Err(Error::Io(wfs::errno_enoent("Missing original. Restore it from backup before replacing.", &original)));
+        return Err(refused(wfs::errno_enoent("Missing original. Restore it from backup before replacing.", &original)));
     }
     let tmp = wfs::prepare_write(&dest, wfs::Data::File(&source), &old.raw_sha256)?;
     cleanup.temporaries.push(tmp.clone());
@@ -1030,6 +1082,17 @@ fn keep_imported_figures(roots: &Roots, rel: &str, old: &Row, assets: &Path, new
     Ok(())
 }
 
+/// A file or image of the input that can't be read or used is that document's problem alone, as long as its folder is
+/// still there (an input share that went away would fail every file).
+fn source_error(e: Error, src: &Path) -> Error {
+    let own = match &e {
+        Error::Invalid(_) | Error::PathLimit(_) => true,
+        Error::Io(io) => matches!(io.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) && wfs::parent(src).is_dir(),
+        _ => false,
+    };
+    if own { refused(e) } else { e }
+}
+
 /// `store.ingest_file` + `ingest.ingest_path` for one file: snapshot the source, check its name, publish it.
 /// A Markdown file's image links resolve against `image_root` (none for a file added on its own).
 fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, o: &Opts, mut batch: Option<&mut Batch>)
@@ -1040,13 +1103,13 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
         // A new file (default permissions), so the original keeps only the permissions both allow, as Python's
         // copyfile and chmod give it.
         let mut out = fs::File::create_new(&snapshot)?;
-        io::copy(&mut wfs::os::open(src)?, &mut out)?;
-        out.sync_all()?;
-        let mode = mode_of(&snapshot)? & mode_of(src)? & 0o666;
+        io::copy(&mut wfs::os::open(src).map_err(|e| source_error(e.into(), src))?, &mut out)?;
+        drop(out); // not synced: it only has to live as long as this process
+        let mode = mode_of(&snapshot)? & mode_of(src).map_err(|e| source_error(e.into(), src))? & 0o666;
         wfs::set_mode(&snapshot, mode)?;
     }
     let linked = if plan::ext_lower(rel) == "md" {
-        mdimages::linked_images(&snapshot, src, image_root, snapshot_dir.path())?
+        mdimages::linked_images(&snapshot, src, image_root, snapshot_dir.path()).map_err(|e| source_error(e, src))?
     } else {
         None
     };
@@ -1056,11 +1119,11 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
         o.missing_images = l.missing;
     }
     let image_warnings = linked.as_ref().map(|l| l.warnings.clone()).unwrap_or_default();
-    let rel = store::clean_rel_name(rel).map_err(Error::Invalid)?;
+    let rel = nfc(&store::clean_rel_name(rel).map_err(refused)?).into_owned();
     let ext = plan::ext_lower(&rel);
     if !store::INGEST_EXTS.contains(&ext.as_str()) {
         let kinds: Vec<&str> = store::INGEST_EXTS.iter().copied().chain(store::ARCHIVE_SUFFIXES).collect();
-        return invalid(format!("{rel} has an unsupported file type. Choose one of {}.", kinds.join(", ")));
+        return refuse(format!("{rel} has an unsupported file type. Choose one of {}.", kinds.join(", ")));
     }
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
     super::validate_roots(roots)?;
@@ -1069,10 +1132,10 @@ fn ingest_path(roots: &Roots, rel: &str, src: &Path, image_root: Option<&Path>, 
     let folders: Vec<&str> = rel.split('/').collect();
     let folders = &folders[..folders.len() - 1];
     if folders.iter().any(|p| p.to_lowercase() == "manifest.tsv") {
-        return invalid("Reserved manifest folder. Rename the manifest.tsv directory.");
+        return refuse("Reserved manifest folder. Rename the manifest.tsv directory.");
     }
     if folders.iter().any(|p| p.to_lowercase().ends_with("_assets")) {
-        return invalid("Reserved figure folder. Rename the _assets directory.");
+        return refuse("Reserved figure folder. Rename the _assets directory.");
     }
     let src_name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let doc = Doc { roots, rel: &rel, snapshot: &snapshot, sha, ext, linked: linked.as_ref(), src_name };
@@ -1122,7 +1185,7 @@ impl Unzip<'_> {
                                          &super::unpack::SystemSpace)
             .map_err(Error::Invalid)?;
         warnings.extend(done.warnings);
-        Ok(done.members)
+        Ok(done.members.into_iter().filter(|(rel, _)| !office_lock(rel)).collect())
     }
 }
 
@@ -1172,7 +1235,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
                 }
                 let fname = e.file_name().to_string_lossy();
                 let wanted = store::INGEST_EXTS.contains(&plan::ext_lower(&fname).as_str()) || store::is_archive(&fname);
-                if wanted && e.file_type().is_file() {
+                if wanted && !office_lock(&fname) && e.file_type().is_file() {
                     let rel = utf8(e.path().strip_prefix(p).unwrap())?.replace('\\', "/");
                     found.push((rel, e.into_path()));
                 }
@@ -1196,7 +1259,7 @@ fn collect(paths: &[PathBuf], name: Option<&str>, roots: &Roots, unzip: &mut Unz
 fn naming_inputs(files: &[(String, PathBuf)]) -> Vec<String> {
     let mut names: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
     let [(rel, src)] = files else { return names };
-    let src_name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let src_name = nfc(&src.file_name().unwrap_or_default().to_string_lossy()).into_owned();
     let rel_name = rel.rsplit('/').next().unwrap_or(rel);
     if src_name != rel_name || store::TEXT_EXTS.contains(&plan::ext_lower(rel).as_str()) {
         return names;
@@ -1204,7 +1267,7 @@ fn naming_inputs(files: &[(String, PathBuf)]) -> Vec<String> {
     let base = plan::md_name_for(&src_name, false);
     let Ok(entries) = wfs::os::read_dir(wfs::parent(src)) else { return names };
     for other in entries.flatten() {
-        let other_name = other.file_name().to_string_lossy().into_owned();
+        let other_name = nfc(&other.file_name().to_string_lossy()).into_owned();
         let path = other.path();
         if path != *src
             && store::INGEST_EXTS.contains(&plan::ext_lower(&other_name).as_str())
@@ -1257,6 +1320,8 @@ struct Failure {
     /// Stopped by a signal: the message is reported without the error prefix, as Python does.
     interrupted: bool,
     message: String,
+    /// Other files refused before that, one sentence each.
+    refusals: Vec<String>,
 }
 
 /// The reason 0.4's cli.py gives for a failed add of `current` into the store at `md`: an operating system error names
@@ -1271,26 +1336,47 @@ fn describe(e: &Error, md: &Path, current: &str) -> String {
                     wfs::filename(io).map_or_else(|| current.to_string(), |p| p.shown()), wfs::py_os_error(io, None))
         }
         Error::Io(io) => wfs::py_os_error(io, None),
+        Error::Refused(e) => describe(e, md, current),
         other => other.to_string(),
     }
 }
 
+/// `Could not finish <current>. <reason>.` in one line: line breaks become spaces, tabs stay, as Python printed it.
+fn unfinished(e: &Error, md: &Path, current: &str) -> String {
+    let message = format!("Could not finish {current}. {}.", describe(e, md, current).trim_end_matches('.'));
+    message.lines().collect::<Vec<_>>().join(" ")
+}
+
+/// How far an add of several files has come.
+#[derive(Default)]
+struct Progress {
+    /// Files dealt with: published, already in the store, or refused.
+    done: usize,
+    /// The files refused on their own account, as reported at the end.
+    refusals: Vec<Refusal>,
+}
+
+struct Refusal {
+    sentence: String,
+    exists: bool,
+}
+
 /// The add itself (0.4's cli.py `_execute`, the `add` branch), filling `results` and `warnings` as it goes.
 fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warnings: &mut Vec<String>, started: &mut bool) -> std::result::Result<(), Failure> {
-    let fail = |message: String| Failure { exists: false, interrupted: false, message };
+    let fail = |message: String| Failure { exists: false, interrupted: false, message, refusals: Vec::new() };
     let cfg = crate::engine::load_config(config).map_err(fail)?;
     let source = crate::engine::destination(&cfg, a.md.as_deref(), a.raw.as_deref(), a.archive.as_deref()).map_err(fail)?;
     let crate::engine::Source::Local { md_dir, originals, .. } = source else {
         return Err(fail("Set md_dir, raw_dir and archive_dir in [paths] of docrag.toml (--config or DOCRAG_CONFIG) \
                          or pass --md, --raw and --archive.".into()));
     };
-    if !cfg.categories.contains(&a.category) {
+    if !cfg.categories.iter().any(|c| nfc(c) == nfc(&a.category)) {
         let list = if cfg.categories.is_empty() { "none".into() } else { cfg.categories.join(", ") };
         return Err(fail(format!("Unknown category '{}'. Configured categories: {list}. Pass --category with a configured \
                                  name or add it to categories above [paths] in docrag.toml.", a.category)));
     }
     // Before any file is collected an error reaches 0.4's cli.py `main`, which words it as `init::message` does.
-    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: super::init::message(&e) };
+    let wrap = |e: Error| Failure { exists: matches!(e, Error::Exists(_)), interrupted: false, message: super::init::message(&e), refusals: Vec::new() };
     let roots = Roots::resolve(&md_dir, &originals.raw, &originals.archive).map_err(wrap)?;
     super::validate_roots(&roots).map_err(wrap)?;
     let index = if a.index { true } else if a.no_index { false } else { cfg.search };
@@ -1301,10 +1387,12 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     let Some(version) = a.doc_version.clone().filter(|_| a.git_ref.is_none() && a.path.is_empty() && !a.paths.is_empty()) else {
         return Err(fail("Supply input paths and --version, or use --from-github with optional --ref and --path.".into()));
     };
+    let [category, vendor, tool] = plan::stored_scope(&roots.md, &a.category, &a.vendor, &a.tool).map_err(wrap)?;
+    let version = plan::stored_version(&roots.md.join(&category).join(&vendor).join(&tool), &version).map_err(wrap)?;
     let o = Opts {
-        category: a.category.clone(),
-        vendor: a.vendor.clone(),
-        tool: a.tool.clone(),
+        category,
+        vendor,
+        tool,
         version,
         is_latest: !a.not_latest,
         replace: a.replace,
@@ -1322,6 +1410,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
     *started = true;
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut current = "the add".to_owned();
+    let mut progress = Progress::default();
     let outcome = (|| -> Result<()> {
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(Error::Invalid)?;
         let mut errors = Vec::new();
@@ -1338,12 +1427,22 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
             } else if let Ok(inner) = path.strip_prefix(unzip_dir.path()) {
                 inner.components().next().map(|c| unzip_dir.path().join(c))
             } else {
-                a.paths.iter().find(|p| p.join(rel) == *path).cloned()
+                a.paths.iter().find(|p| path.strip_prefix(p).is_ok_and(|inner| nfc(&inner.to_string_lossy().replace('\\', "/")) == rel)).cloned()
             }
         };
         let mut seen = std::collections::HashSet::new();
         if !files.iter().all(|(rel, _)| seen.insert(rel.clone())) {
             return invalid("Duplicate input paths. Rename one file or remove repeated inputs and retry.");
+        }
+        // The stored names, before anything compares them.
+        let given = files.len();
+        for (rel, _) in &mut files {
+            if let std::borrow::Cow::Owned(name) = nfc(rel) {
+                *rel = name;
+            }
+        }
+        if files.iter().map(|(rel, _)| rel).collect::<std::collections::HashSet<_>>().len() != given {
+            return invalid("Source names differ only in how their accents are encoded. Rename one and retry.");
         }
         let inputs = if a.name.is_some() && !o.replace { naming_inputs(&files) } else { files.iter().map(|(r, _)| r.clone()).collect() };
         if !files.is_empty() {
@@ -1355,7 +1454,7 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
             let mut done = false;
             for _ in 0..2 {
                 let attempt = Batch::new(&roots, &o, &inputs)
-                    .and_then(|mut batch| publish_files(&roots, &o, &files, &inputs, Some(&mut batch), &image_root, results, &mut current));
+                    .and_then(|mut batch| publish_files(&roots, &o, &files, &inputs, Some(&mut batch), &image_root, results, &mut progress, &mut current));
                 match attempt {
                     Ok(()) => {
                         done = true;
@@ -1366,10 +1465,10 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
                 }
             }
             if !done {
-                publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut current)?;
+                publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut progress, &mut current)?;
             }
         } else if !files.is_empty() {
-            publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut current)?;
+            publish_files(&roots, &o, &files, &inputs, None, &image_root, results, &mut progress, &mut current)?;
         }
         if !errors.is_empty() {
             return invalid(format!("Folder scan incomplete. Check permissions and retry. {}", errors.join(" | ")));
@@ -1388,32 +1487,31 @@ fn execute(a: &AddArgs, config: Option<&Path>, results: &mut Vec<Value>, warning
             // `main` reports it.
             *started = false;
             return Err(Failure { exists: false, interrupted: true,
-                                 message: "Add interrupted. Rerun the command to skip published files.".into() });
+                                 message: "Add interrupted. Rerun the command to skip published files.".into(),
+                                 refusals: Vec::new() });
         }
     }
+    let published = results.iter().filter(|r| r["status"] == "ingested").count();
+    let count = format!("Published {published} of {} files. Rerunning the same command skips files already in the store.",
+                        files.len());
+    let all_exist = progress.refusals.iter().all(|r| r.exists);
+    let mut refusals: Vec<String> = progress.refusals.into_iter().map(|r| r.sentence).collect();
     match outcome {
-        Ok(()) => Ok(()),
+        Ok(()) => match refusals.pop() {
+            None => Ok(()),
+            Some(last) => Err(Failure { exists: all_exist, interrupted: false, message: format!("{last} {count}"), refusals }),
+        },
         Err(e) if stop::is_interrupted(&e) => {
-            let published = results.iter().filter(|r| r["status"] == "ingested").count();
-            Err(Failure {
-                exists: false,
-                interrupted: true,
-                message: format!("Add interrupted. Published {published} of {} files. Rerunning the same command skips \
-                                  files already in the store.", files.len()),
-            })
+            Err(Failure { exists: false, interrupted: true, message: format!("Add interrupted. {count}"), refusals })
         }
         Err(e) if files.is_empty() => Err(wrap(e)),
         Err(e) => {
             let exists = matches!(e, Error::Exists(_));
-            let reason = describe(&e, &md_dir, &current);
-            let published = results.iter().filter(|r| r["status"] == "ingested").count();
-            let mut message = format!("Could not finish {current}. {}.", reason.trim_end_matches('.'));
+            let mut message = unfinished(&e, &md_dir, &current);
             if files.len() > 1 {
-                message += &format!(" Published {published} of {} files. Rerunning the same command skips files already \
-                                     in the store.", files.len());
+                message += &format!(" {count}");
             }
-            // One line, as Python printed it: line breaks become spaces, tabs stay.
-            Err(Failure { exists, interrupted: false, message: message.lines().collect::<Vec<_>>().join(" ") })
+            Err(Failure { exists, interrupted: false, message, refusals })
         }
     }
 }
@@ -1503,17 +1601,19 @@ impl Handed<'_> {
 /// Publish one handed-over file. Returns its result row, or whether it failed because the version exists (exit
 /// 3) and the sentence 0.4's `docrag-ingest add` reports.
 pub fn add_handed(roots: &Roots, h: &Handed) -> std::result::Result<Value, (bool, String)> {
-    let o = Opts { markdown_name: String::new(), ..h.opts() };
+    let mut o = Opts { markdown_name: String::new(), ..h.opts() };
     plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
-    let files = vec![(h.rel.to_owned(), h.path.to_path_buf())];
+    o.version = plan::stored_version(&roots.md.join(o.tool_rel()), h.version).map_err(|e| (false, sync_error(&e)))?;
+    let rel = nfc(h.rel);
+    let files = vec![(rel.clone().into_owned(), h.path.to_path_buf())];
     let mut current = "the add";
     let outcome = (|| -> Result<Value> {
-        let inputs = if o.replace { vec![h.rel.to_owned()] } else { naming_inputs(&files) };
+        let inputs = if o.replace { vec![rel.clone().into_owned()] } else { naming_inputs(&files) };
         recover::recover_add(roots)?;
         let rows = history(roots, &o)?;
         let names = plan::markdown_names(&inputs, &rows, &o.version, o.replace).map_err(Error::Invalid)?;
         current = h.rel;
-        let name = if h.markdown_name.is_empty() { names[h.rel].clone() } else { h.markdown_name.to_owned() };
+        let name = if h.markdown_name.is_empty() { names[rel.as_ref()].clone() } else { h.markdown_name.to_owned() };
         ingest_path(roots, h.rel, h.path, h.image_root, &Opts { markdown_name: name, ..o.clone() }, None)
     })();
     outcome.map_err(|e| {
@@ -1537,7 +1637,6 @@ pub struct SyncBatch {
 fn sync_error(e: &Error) -> String {
     match e {
         e if is_batch_changed(e) => BATCH_CHANGED.to_owned(),
-        Error::Io(io) => wfs::py_os_error(io, None),
         other => other.to_string(),
     }
 }
@@ -1585,8 +1684,9 @@ impl SyncBatch {
     /// Prepare one file for the current group (0.4's ingest.py `ingest_path` with `o.batch`), named `h.markdown_name`.
     /// Returns its result row, or whether the version exists and the reason, as the sync reports it.
     pub fn add(&mut self, h: &Handed) -> std::result::Result<Value, (bool, String)> {
-        let o = h.opts();
+        let mut o = h.opts();
         plan::check_opts(&o.category, &o.vendor, &o.tool, &o.version).map_err(|e| (false, e))?;
+        o.version = plan::stored_version(&self.roots.md.join(o.tool_rel()), h.version).map_err(|e| (false, sync_error(&e)))?;
         ingest_path(&self.roots, h.rel, h.path, h.image_root, &o, Some(&mut self.batch)).map_err(|e| (matches!(e, Error::Exists(_)), sync_error(&e)))
     }
 
@@ -1636,6 +1736,10 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
         let mut out = io::stdout().lock();
         let _ = writeln!(out, "{}", ascii(&text)).and_then(|_| out.flush());
     }
+    // One line per refused file, then the last or stopping one: `handoff` passes them all on.
+    for refusal in outcome.as_ref().err().map_or(&[][..], |f| &f.refusals) {
+        eprintln!("docrag error: {refusal}");
+    }
     match outcome {
         Ok(()) => 0,
         Err(f) if f.interrupted => {
@@ -1652,6 +1756,34 @@ pub fn main(a: &AddArgs, config: Option<&Path>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_files_are_on_the_disk_before_the_journal_names_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tmp.path();
+        for r in ["md", "raw", "archive", "in"] {
+            fs::create_dir(t.join(r)).unwrap();
+        }
+        let roots = Roots::resolve(&t.join("md"), &t.join("raw"), &t.join("archive")).unwrap();
+        fs::write(t.join("in/a.md"), "# A\n![x](x.png)\n").unwrap();
+        let mut png = png::Encoder::new(fs::File::create(t.join("in/x.png")).unwrap(), 1, 1);
+        png.set_color(png::ColorType::Grayscale);
+        png.write_header().unwrap().write_image_data(&[7]).unwrap();
+        wfs::synced::take();
+        let added = add_handed(&roots, &Handed {
+            path: &t.join("in/a.md"), rel: "a.md", category: "docs", vendor: "v", tool: "t", version: "1", is_latest: true,
+            replace: false, reconvert: false, compress: true, markdown_name: "", source_url: "", source_version: "",
+            graph_identity: None, image_root: Some(&t.join("in")), docmill: "", caption: None,
+        });
+        assert_eq!(added.unwrap()["status"], "ingested");
+        let synced = wfs::synced::take();
+        let at = |end: &str| synced.iter().position(|p| p.to_string_lossy().replace('\\', "/").ends_with(end))
+            .unwrap_or_else(|| panic!("{end} was not synced: {synced:?}"));
+        let stage = synced.iter().position(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".ingest-stage.")));
+        for staged in [at("/.doc"), at("/a_assets/fig_001.png"), stage.unwrap(), at("/v1")] {
+            assert!(staged < at("/.pending.json"), "{synced:?}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

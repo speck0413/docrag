@@ -714,7 +714,7 @@ fn find_linked(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &Path) 
                     Error::Invalid(_) => outside(),
                     other => other,
                 })?;
-                if path.is_file() {
+                if let Some(path) = in_either_form(root, path, &clean) {
                     let copy = copies.join(format!(".image-{slot}"));
                     fs::copy(&path, &copy)?;
                     digest.update(format!("{slot}:").as_bytes());
@@ -748,6 +748,33 @@ fn find_linked(snapshot: &Path, src: &Path, root: Option<&Path>, copies: &Path) 
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The image file a link names. A file system that keeps names byte for byte can hold the name in another Unicode
+/// form than the link (a macOS archive, say): then the one entry that is the same name in NFC, folder by folder.
+fn in_either_form(root: &Path, path: PathBuf, rel: &str) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(path);
+    }
+    if rel.is_ascii() {
+        return None;
+    }
+    let mut at = root.to_path_buf();
+    for part in rel.split('/') {
+        let exact = at.join(part);
+        at = if exact.exists() { exact } else {
+            let mut same = fs::read_dir(&at).ok()?.flatten().filter(|e| {
+                e.file_type().is_ok_and(|t| !t.is_symlink())
+                    && e.file_name().to_str().is_some_and(|n| store::nfc(n) == store::nfc(part))
+            });
+            let only = same.next()?.path();
+            if same.next().is_some() {
+                return None;
+            }
+            only
+        };
+    }
+    at.is_file().then_some(at)
 }
 
 fn is_raster(target: &str) -> bool {

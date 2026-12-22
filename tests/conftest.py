@@ -234,6 +234,16 @@ class Golden:
         assert mine == theirs, _first_difference(mine, theirs)
         return want
 
+    def depart(self, python=None, *, subs: list[tuple[str, str]] = ()):
+        """docrag deliberately answers differently from docrag 0.4 here: count 0.4's answer as checked and return it. The
+        test asserts docrag's own answer and says why."""
+        if RECORD:
+            self.values.append(jsonable(jsonable(python() if callable(python) else python, [*subs, *self.subs]), RENAMES))
+        else:
+            assert len(self.values) < len(self.expected), "More checks than the golden has. Record it again."
+            self.values.append(self.expected[len(self.values)])
+        return self.values[-1]
+
     def stop_here(self) -> None:
         """The test ends early on this platform (say, a check root or Windows cannot make): the checks after this
         point are not run, so they count as done. Recording must run every check: on Windows such a test is not

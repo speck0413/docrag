@@ -572,7 +572,8 @@ def test_init_finishes_python_publications_with_figures(tmp_path: Path, env: dic
 
 
 def test_a_stage_changed_after_journalling_stays_journalled(tmp_path: Path, env: dict, golden) -> None:
-    """A stage whose figures changed after journalling is never published: the plan stays journalled."""
+    """A stage whose figures changed after journalling is never published. docrag 0.4 kept its plan journalled, which
+    blocked the store; docrag 0.5.1 drops it, since the stage still holds everything it would have moved in."""
     base = tmp_path / "s"
 
     def make(folder):
@@ -583,10 +584,10 @@ def test_a_stage_changed_after_journalling_stays_journalled(tmp_path: Path, env:
     plan = pending(base / "md")
     (base / "md" / plan["stage"] / "r_assets/fig_001.png").write_bytes(b"tampered")
     kept = rust("init", base, env)
-    assert kept.returncode == 1 and "remains journalled" in kept.stderr, kept.stderr
+    assert kept.returncode == 0 and "staged files are damaged" in kept.stderr, kept.stderr
     assets = base / "md" / V1 / "r_assets"
     assert {p.name: p.read_bytes() for p in assets.iterdir()} == {"fig_001.png": b"one", "fig_002.png": b"two"}
-    assert (base / "md/.pending.json").exists()
+    assert not (base / "md/.pending.json").exists() and (base / plan["row"]["raw_path"]).is_file()
 
 
 def _lose_stage(base: Path, plan: dict) -> None:
@@ -661,4 +662,14 @@ def test_python_journal_faults_replay_as_python_replayed_them(tmp_path: Path, en
                  "--no-index", *roots(store)], tmp_path, env)
         return {"ok": r.returncode == 0, "tree": tree(store)}
 
-    golden.check(next_add(base, docrag), lambda: next_add(copy, py_ingest))
+    got = next_add(base, docrag)
+    if fault is _tamper_markdown:
+        # docrag 0.5.1 departs from 0.4 here: nothing of the damaged stage was published, so its plan is dropped and
+        # the add goes on, where 0.4 refused every write until a backup was restored.
+        assert not golden.depart(lambda: next_add(copy, py_ingest))["ok"] and got["ok"]
+        rows = (base / "md" / V1 / "manifest.tsv").read_text().splitlines()[1:]
+        assert [row.split("\t")[0] for row in rows] == [f"{V1}/a.md.zst"] and plan["row"]["raw_sha256"] not in rows[0]
+        assert not (base / "md/.pending.json").exists() and (base / plan["row"]["raw_path"]).is_file()
+        assert (base / "md/docs/acme/widget/v9/z.md.zst").is_file()
+        return
+    golden.check(got, lambda: next_add(copy, py_ingest))

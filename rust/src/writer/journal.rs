@@ -293,6 +293,9 @@ pub fn commit(
         super::ownership::ownership(roots, false)?;
     }
     check_publication(roots, plans, manifests.as_deref())?;
+    // The stages' files are on the disk already (the publish step synced them); so must the stages' names be.
+    let folders: BTreeSet<PathBuf> = plans.iter().map(|p| wfs::parent(&roots.md.join(&p.stage))).collect();
+    folders.iter().for_each(|folder| wfs::sync_dir(folder));
     let pending = roots.md.join(".pending.json");
     let mut installed = Vec::new();
     let written = (|| -> Result<()> {

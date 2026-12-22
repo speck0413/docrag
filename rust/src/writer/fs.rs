@@ -183,6 +183,8 @@ pub mod os {
     /// `os.listdir()`.
     pub fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
         let path = path.as_ref();
+        #[cfg(test)]
+        super::synced::note_listing();
         fs::read_dir(path).map_err(|e| naming(e, false, path, None))
     }
 
@@ -392,6 +394,48 @@ pub fn check_names(root: &Path, rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// What folders held when first asked about, so that a batch confirms the absence of each of its documents from one
+/// listing of a large version folder instead of listing it again for every document.
+#[derive(Default)]
+pub struct Listings(std::cell::RefCell<std::collections::HashMap<PathBuf, std::collections::HashSet<String>>>);
+
+impl Listings {
+    /// [`lookup`], its "not found" confirmed by the kept listing. A kept listing that disagrees may be old, and a
+    /// folder that can't be listed decides nothing: both are looked at afresh.
+    pub fn lookup(&self, path: &Path) -> io::Result<Option<fs::Metadata>> {
+        match fs::metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.lacks(path) => Ok(None),
+            Ok(m) => Ok(Some(m)),
+            Err(_) => lookup(path),
+        }
+    }
+
+    pub fn exists(&self, path: &Path) -> io::Result<bool> {
+        Ok(self.lookup(path)?.is_some())
+    }
+
+    pub fn is_file(&self, path: &Path) -> io::Result<bool> {
+        Ok(self.lookup(path)?.is_some_and(|m| m.is_file()))
+    }
+
+    fn lacks(&self, path: &Path) -> bool {
+        let up = parent(path);
+        let mut kept = self.0.borrow_mut();
+        if !kept.contains_key(&up) {
+            let names = os::read_dir(&up)
+                .and_then(|entries| entries.map(|e| Ok(e?.file_name().to_string_lossy().into_owned())).collect());
+            let Ok(names) = names else { return false };
+            kept.insert(up.clone(), names);
+        }
+        !kept[&up].contains(&name_of(path))
+    }
+
+    /// Forget every listing: a publication changed the folders.
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
 fn listed(folder: &Path, name: &str) -> io::Result<bool> {
     for entry in os::read_dir(folder)? {
         if entry?.file_name().to_string_lossy() == name {
@@ -561,6 +605,8 @@ pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
             Data::Bytes(bytes) => file.write_all(bytes)?,
         }
         file.flush()?;
+        #[cfg(test)]
+        synced::note(path); // named as the file it becomes
         file.sync_all()?;
         Ok(mode)
     })();
@@ -588,6 +634,51 @@ pub fn prepare_write(path: &Path, data: Data, digest: &str) -> Result<PathBuf> {
         }
     }
     Ok(tmp)
+}
+
+/// Put a file's bytes on the disk, so that a power cut can't leave it empty behind a journal that names it.
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    synced::note(path);
+    // Windows flushes only through a handle that can write.
+    fs::OpenOptions::new().read(true).write(cfg!(windows)).open(path)?.sync_all()
+}
+
+/// Put a folder's entries on the disk where the platform can (Windows has no such call, and some network
+/// filesystems refuse it: the journalled files themselves are synced either way).
+pub fn sync_dir(path: &Path) {
+    #[cfg(test)]
+    synced::note(path);
+    if cfg!(unix) {
+        let _ = fs::File::open(path).and_then(|f| f.sync_all());
+    }
+}
+
+/// The files and folders this thread synced, in order, and how many folders it listed.
+#[cfg(test)]
+pub mod synced {
+    use std::path::{Path, PathBuf};
+    thread_local! {
+        static PATHS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+        static LISTINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub fn note_listing() {
+        LISTINGS.set(LISTINGS.get() + 1);
+    }
+
+    /// How many folder listings this thread made since the last call.
+    pub fn take_listings() -> usize {
+        LISTINGS.replace(0)
+    }
+
+    pub fn note(path: &Path) {
+        PATHS.with(|p| p.borrow_mut().push(path.into()));
+    }
+
+    pub fn take() -> Vec<PathBuf> {
+        PATHS.with(|p| std::mem::take(&mut *p.borrow_mut()))
+    }
 }
 
 /// Remove a temporary from `prepare_write` if it is still there.
@@ -778,6 +869,27 @@ mod tests {
         assert!(confirmed_missing(&file, io::Error::from(io::ErrorKind::NotFound)).unwrap_err().to_string().contains("reported missing but is listed"));
         assert!(maybe_present(&file) && !maybe_present(&tmp.path().join("other")));
         assert!(!journal_absent(&file) && journal_absent(&tmp.path().join("other")));
+    }
+
+    #[test]
+    fn a_batch_confirms_absences_from_one_listing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let listings = Listings::default();
+        synced::take_listings();
+        for i in 0..50 {
+            assert!(!listings.exists(&tmp.path().join(format!("{i}"))).unwrap());
+        }
+        assert_eq!(synced::take_listings(), 1);
+        // A file that appeared since is found (its lookup decides), and one that went is confirmed gone afresh.
+        fs::write(tmp.path().join("new"), b"").unwrap();
+        assert!(listings.is_file(&tmp.path().join("new")).unwrap());
+        listings.clear();
+        assert!(!listings.exists(&tmp.path().join("1")).unwrap());
+        fs::remove_file(tmp.path().join("new")).unwrap();
+        synced::take_listings();
+        assert!(!listings.exists(&tmp.path().join("new")).unwrap());
+        assert_eq!(synced::take_listings(), 1);
+        assert!(!listings.exists(&tmp.path().join("no/folder/x")).unwrap());
     }
 
     #[test]
