@@ -266,4 +266,5 @@ the commit and blob URL. Use a dedicated vendor/tool for each repository.
 Unchanged documents in the same version are skipped. A new version
 publishes a separate snapshot. Previously imported files missing from the
 selection upstream are reported and kept. Unsupported entries are counted.
+Files kept in Git LFS are skipped with a warning: clone the repository, run `git lfs pull` and add the folder.
 See DEPLOYMENT.md for private repositories and Enterprise configuration.

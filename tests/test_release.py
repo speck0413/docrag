@@ -53,7 +53,7 @@ def test_static_server_cannot_advertise_onnx(tmp_path, env):
 
 
 def test_lockfile_and_docs_name_one_program():
-    assert __version__ == "0.5.0"
+    assert __version__ == "0.5.1"
     packages = tomllib.loads((REPO / "Cargo.lock").read_text(encoding="utf-8"))["package"]
     assert [p["version"] for p in packages if p["name"] == "docrag"] == [__version__]
     for path in ("README.md", "docs/DEPLOYMENT.md", "docs/USER_GUIDE.md", "docrag.toml", ".github/workflows/release.yml"):

@@ -33,7 +33,7 @@ needs `pkg-config`, the OpenSSL headers and a C/C++ toolchain (Debian/Ubuntu: `s
 pkg-config libssl-dev`), and the server needs OpenSSL 3 at runtime (`libssl3`):
 
 ```bash
-git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.5.0
+git clone https://github.com/speck0413/docrag && cd docrag && git checkout v0.5.1
 cargo build --release --locked        # target/release/docrag, search included; downloads ONNX Runtime once
 sudo install -m 0755 target/release/docrag /usr/local/bin/docrag
 ```
@@ -183,14 +183,14 @@ The manual steps below do the same with root throughout.
 
 ### Rocky Linux 9 (and RHEL or Alma Linux 9)
 
-Use the glibc bundle, and download `docrag-0.5.0-docling-models.tar.gz` from the same release. Install the
+Use the glibc bundle, and download `docrag-0.5.1-docling-models.tar.gz` from the same release. Install the
 programs and the models together:
 
 ```bash
-tar -xzf docrag-0.5.0-linux-x86_64-glibc.tar.gz && cd docrag-0.5.0-linux-x86_64-glibc
+tar -xzf docrag-0.5.1-linux-x86_64-glibc.tar.gz && cd docrag-0.5.1-linux-x86_64-glibc
 sudo mkdir -p /opt/docrag/docling-models
 sudo install -m 0755 docrag docmill libonnxruntime.so.1 libpdfium.so /opt/docrag/
-sudo tar -xzf ../docrag-0.5.0-docling-models.tar.gz -C /opt/docrag/docling-models --no-same-owner
+sudo tar -xzf ../docrag-0.5.1-docling-models.tar.gz -C /opt/docrag/docling-models --no-same-owner
 (cd /opt/docrag/docling-models && sha256sum --check --quiet "$OLDPWD/docling-models.sums")
 sudo cp -R docling-parse-resources /opt/docrag/docling-models/
 sudo ln -sf /opt/docrag/docrag /usr/local/bin/docrag
@@ -389,6 +389,9 @@ Large OneDrive and SharePoint syncs publish in batches to limit open files, and 
 Both sync commands ignore Office lock files beginning with `~$`. They continue after a
 conversion failure, list failed items in `errors` and exit 1 on errors or conflicts.
 Fix those items and rerun. SharePoint retains its previous delta checkpoint for retry.
+The next run lists the changes again but does not download versions the store already holds. A run renews its
+access token when that expires, waits when Graph limits requests or is briefly unavailable, and lists the folder
+from the start when Graph no longer accepts the saved checkpoint.
 When delta omits a parent path, the writer looks up the parent by ID. Grant read
 access to those folders. Preserve `md/.sharepoint_items.json` with the store.
 It reserves document paths by drive and item ID even if a sync stops early.
@@ -580,7 +583,7 @@ On Linux run `sha256sum --check --ignore-missing SHA256SUMS` and check for `OK` 
 On Windows run the following in PowerShell with the downloaded filename.
 
 ```powershell
-$file = 'docrag-0.5.0-windows-x86_64.zip'
+$file = 'docrag-0.5.1-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $file -ErrorAction Stop).Hash
 if ((Get-Content SHA256SUMS -ErrorAction Stop) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
 ```
