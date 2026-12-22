@@ -34,6 +34,7 @@ class FakeGraph:
         self.single = None  # bytes: share one file without history instead of the folder
         self.revoked = False
         self.pathless = False
+        self.serves_current = False  # as docrag 0.4 believed: /versions/{newest}/content works
         self.requests = []
         self.grants = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -97,7 +98,10 @@ class FakeGraph:
                     item = path.split("/items/")[1].split("/")[0]
                     if graph.single is not None:
                         return self.reply(200, graph.single, "application/octet-stream")
-                    ver = path.split("/versions/")[1].split("/")[0]
+                    # Microsoft documents that the current version's content is served at the item only.
+                    ver = path.split("/versions/")[1].split("/")[0] if "/versions/" in path else graph.versions[0]
+                    if "/versions/" in path and ver == graph.versions[0] and not graph.serves_current:
+                        return self.reply(400, {"error": "You cannot get the content of the current version."})
                     if graph.fail_on == f"{item}@{ver}":
                         return self.reply(503, {"error": "down"})
                     return self.reply(200, f"# {item} {ver}\n".encode(), "text/markdown")
@@ -587,6 +591,7 @@ def test_syncs_match_the_python_writer(tmp_path, env, graph, golden):
         outputs = [py_ingest(["onedrive", str(sync), "--vendor", "acme", "--tool", "pmic"], cfg, env).stdout]
         real = sharepoint.GRAPH
         sharepoint.GRAPH = graph.base + "/graph"
+        graph.serves_current = True  # 0.4 asked for every version by its ID
         try:
             with py_store.archive_directory(root / "archive"):
                 result = sharepoint.pull_from_sharepoint(
@@ -642,6 +647,7 @@ def test_sharepoint_refuses_only_the_item_whose_name_is_not_unicode(tmp_path, en
         root.mkdir()
         real = sharepoint.GRAPH
         sharepoint.GRAPH = graph.base + "/graph"
+        graph.serves_current = True  # 0.4 asked for every version by its ID
         try:
             with py_store.archive_directory(root / "archive"):
                 result = sharepoint.pull_from_sharepoint(
