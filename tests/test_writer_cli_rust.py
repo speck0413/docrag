@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from conftest import docrag, py_ingest, write_cfg
-from test_writer_publish_rust import ARGS, FAKE, same_stores, setup, write  # noqa: F401 (fixture)
+from test_writer_publish_rust import ARGS, FAKE, same_stores, setup, tree, write  # noqa: F401 (fixture)
 
 
 def roots(store: Path) -> list[str]:
@@ -142,7 +142,8 @@ def test_an_add_publishes_in_groups_as_python_does(setup, golden):
     assert got["code"] == 0 and got["log"] == "0\n" * 4, got
     golden.check(got, lambda: answer("py"), normalize=portable)
     same_stores(tmp_path, golden)
-    # A failing document still publishes the group's earlier ones, and the error names it, as Python does.
+    # A failing document is named in the error, and the group's others are published. docrag 0.4 stopped there, so one
+    # bad file kept everything after it out of the store, on every rerun.
     more = write(tmp_path / "more", {"e1.html": "E1\n", "e2.html": "bad document\n", "e3.html": "E3\n"})
     args = ["add", str(more), *ARGS, "--version", "2", "--no-index"]
 
@@ -151,9 +152,12 @@ def test_an_add_publishes_in_groups_as_python_does(setup, golden):
         return {"code": r.returncode, "stdout": masked(tmp_path, r.stdout, w), "error": r.stderr.splitlines()[-1]}
 
     got = failed("rs")
-    golden.check(got, lambda: failed("py"), normalize=portable)
-    assert got["code"] == 1 and "e1.html" in got["stdout"] and "Published 1 of 3 files" in got["error"], got
-    same_stores(tmp_path, golden)
+    was = golden.depart(lambda: failed("py"))
+    assert got["code"] == was["code"] == 1 and got["error"] == was["error"].replace("Published 1 of 3", "Published 2 of 3"), got
+    assert [row["raw_path"].rsplit("/", 1)[1] for row in json.loads(got["stdout"])["results"]] == ["e1.html", "e3.html"]
+    was = golden.depart(lambda: tree(tmp_path / "py"))
+    v2 = {k for k in tree(tmp_path / "rs") if "/v2/" in k and k.endswith(".zst")}
+    assert v2 == {f"md/docs/acme/widget/v2/{name}.md.zst" for name in ("e1", "e3")} and not v2 <= was.keys()
 
 
 def test_docmill_is_the_only_converter(setup, golden):

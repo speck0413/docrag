@@ -288,7 +288,7 @@ fn split_char(piece: &[u8]) -> usize {
 /// `store.stage_markdown`: write the document (zstd level 3 with a checksum, or plain), streaming it in pieces of at
 /// most `PIECE` bytes, and collect its title, first ten headings and SHA-256. Invalid UTF-8 is replaced, as Python
 /// decodes it. Only a heading line is held whole, as Python holds it. Errors are Python's: opening `dest` names
-/// it, a failed read or write names no file.
+/// it, a failed read or write names no file. The file is synced: the journal that names it must never outlive it.
 pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, compress: bool) -> io::Result<Staged> {
     let file = super::fs::os::create(dest)?;
     // Never flushed before the end: a flush would close a zstd block early, and Python's frame has none.
@@ -323,6 +323,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
         Ok(text)
     };
     let mut start = true;
+    let mut at_top = true;
     let mut carry: Vec<u8> = Vec::new();
     loop {
         let mut piece = std::mem::take(&mut carry);
@@ -337,6 +338,12 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
         }
         let text = emit(&piece, &mut out)?;
         // Python reads at most 65536 characters at a time and looks for a heading only in a line's first piece.
+        // A byte order mark (Windows editors write one) is not part of the first line's text.
+        let text = match text.strip_prefix('\u{feff}') {
+            Some(rest) if at_top => rest.to_owned(),
+            _ => text,
+        };
+        at_top = false;
         let first: String = text.chars().take(65536).collect();
         if start && heads.len() < 10 && first.trim_start_matches(py_space).starts_with('#') {
             let mut line = text;
@@ -358,6 +365,7 @@ pub fn stage_markdown(dest: &Path, data: &mut dyn io::BufRead, rel_name: &str, c
         Out::Plain(mut w) => w.flush(),
     }
     ?;
+    wfs::sync_file(dest)?;
     let title = heads.first().map(String::as_str).unwrap_or_else(|| stem(rel_name)).chars().take(120).collect();
     Ok(Staged { title, headings: heads.join(" | "), replaced, md_sha256: store::hex_digest(digest.finish()) })
 }
@@ -408,6 +416,18 @@ mod tests {
         assert_eq!(names(&["report.pdf"], &old).unwrap()["report.pdf"], "report.md");
         assert!(names(&["A.pdf", "a.pdf"], &[]).unwrap_err().contains("differ only by case"));
         assert!(names(&["a.md", "a.md/b.md"], &[]).unwrap_err().contains("as a document and as a folder"));
+    }
+
+    #[test]
+    fn a_byte_order_mark_hides_no_heading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("doc");
+        let text = "\u{feff}# Real Title\nx\n\u{feff}# Not a heading\n";
+        let staged = stage_markdown(&dest, &mut text.as_bytes(), "a.md", false).unwrap();
+        assert_eq!((staged.title.as_str(), staged.headings.as_str()), ("Real Title", "Real Title"));
+        assert_eq!(fs::read(&dest).unwrap(), text.as_bytes()); // stored as given
+        assert_eq!(staged.md_sha256, wfs::sha256_hex(text.as_bytes()));
+        assert_eq!(wfs::synced::take(), [dest]);
     }
 
     #[test]

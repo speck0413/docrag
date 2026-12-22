@@ -805,7 +805,8 @@ def restore(root: Path, entries: dict, recorded_root: str) -> None:
 def test_replay_interrupted_replacement(tmp_path, env, golden, step):
     """docrag 0.4's writer failed at each step of replacing a version and rolled back (the store it left is
     recorded in the golden): docrag then replaces that version (new text and figure, the old original archived
-    once, the replaced version latest again) and restores a damaged original."""
+    once) and restores a damaged original. The replaced version is the latest only where it already was: docrag 0.5.1
+    departs from 0.4 here, which made a corrected old version the latest."""
 
     def python_store():
         from docrag_ingest import store
@@ -873,7 +874,8 @@ def test_replay_interrupted_replacement(tmp_path, env, golden, step):
     assert not [p for p in folder.rglob("*.png")]  # the replaced version's figure is gone with it
     archived = sorted(p.read_bytes() for p in (base / "archive").rglob("x.pdf"))
     assert archived == ([b"new", b"old"] if journalled else [b"old"])  # each replaced original once
-    assert [m["version"] for m in manifests(base / "md").values() if m["is_latest"]] == ["v1"]
+    # Finishing 0.4's journal above made v1 the latest, as 0.4 had planned it.
+    assert [m["version"] for m in manifests(base / "md").values() if m["is_latest"]] == ["v1" if journalled else "v2"]
     original = base / result["raw_path"]
     original.chmod(0o600)
     original.write_bytes(b"n")

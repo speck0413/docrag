@@ -3671,7 +3671,8 @@ def test_swapped_upload_store(tmp_path, env, replacement):
 def test_batch_finish_reports_confirmed_files(tmp_path, env, golden):
     """A batch whose middle document finds a folder in its place once converted (its converter leaves one there,
     after the preflight) keeps what it published, reports each confirmed file as it goes (DOCRAG_REPORT_PROGRESS),
-    and names the failed one, as docrag 0.4 did. (docrag 0.4's test failed the rename of that document instead; a
+    and names the failed one. docrag 0.5.1 departs from 0.4 here: it goes on with the document after the failed one,
+    so one bad file can't keep the rest of a folder out. (docrag 0.4's test failed the rename of that document instead; a
     rename that fails in the commit is the cargo test
     writer::recover::tests::a_document_that_cannot_be_renamed_in_is_rolled_back.)"""
     _d_docmill(tmp_path, env)
@@ -3693,9 +3694,9 @@ def test_batch_finish_reports_confirmed_files(tmp_path, env, golden):
                 "error": r.stderr.splitlines()[-1].replace(str(work), "WORK")}
 
     got = run("rs")
-    golden.check(got, lambda: run("py"))
-    assert got["code"] == 1 and "b.html" in got["error"] and "Published 1 of 3" in got["error"], got
-    assert got["results"] == ["a.md.zst"] and got["reported"] == 1
+    was = golden.depart(lambda: run("py"))
+    assert was["results"] == ["a.md.zst"] and got["results"] == ["a.md.zst", "c.md.zst"] and got["reported"] == 2
+    assert got["code"] == was["code"] == 1 and got["error"] == was["error"].replace("Published 1 of 3", "Published 2 of 3")
 
 
 def test_batch_unchanged_after_staging_withdraws_registration(tmp_path, env):
@@ -4540,7 +4541,8 @@ def test_grep_stays_linear_on_long_caption_blocks(tmp_path, env):
 @pytest.mark.parametrize("damage", ["substitute", "delete"])
 def test_recovery_publishes_only_the_staged_figures(tmp_path, env, golden, monkeypatch, damage):
     """docrag 0.4 stopped an image-only replacement after journalling it; a staged figure then changes or goes.
-    Recovery publishes nothing and keeps the plan journalled."""
+    Recovery publishes nothing of it. docrag 0.5.1 departs from 0.4 here: the stage still holds everything, so
+    nothing was published, and the plan is dropped instead of blocking the store until a backup is restored."""
     md, work = tmp_path / "md", write_cfg(tmp_path / "work", md=tmp_path / "md")
     _e_crash_replace(golden, tmp_path, monkeypatch, "![One](one.png)\n", figure=True)
     figure = md / "docs/v/t/v1/a_assets/fig_001.png"
@@ -4552,15 +4554,17 @@ def test_recovery_publishes_only_the_staged_figures(tmp_path, env, golden, monke
         staged.write_bytes(old_bytes)  # the old image under the new digest
     else:
         staged.unlink()
-    _e_clean(work, env, "journalled")
+    assert "staged files are damaged" in _e_clean(work, env).stderr
     assert (md / "docs/v/t/v1/manifest.tsv").read_bytes() == manifest and figure.read_bytes() == old_bytes
-    assert (md / ".pending.json").exists()  # kept for the operator rather than published wrong
+    assert not (md / ".pending.json").exists() and not (md / plan["stage"]).exists()
+    assert (tmp_path / plan["row"]["raw_path"]).is_file()  # the new original stays for adding it again
 
 
 @pytest.mark.parametrize("damage", ["truncate", "alter", "cut", "trailing"])
 def test_recovery_publishes_only_the_staged_markdown(tmp_path, env, golden, monkeypatch, damage):
     """docrag 0.4 stopped a replacement after journalling it; the staged Markdown is then damaged. Recovery
-    publishes nothing and keeps the plan journalled."""
+    publishes nothing of it. docrag 0.5.1 departs from 0.4 here: a power cut can leave a journalled document empty,
+    and as nothing was published the plan is dropped instead of blocking the store until a backup is restored."""
     md, work = tmp_path / "md", write_cfg(tmp_path / "work", md=tmp_path / "md")
     _e_crash_replace(golden, tmp_path, monkeypatch, "# New\n\nVersion two.\n", old="# Old\n\nVersion one.\n")
     manifest = (md / "docs/v/t/v1/manifest.tsv").read_bytes()
@@ -4573,9 +4577,11 @@ def test_recovery_publishes_only_the_staged_markdown(tmp_path, env, golden, monk
     # cut: one byte short of a complete zstd frame, which still decodes all of its text; trailing: data after the frame
     doc.write_bytes({"truncate": b"", "alter": data[:-1] + bytes([data[-1] ^ 1]), "cut": data[:-1],
                      "trailing": data + data}[damage])
-    _e_clean(work, env, "journalled")
+    r = _e_clean(work, env)
+    assert "staged files are damaged" in r.stderr and "Add the document again" in r.stderr
     assert (md / "docs/v/t/v1/manifest.tsv").read_bytes() == manifest and _e_text(published) == old_text
-    assert (md / ".pending.json").exists()  # kept for the operator rather than published damaged
+    assert not (md / ".pending.json").exists() and not (md / plan["stage"]).exists()
+    assert (tmp_path / plan["row"]["raw_path"]).is_file()  # the new original stays for adding it again
 
 
 def test_recovery_checks_markdown_already_renamed_into_place(tmp_path, env, golden, monkeypatch):

@@ -125,6 +125,7 @@ UTF-8, tab-separated, `\n` line ends, one header row, rows sorted by `md_path`. 
 `is_latest` is per document. A document is identified by category, vendor, tool and its path below the version
 folder. Compare this relative path with Unicode case folding after removing the final storage suffix `.zst`.
 The version is component four. Adding a new latest version marks only that document's other versions `false`.
+Replacing a document within its version keeps its flag (an add marked not latest still clears it).
 
 Across versions, a case-only source rename keeps the established Markdown spelling, including subfolders.
 The original retains its supplied name. Within one version or input batch, case-only collisions are rejected.
@@ -251,8 +252,12 @@ Built by `docrag index`, and refreshed by `docrag add` when `search = true`.
   Restore missing originals or shorten the input path and ingest the affected document again.
   If a document rename fails, restore its previous figures and omit that plan from publication; if
   restoring them fails too, keep the plan journalled.
+  Writers sync the staged Markdown and figures to the disk before they write the journal that names them, so
+  a power cut can't leave the journal without its files. (Before docrag 0.5.1 it could.) If staged files are damaged
+  all the same, replay drops that plan when its stage still holds everything it would move in, so nothing of it was
+  published. It keeps the plan's original in `raw/` for adding the document again. Otherwise the plan stays journalled.
   A private stage and `md/.pending.json` allow the next add with the same roots to finish interrupted publication.
-  When recovery rolls back a plan, it first lists that plan's new original in `md/.unused-originals.json`
+  When recovery rolls back a plan for any other reason, it first lists that plan's new original in `md/.unused-originals.json`
   (a JSON list of manifest rows). Then it updates the journal. After that, and again at the start of every later
   recovery, it removes each listed original that no manifest row and no journalled plan uses, then the list.
   Readers ignore the file.

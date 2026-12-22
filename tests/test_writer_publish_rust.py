@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, docrag, py_ingest, write_cfg
+from conftest import REPO, docrag, jsonable, py_ingest, write_cfg
 
 FAKE = r'''
 import json
@@ -221,12 +221,26 @@ def test_versions_latest_replace_and_archive_match(setup, golden):
     # Different content at an existing version: exit 3 with the same message, then --replace archives the old one.
     r = both(tmp_path, env, golden, str(changed / "guide.html"), *ARGS, "--version", "1")
     assert r.returncode == 3 and "pass --replace" in r.stderr
-    both(tmp_path, env, golden, str(changed / "guide.html"), *ARGS, "--version", "1", "--replace")
-    store = same_stores(tmp_path, golden)
+    # docrag 0.5.1 departs from 0.4 here: the corrected version 1 doesn't become the latest again. All else is equal.
+    def same_but_latest():
+        ours, flags = tree(tmp_path / "rs"), [("\ttrue\t", "\t?\t"), ("\tfalse\t", "\t?\t")]
+        theirs = golden.depart(lambda: tree(tmp_path / "py"))
+        assert jsonable(portable(jsonable(ours)), flags) == jsonable(portable(theirs), flags)
+        latest = [version for version in ("v0", "v1", "v2")
+                  for row in ours[f"md/docs/acme/widget/{version}/manifest.tsv"][0].decode().splitlines()
+                  if "/guide.md.zst\t" in row and "\ttrue\t" in row]
+        assert latest == ["v2"]
+        return ours
+
+    replace = [str(changed / "guide.html"), *ARGS, "--version", "1", "--replace"]
+    r = add(tmp_path, env, "rs", replace)
+    was = golden.depart(lambda: answer(add(tmp_path, env, "py", replace), tmp_path / "py"))
+    assert r.returncode == 0 and r.stdout == was["stdout"].replace('"is_latest": true', '"is_latest": false')
+    store = same_but_latest()
     assert any(k.startswith("archive/docs/acme/widget/v1-") and k.endswith("/guide.html") for k in store)
     # A text file replacing a converted one in its slot retires the old figures.
     both(tmp_path, env, golden, str(one / "keep.txt"), *ARGS, "--version", "1", "--name", "guide.txt")
-    same_stores(tmp_path, golden)
+    same_but_latest()
 
 
 def test_names_compression_and_errors_match(setup, golden):

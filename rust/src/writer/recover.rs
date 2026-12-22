@@ -134,12 +134,12 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
                 }
                 continue;
             }
-            Err(e @ (Error::PathLimit(_) | Error::Io(_) | Error::RenameFailed(..))) => e,
+            Err(e @ (Error::PathLimit(_) | Error::Io(_) | Error::Damaged(_) | Error::RenameFailed(..))) => e,
             Err(e) => return Err(e),
         };
         let is_permanent = permanent(&exc);
         let cause_missing = match &exc {
-            Error::RenameFailed(_, cause) | Error::Io(cause) => cause.kind() == io::ErrorKind::NotFound,
+            Error::RenameFailed(_, cause) | Error::Io(cause) | Error::Damaged(cause) => cause.kind() == io::ErrorKind::NotFound,
             _ => false,
         };
         if matches!(exc, Error::RenameFailed(..)) && !cause_missing && untouched(md, plan) {
@@ -165,6 +165,19 @@ pub fn recover(roots: &Roots, r: Recovery) -> Result<()> {
             eprintln!("Warning: Skipped {} in the pending journal. {exc} Restore missing files or shorten the path and \
                        ingest the document again.", row.md_path);
             dropped.push(row.clone());
+            if archive_verified {
+                failure = Some(exc);
+            }
+            continue;
+        }
+        if matches!(exc, Error::Damaged(_)) && untouched(md, plan) {
+            // A power cut can empty staged files that were never synced (docrag before 0.5.1). The stage still holds
+            // every file it would move in and no old figures were moved aside, so nothing was published. The
+            // original was checked against the journal, so it stays in raw/ for adding the document again.
+            stages.push(md.join(&plan.stage));
+            eprintln!("Warning: Dropped the pending plan for {} because its staged files are damaged. {exc} Nothing of \
+                       it was published. Add the document again; its original is kept at {}.",
+                      row.md_path, roots.raw.join(raw_rel(&row.raw_path)).shown());
             if archive_verified {
                 failure = Some(exc);
             }
@@ -508,7 +521,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
     if wfs::plain_exists(&doc)? {
         // Publish only the Markdown the plan staged: a truncated or altered stage stays journalled for the operator.
         if !row.md_sha256.is_empty() && staged_digest(&doc, is_zst(&dest))? != row.md_sha256 {
-            return Err(Error::Io(wfs::errno_enoent("Staged Markdown changed", &doc)));
+            return Err(Error::Damaged(wfs::errno_enoent("Staged Markdown changed", &doc)));
         }
         let new = stage.join(&assets_name);
         let backup = stage.join(".old-assets");
@@ -522,7 +535,7 @@ fn apply_plan(roots: &Roots, plan: &Plan, archive_verified: bool, rows: &mut Row
                 &new // nothing was staged and the old figures are untouched: the empty set
             };
             if figure_set(staged)? != plan.figure_set {
-                return Err(Error::Io(wfs::errno_enoent("Staged figures changed", &new)));
+                return Err(Error::Damaged(wfs::errno_enoent("Staged figures changed", &new)));
             }
         }
         let installed = (|| -> io::Result<()> {
@@ -726,7 +739,9 @@ pub fn remove_stages(md: &Path, protected: &BTreeSet<PathBuf>) -> Result<usize> 
         let Ok(entries) = wfs::os::read_dir(folder) else { return Vec::new() }; // os.walk skips unreadable folders
         let mut out: Vec<(String, PathBuf)> = entries
             .flatten()
-            .filter(|e| e.path().is_dir())
+            // The type comes with the listing: a stat for each document of a large version folder would cost every
+            // add a round trip per document on a share. A link is no folder here.
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
             .collect();
         out.sort();
@@ -738,13 +753,13 @@ pub fn remove_stages(md: &Path, protected: &BTreeSet<PathBuf>) -> Result<usize> 
         level = level
             .iter()
             .flat_map(|f| subdirs(f))
-            .filter(|(name, path)| !name.starts_with('.') && !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()))
+            .filter(|(name, _)| !name.starts_with('.'))
             .map(|(_, path)| path)
             .collect();
     }
     for parent in level {
         for (name, stage) in subdirs(&parent) {
-            if !stage_name(&name) || protected.contains(&stage) || fs::symlink_metadata(&stage).is_ok_and(|m| m.file_type().is_symlink()) {
+            if !stage_name(&name) || protected.contains(&stage) {
                 continue;
             }
             let invalid = || Error::Invalid(format!(
@@ -979,6 +994,31 @@ mod tests {
         let mut protected = BTreeSet::new();
         recover(&roots, Recovery { protected: Some(&mut protected), ..Default::default() }).unwrap();
         assert_eq!(protected, BTreeSet::from([roots.md.join(&plan.stage)]));
+    }
+
+    #[test]
+    fn a_damaged_stage_is_dropped_only_when_nothing_of_it_was_published() {
+        let (_tmp, roots) = store();
+        // A power cut before docrag 0.5.1 synced its stages: the journal names a document that is empty now.
+        let good = staged(&roots, "good.md", b"# Good\n", b"good original");
+        let bad = staged(&roots, "bad.md", b"# Bad\n", b"bad original");
+        fs::write(roots.md.join(&bad.stage).join(".doc"), b"").unwrap();
+        fs::write(roots.md.join(".pending.json"), encode(&[bad.clone(), good.clone()])).unwrap();
+        recover(&roots, Recovery::default()).unwrap();
+        assert!(!roots.md.join(".pending.json").exists() && !roots.md.join(&bad.stage).exists());
+        let rows = read_manifest(&roots.md.join("docs/acme/widget/v1.0/manifest.tsv"), true).unwrap();
+        assert_eq!(rows.values().collect::<Vec<_>>(), vec![&good.row]);
+        assert!(!roots.md.join(&bad.row.md_path).exists());
+        assert_eq!(fs::read(roots.raw.join(&bad.row.raw_path[4..])).unwrap(), b"bad original", "kept for adding it again");
+
+        // Old figures moved aside: the plan is partly in place, so it waits for the operator.
+        let mut part = staged(&roots, "part.md", b"# Part\n", b"part original");
+        part.figures = true;
+        fs::create_dir(roots.md.join(&part.stage).join(".old-assets")).unwrap();
+        fs::write(roots.md.join(&part.stage).join(".doc"), b"").unwrap();
+        fs::write(roots.md.join(".pending.json"), encode(std::slice::from_ref(&part))).unwrap();
+        assert!(recover(&roots, Recovery::default()).unwrap_err().to_string().starts_with("Publication remains journalled."));
+        assert_eq!(journalled(&roots.md), [part.row.md_path]);
     }
 
     #[test]
